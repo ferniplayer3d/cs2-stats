@@ -1,0 +1,741 @@
+"""CS2 Stats — tus estadísticas de CS2 en local. Ejecuta: python app.py"""
+import threading
+import webbrowser
+from pathlib import Path
+
+from flask import Flask, abort, jsonify, request, send_from_directory
+from werkzeug.utils import secure_filename
+
+import json
+import os
+from datetime import datetime
+
+from cs2stats import config, csstats_import, db, gsi, importer
+
+app = Flask(__name__, static_folder="static", static_url_path="/static")
+app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 ** 3  # demos grandes
+
+
+# ---------- GSI ----------
+@app.post("/gsi")
+def gsi_endpoint():
+    data = request.get_json(silent=True) or {}
+    if (data.get("auth") or {}).get("token") != config.gsi_token():
+        abort(403)
+    gsi.handle(data)
+    return "", 200
+
+
+# ---------- Filtros ----------
+def _where():
+    w, a = ["status='finished'"], []
+    mode = request.args.get("mode")
+    if mode:
+        w.append("mode=?"); a.append(mode)
+    mp = request.args.get("map")
+    if mp:
+        w.append("map=?"); a.append(mp)
+    sql = " AND ".join(w)
+    last = request.args.get("last", type=int)
+    if last:
+        sql = f"id IN (SELECT id FROM matches WHERE {sql} ORDER BY played_at DESC LIMIT {int(last)})"
+        a = a
+    return sql, a
+
+
+def _agg(where, args):
+    return db.q1(f"""
+        SELECT COUNT(*) matches,
+               SUM(result='W') wins, SUM(result='L') losses, SUM(result='T') ties,
+               SUM(kills) kills, SUM(deaths) deaths, SUM(assists) assists,
+               SUM(CASE WHEN damage IS NOT NULL THEN damage END) dmg,
+               SUM(CASE WHEN damage IS NOT NULL THEN rounds END) dmg_rounds,
+               SUM(CASE WHEN hs_kills IS NOT NULL THEN hs_kills END) hs,
+               SUM(CASE WHEN hs_kills IS NOT NULL THEN kills END) hs_base,
+               SUM(kast_rounds) kast, SUM(CASE WHEN kast_rounds IS NOT NULL THEN rounds END) kast_rounds_base,
+               SUM(kast_rounds IS NOT NULL) kast_n,
+               AVG(rating) rating, SUM(mvps) mvps, SUM(rounds) rounds,
+               SUM(k3) k3, SUM(k4) k4, SUM(k5) k5,
+               SUM(opening_kills) ok, SUM(opening_deaths) od,
+               SUM(utility_damage) util,
+               SUM(money_earned) m_earned, SUM(money_spent) m_spent, SUM(money_spent IS NOT NULL) m_n
+        FROM matches WHERE {where}""", args)
+
+
+def _kpis(a):
+    def div(x, y, mul=1.0, nd=2):
+        return round(mul * x / y, nd) if x is not None and y else None
+    return {
+        "matches": a["matches"], "wins": a["wins"] or 0, "losses": a["losses"] or 0, "ties": a["ties"] or 0,
+        "winrate": div(a["wins"] or 0, a["matches"], 100, 1),
+        "kd": div(a["kills"], a["deaths"] or None),
+        "kills": a["kills"], "deaths": a["deaths"], "assists": a["assists"],
+        "adr": div(a["dmg"], a["dmg_rounds"], 1, 1),
+        "hs": div(a["hs"], a["hs_base"], 100, 1),
+        "kast": div(a["kast"], a["kast_rounds_base"], 100, 1),
+        "rating": round(a["rating"], 2) if a["rating"] else None,
+        "mvps": a["mvps"], "rounds": a["rounds"],
+        "k3": a["k3"], "k4": a["k4"], "k5": a["k5"],
+        "opening": div(a["ok"], (a["ok"] or 0) + (a["od"] or 0), 100, 1),
+        "detail_n": a["kast_n"] or 0,  # partidas con demo (KAST, duelos iniciales)
+        # Dinero del juego (solo partidas registradas en vivo)
+        "money": {"earned": a["m_earned"] or 0, "spent": a["m_spent"] or 0,
+                  "total": (a["m_earned"] or 0) - (a["m_spent"] or 0), "matches": a["m_n"] or 0},
+    }
+
+
+def premier_seasons():
+    """Inicio de cada temporada Premier en tu historial.
+
+    csstats da el rating final de cada temporada; la siguiente empieza en la primera
+    partida Premier posterior a la última que terminó con ese rating.
+    """
+    raw = db.get_setting("csstats_profile")
+    if not raw:
+        return []
+    prof = json.loads(raw)
+    seasons = sorted(prof.get("premier_seasons") or [], key=lambda s: s["season"])
+    rows = db.q("SELECT played_at, premier_old, premier_new FROM matches WHERE mode='premier' ORDER BY played_at")
+    out, pos = [], 0
+    for s in seasons:
+        hits = [i for i in range(pos, len(rows) - 1) if rows[i]["premier_new"] == s["final"]]
+        # Preferimos el rating final seguido de partidas de calibración (sin rating previo)
+        reset = [i for i in hits if rows[i + 1]["premier_old"] is None]
+        last = (reset or hits or [None])[0]
+        if last is None:
+            continue
+        # la temporada s termina en `last`; la siguiente empieza en la próxima partida
+        out.append({"season": s["season"] + 1, "start": rows[last + 1]["played_at"]})
+        pos = last + 1
+    if seasons and rows:
+        out.insert(0, {"season": seasons[0]["season"], "start": rows[0]["played_at"]})
+    return out
+
+
+@app.get("/api/summary")
+def summary():
+    where, args = _where()
+    kpis = _kpis(_agg(where, args))
+    maps = db.q(f"""SELECT map, COUNT(*) n, SUM(result='W') w, SUM(kills) k, SUM(deaths) d,
+                    SUM(CASE WHEN damage IS NOT NULL THEN damage END) dmg,
+                    SUM(CASE WHEN damage IS NOT NULL THEN rounds END) dr, AVG(rating) rating
+                    FROM matches WHERE {where} GROUP BY map ORDER BY n DESC""", args)
+    for m in maps:
+        m["winrate"] = round(100 * (m["w"] or 0) / m["n"], 1)
+        m["kd"] = round(m["k"] / m["d"], 2) if m["d"] else None
+        m["adr"] = round(m["dmg"] / m["dr"], 1) if m["dr"] else None
+        m["rating"] = round(m["rating"], 2) if m["rating"] else None
+    weapons = db.q(f"""SELECT weapon, SUM(kills) kills, SUM(hs) hs, SUM(shots) shots, SUM(hits) hits
+                       FROM weapon_kills WHERE match_id IN (SELECT id FROM matches WHERE {where})
+                       GROUP BY weapon HAVING SUM(kills) > 0 ORDER BY kills DESC LIMIT 12""", args)
+    for w in weapons:
+        w["acc"] = round(100 * w["hits"] / w["shots"], 1) if w["shots"] else None
+    trend = db.q(f"""SELECT id, played_at, map, result, kills, deaths, rating,
+                     CASE WHEN damage IS NOT NULL AND rounds>0 THEN ROUND(1.0*damage/rounds,1) END adr,
+                     premier_new FROM matches WHERE {where} ORDER BY played_at""", args)
+    premier = db.q1("""SELECT premier_new, premier_old, played_at FROM matches
+                       WHERE premier_new IS NOT NULL ORDER BY played_at DESC LIMIT 1""")
+    return jsonify({"kpis": kpis, "maps": maps, "weapons": weapons, "trend": trend, "premier": premier,
+                    "seasons": premier_seasons(),
+                    "filters": {
+                        "modes": [r["mode"] for r in db.q("SELECT DISTINCT mode FROM matches WHERE status='finished' AND mode IS NOT NULL")],
+                        "maps": [r["map"] for r in db.q("SELECT DISTINCT map FROM matches WHERE status='finished' AND map IS NOT NULL ORDER BY map")],
+                    }})
+
+
+@app.get("/api/sessions")
+def sessions_stats():
+    from cs2stats import sessions
+    where, args = _where()
+    return jsonify(sessions.analyze(where, args))
+
+
+@app.get("/api/replay/matches")
+def replay_matches():
+    """Partidas con repetición 2D: ya construida o con la demo todavía en disco."""
+    from cs2stats import replay
+    out = []
+    for m in db.q("""SELECT id, map, mode, played_at, my_score, enemy_score, result, demo_file FROM matches
+                     WHERE demo_file IS NOT NULL ORDER BY played_at DESC"""):
+        ready = replay.available(m["id"])
+        if ready or (m["demo_file"] and Path(m["demo_file"]).exists()):
+            st = replay.status.get(m["id"])
+            out.append({k: m[k] for k in ("id", "map", "mode", "played_at", "my_score", "enemy_score", "result")}
+                       | {"ready": ready, "building": st == "building", "error": st if st and st.startswith("error") else None})
+    return jsonify(out)
+
+
+@app.get("/api/replay/<int:mid>")
+def replay_meta(mid):
+    from cs2stats import replay
+    if replay.available(mid):
+        return jsonify({"ready": True, **replay.summary(mid)})
+    st = replay.status.get(mid)
+    if st and st.startswith("error"):
+        return jsonify({"ready": False, "error": st[7:]})
+    replay.ensure_async(mid)
+    return jsonify({"ready": False, "building": True})
+
+
+@app.get("/api/replay/<int:mid>/round/<int:n>")
+def replay_round(mid, n):
+    from cs2stats import replay
+    if not replay.available(mid):
+        abort(404)
+    try:
+        return jsonify(replay.round_data(mid, n))
+    except KeyError:
+        abort(404)
+
+
+# ---------- Análisis (mejores momentos, post-partida, granadas) y estadísticas nuevas ----------
+@app.get("/api/analysis/highlights")
+def analysis_highlights():
+    from cs2stats import analysis
+    where, args = _where()
+    return jsonify(analysis.highlights(where, args))
+
+
+@app.get("/api/analysis/postmatch")
+def analysis_postmatch():
+    from cs2stats import analysis
+    return jsonify(analysis.postmatch(request.args.get("id", type=int)))
+
+
+@app.get("/api/analysis/grenades")
+def analysis_grenades():
+    from cs2stats import analysis
+    where, args = _where()
+    return jsonify(analysis.grenades(where, args))
+
+
+@app.get("/api/stats/maps")
+def stats_maps():
+    from cs2stats import analysis
+    return jsonify(analysis.maps_veto(request.args.get("mode") or None))
+
+
+@app.get("/api/stats/forecast")
+def stats_forecast():
+    from cs2stats import analysis
+    return jsonify(analysis.premier_forecast())
+
+
+@app.get("/api/stats/teammates")
+def stats_teammates():
+    from cs2stats import analysis
+    where, args = _where()
+    return jsonify(analysis.teammates(where, args, importer.my_ids()))
+
+
+@app.get("/api/stats/compare")
+def stats_compare():
+    """Dos periodos (fechas AAAA-MM-DD, ambas incluidas) con los filtros de modo y mapa."""
+    from datetime import date as _d, timedelta as _td
+    base, a = ["status='finished'"], []
+    for k in ("mode", "map"):
+        if request.args.get(k):
+            base.append(f"{k}=?"); a.append(request.args[k])
+    out = {}
+    for p in ("a", "b"):
+        try:
+            f = _d.fromisoformat(request.args[p + "_from"]); t = _d.fromisoformat(request.args[p + "_to"])
+        except (KeyError, ValueError):
+            return jsonify({"error": "Fechas no válidas"}), 400
+        w = " AND ".join(base + ["played_at >= ?", "played_at < ?"])
+        args = a + [f.isoformat(), (t + _td(days=1)).isoformat()]
+        out[p] = {"from": f.isoformat(), "to": t.isoformat(), **_kpis(_agg(w, args))}
+        best = db.q1(f"SELECT map, COUNT(*) n FROM matches WHERE {w} GROUP BY map ORDER BY n DESC LIMIT 1", args)
+        prem = db.q(f"SELECT premier_old, premier_new FROM matches WHERE {w} AND premier_new IS NOT NULL ORDER BY played_at", args)
+        out[p]["top_map"] = best["map"] if best else None
+        out[p]["premier_delta"] = (prem[-1]["premier_new"] - (prem[0]["premier_old"] or prem[0]["premier_new"])) if prem else None
+    return jsonify(out)
+
+
+@app.get("/api/tilt")
+def tilt_get():
+    from cs2stats import analysis
+    return jsonify(analysis.tilt_state())
+
+
+@app.post("/api/tilt")
+def tilt_set():
+    from cs2stats import analysis
+    b = request.get_json(silent=True) or {}
+    if "enabled" in b:
+        db.set_setting("tilt_enabled", "1" if b["enabled"] else "0")
+    for k, lo, hi in (("losses", 2, 10), ("drop", 100, 3000)):
+        if k in b:
+            try:
+                db.set_setting("tilt_" + k, str(max(lo, min(hi, int(b[k])))))
+            except (TypeError, ValueError):
+                pass
+    return jsonify({"ok": True, **analysis.tilt_state()})
+
+
+@app.get("/api/extras/zones")
+def extras_zones():
+    from cs2stats import extras
+    where, args = _where()
+    return jsonify(extras.zones(where, args, request.args.get("zmap")))
+
+
+@app.get("/api/extras/aim")
+def extras_aim():
+    from cs2stats import extras
+    where, args = _where()
+    return jsonify(extras.aim_trend(where, args))
+
+
+@app.get("/api/goals")
+def goals_get():
+    from cs2stats import extras
+    return jsonify(extras.goals())
+
+
+@app.post("/api/goals")
+def goals_save():
+    from cs2stats import extras
+    extras.save_goals((request.get_json(silent=True) or {}).get("goals", []))
+    return jsonify(extras.goals())
+
+
+@app.get("/api/autostart")
+def autostart_get():
+    from cs2stats import autostart
+    return jsonify(autostart.status())
+
+
+@app.post("/api/autostart")
+def autostart_set():
+    from cs2stats import autostart
+    body = request.get_json(silent=True) or {}
+    if "browser" in body:
+        try:
+            mode = autostart.set_browser_mode(body["browser"])
+        except ValueError as e:
+            return jsonify({"ok": False, "message": str(e)}), 400
+        msg = {"close": "Se abrirá la página al cerrar CS2", "open": "Se abrirá la página al abrir CS2",
+               "never": "No se abrirá la página sola"}[mode]
+        return jsonify({"ok": True, **autostart.status(), "message": msg})
+    on = bool(body.get("enabled"))
+    try:
+        st = autostart.enable() if on else autostart.disable()
+        return jsonify({"ok": True, **st, "message": "La app se abrirá sola al arrancar CS2" if on else "Arranque automático desactivado"})
+    except Exception as e:
+        return jsonify({"ok": False, "message": f"No se pudo cambiar: {e}"}), 500
+
+
+@app.get("/api/utils")
+def utils_status():
+    from cs2stats import utils_extra as u
+    return jsonify({"notify": u.notifications_on(), "backups": u.list_backups(), "last_backup": db.get_setting("last_backup"),
+                    "backup_dir": str(u.BACKUP_DIR), "alerts": u.alerts(), "items": u.inventory_items()})
+
+
+@app.post("/api/utils/notify")
+def utils_notify():
+    from cs2stats import utils_extra as u
+    body = request.get_json(silent=True) or {}
+    if "enabled" in body:
+        db.set_setting("notify_enabled", "1" if body["enabled"] else "0")
+    if body.get("test"):
+        ok = u.notify("CS2 FerniPlayer", "Así te avisaré cuando tu partida esté lista o salte una alerta de precio.", force=True)
+        return jsonify({"ok": ok, "message": "Notificación de prueba enviada" if ok else "No se pudo mostrar la notificación"})
+    return jsonify({"ok": True})
+
+
+@app.post("/api/utils/backup")
+def utils_backup():
+    from cs2stats import utils_extra as u
+    r = u.make_backup()
+    return jsonify({"ok": True, "message": f"Copia guardada: {r['name']}", **r})
+
+
+@app.get("/api/utils/backup/<name>")
+def utils_backup_download(name):
+    from cs2stats import utils_extra as u
+    p = u.backup_path(name)
+    if not p:
+        abort(404)
+    return send_from_directory(p.parent, p.name, as_attachment=True)
+
+
+@app.post("/api/utils/alerts")
+def utils_alert_add():
+    from cs2stats import utils_extra as u
+    b = request.get_json(silent=True) or {}
+    try:
+        u.add_alert(b.get("item"), b.get("cond"), b.get("price"))
+        return jsonify({"ok": True, "message": "Alerta creada"})
+    except (ValueError, TypeError) as e:
+        return jsonify({"ok": False, "message": str(e)}), 400
+
+
+@app.delete("/api/utils/alerts/<int:aid>")
+def utils_alert_del(aid):
+    from cs2stats import utils_extra as u
+    u.delete_alert(aid)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/utils/alerts/check")
+def utils_alert_check():
+    from cs2stats import utils_extra as u
+    try:
+        n = u.check_alerts()
+        return jsonify({"ok": True, "message": f"Precios revisados · {n} alerta(s) cumplida(s)" if n else "Precios revisados · ninguna alerta se cumple todavía"})
+    except Exception as e:
+        return jsonify({"ok": False, "message": f"No se pudieron consultar los precios: {e}"}), 502
+
+
+@app.get("/api/extras/duels")
+def extras_duels():
+    from cs2stats import extras
+    where, args = _where()
+    return jsonify(extras.duels(where, args))
+
+
+@app.get("/api/extras/economy")
+def extras_economy():
+    from cs2stats import extras
+    where, args = _where()
+    return jsonify(extras.economy(where, args))
+
+
+@app.get("/api/money")
+def money_total():
+    """Dinero de partida acumulado de TODAS tus partidas registradas en vivo.
+
+    Incluye la partida que estés jugando y las que se quedaron a medias (desconexión),
+    y no depende de los filtros de la página.
+    """
+    a = db.q1("""SELECT COALESCE(SUM(money_earned), 0) earned, COALESCE(SUM(money_spent), 0) spent,
+                        COUNT(*) n, SUM(status='live') live
+                 FROM matches WHERE money_spent IS NOT NULL OR money_earned IS NOT NULL""")
+    # Reinicio del contador: no se borra nada, se resta lo que había en el momento de reiniciar
+    base = json.loads(db.get_setting("money_baseline") or "null") or {"earned": 0, "spent": 0, "n": 0, "at": None}
+    earned, spent = a["earned"] - base["earned"], a["spent"] - base["spent"]
+    return jsonify({"earned": earned, "spent": spent, "total": earned - spent,
+                    "matches": max(0, a["n"] - base["n"]), "live": bool(a["live"]), "reset_at": base["at"],
+                    "can_undo": bool(db.get_setting("money_baseline_prev"))})
+
+
+@app.post("/api/money/reset")
+def money_reset():
+    """Pone GANADO/GASTADO/TOTAL a 0. Exige confirmación explícita (la web pide estar seguro dos veces)."""
+    body = request.get_json(silent=True) or {}
+    if body.get("undo"):
+        prev = db.get_setting("money_baseline_prev")
+        if prev is None:
+            return jsonify({"ok": False, "message": "No hay ningún reinicio que deshacer"}), 400
+        db.set_setting("money_baseline", prev)
+        db.ex("DELETE FROM settings WHERE key='money_baseline_prev'")
+        return jsonify({"ok": True, "message": "Reinicio deshecho: vuelves a ver el acumulado anterior"})
+    if body.get("confirm") != "REINICIAR":
+        return jsonify({"ok": False, "message": "Falta la confirmación"}), 400
+    a = db.q1("""SELECT COALESCE(SUM(money_earned), 0) earned, COALESCE(SUM(money_spent), 0) spent, COUNT(*) n
+                 FROM matches WHERE money_spent IS NOT NULL OR money_earned IS NOT NULL""")
+    db.set_setting("money_baseline_prev", db.get_setting("money_baseline") or "null")
+    db.set_setting("money_baseline", json.dumps({"earned": a["earned"], "spent": a["spent"], "n": a["n"],
+                                                 "at": datetime.now().isoformat(timespec="seconds")}))
+    return jsonify({"ok": True, "message": "Contador de dinero a 0"})
+
+
+@app.get("/api/processing")
+def processing():
+    from cs2stats import pipeline
+    return jsonify(pipeline.last_match_progress())
+
+
+@app.get("/api/matches")
+def matches():
+    where, args = _where()
+    if request.args.get("all"):
+        where = where.replace("status='finished'", "1=1")
+    return jsonify(db.q(f"SELECT * FROM matches WHERE {where} OR status='live' ORDER BY played_at DESC", args))
+
+
+@app.get("/api/match/<int:mid>")
+def match(mid):
+    m = db.q1("SELECT * FROM matches WHERE id=?", (mid,))
+    if not m:
+        abort(404)
+    return jsonify({
+        "match": m,
+        "players": db.q("SELECT * FROM match_players WHERE match_id=? ORDER BY my_team DESC, rating DESC", (mid,)),
+        "rounds": db.q("SELECT * FROM rounds WHERE match_id=? ORDER BY num", (mid,)),
+        "weapons": db.q("SELECT * FROM weapon_kills WHERE match_id=? ORDER BY kills DESC", (mid,)),
+    })
+
+
+@app.get("/api/match/<int:mid>/spatial")
+def match_spatial(mid):
+    try:
+        data = importer.spatial_for(mid)
+    except Exception as e:
+        return jsonify(error=str(e)), 500
+    if not data:
+        return jsonify(error="Esta partida no tiene demo ni datos en vivo: descarga su demo en CS2 (Ver → Tus partidas) y se importará sola."), 404
+    return jsonify(data)
+
+
+@app.get("/api/heat")
+def heat_all():
+    """Partidas con mapa de calor (para elegir una) + evolución de tu puntería partida a partida."""
+    rows = db.q("""SELECT id, map, played_at, result, my_score, enemy_score, my_steamid, rating, status, mode,
+                          CASE WHEN demo_file IS NOT NULL THEN 'demo' ELSE 'gsi' END kind
+                   FROM matches
+                   WHERE demo_file IS NOT NULL OR id IN (SELECT DISTINCT match_id FROM gsi_events)
+                   ORDER BY played_at DESC""")
+    out = {"matches": [], "aim": []}
+    for m in rows:
+        try:
+            s = importer.spatial_for(m["id"])
+        except Exception:
+            s = None
+        if not s:
+            continue
+        base = {k: m[k] for k in ("id", "map", "played_at", "result", "my_score", "enemy_score", "rating",
+                                  "kind", "status", "mode")}
+        out["matches"].append(base)
+        a = s["aim"].get(m["my_steamid"])
+        if a:
+            out["aim"].append({**base, **a})
+    return jsonify(out)
+
+
+@app.get("/api/news")
+def news_feed():
+    from cs2stats import news
+    out = {"version": news.version_info(), "refreshed": news.last_refresh(), "every_hours": 6}
+    try:
+        out["news"] = news.news()
+    except Exception as e:
+        out["news"], out["error"] = [], f"No se pudieron cargar las noticias de Steam: {e}"
+    return jsonify(out)
+
+
+@app.get("/api/marketcap")
+def market_cap():
+    from cs2stats import news
+    return jsonify(news.marketcap(force=request.args.get("force") == "1", source=request.args.get("source")))
+
+
+@app.post("/api/marketcap/import")
+def market_cap_import():
+    """Historial de Pricempire: archivo .json subido o el JSON en el cuerpo de la petición."""
+    from cs2stats import news
+    f = request.files.get("file")
+    raw = f.read() if f else request.get_data()
+    try:
+        return jsonify(news.import_pricempire(json.loads(raw)))
+    except Exception as e:
+        return jsonify({"ok": False, "message": str(e)}), 400
+
+
+@app.get("/api/weapon-icon/<name>")
+def weapon_icon(name):
+    from cs2stats import radar
+    if not name.replace("_", "").isalnum():
+        abort(400)
+    svg = radar.weapon_icon(name)
+    if not svg:
+        abort(404)
+    r = app.response_class(svg, mimetype="image/svg+xml")
+    r.headers["Cache-Control"] = "max-age=604800"
+    return r
+
+
+@app.get("/api/radar/<map_name>")
+def radar_image(map_name):
+    from cs2stats import radar
+    if not map_name.replace("_", "").isalnum():
+        abort(400)
+    png = radar.radar_png(map_name, request.args.get("layer", ""))
+    if not png:
+        abort(404)
+    return send_from_directory(png.parent, png.name, max_age=86400)
+
+
+@app.delete("/api/match/<int:mid>")
+def delete_match(mid):
+    with db.transaction() as c:
+        for t in ("match_players", "rounds", "weapon_kills", "match_spatial"):
+            c.execute(f"DELETE FROM {t} WHERE match_id=?", (mid,))
+        c.execute("DELETE FROM matches WHERE id=?", (mid,))
+        # Se recuerda la demo como ignorada para no reimportarla sola
+        c.execute("UPDATE imported_files SET status='ignored', match_id=NULL WHERE match_id=?", (mid,))
+    return jsonify(ok=True)
+
+
+@app.get("/api/live")
+def live():
+    return jsonify(gsi.live_status())
+
+
+@app.get("/api/status")
+def status():
+    d = config.cs2_game_dir()
+    cfg = d / "cfg" / config.GSI_CFG_NAME if d else None
+    return jsonify({
+        "cs2_dir": str(d) if d else None,
+        "gsi_installed": bool(cfg and cfg.exists()),
+        "gsi_last": gsi.live["last"],
+        "accounts": importer.accounts(),
+        "my_ids": importer.my_ids(),
+        "demo_folders": [str(f) for f in config.demo_folders()],
+        "scanner": importer.status,
+        "pending": len(importer.pending_demos()),
+        "errors": db.q("SELECT path, message, at FROM imported_files WHERE status='error' ORDER BY at DESC"),
+    })
+
+
+@app.post("/api/scan")
+def scan():
+    threading.Thread(target=importer.scan_now, daemon=True).start()
+    return jsonify(ok=True)
+
+
+@app.post("/api/retry")
+def retry():
+    importer.retry_errors()
+    threading.Thread(target=importer.scan_now, daemon=True).start()
+    return jsonify(ok=True)
+
+
+@app.post("/api/install-gsi")
+def install_gsi():
+    ok, msg = config.install_gsi_cfg()
+    return jsonify(ok=ok, message=msg)
+
+
+@app.post("/api/import")
+def upload():
+    f = request.files.get("demo")
+    if not f or not f.filename.lower().endswith(".dem"):
+        return jsonify(ok=False, message="Sube un archivo .dem"), 400
+    dest = config.UPLOAD_DIR / secure_filename(f.filename)
+    f.save(dest)
+    return jsonify(importer.import_demo(dest))
+
+
+@app.post("/api/import-csstats")
+def upload_csstats():
+    f = request.files.get("page")
+    if not f or not f.filename.lower().endswith((".html", ".htm")):
+        return jsonify(ok=False, message="Sube la página de csstats guardada (.html)"), 400
+    dest = config.CSSTATS_DIR / secure_filename(f.filename)
+    f.save(dest)
+    try:
+        r = importer.import_csstats_file(dest)
+    except Exception as e:
+        return jsonify(ok=False, message=str(e)), 400
+    return jsonify(r)
+
+
+@app.get("/api/autodemo")
+def autodemo_status():
+    from cs2stats import autodemo
+    key = db.get_setting("steam_webapi_key") or ""
+    return jsonify({
+        "status": autodemo.status,
+        "enabled": db.get_setting("autodemo_enabled", "1") == "1",
+        "webapi": {"key": ("•" * 8 + key[-4:]) if key else None,
+                   "auth": bool(db.get_setting("steam_auth_code")),
+                   "last_code": db.get_setting("steam_last_sharecode"),
+                   "status": db.get_setting("webapi_status")},
+        "recent": db.q("SELECT * FROM auto_demos ORDER BY matchtime DESC LIMIT 15"),
+    })
+
+
+@app.post("/api/autodemo/run")
+def autodemo_run():
+    from cs2stats import autodemo
+    threading.Thread(target=autodemo.run_once, kwargs={"force": True}, daemon=True).start()
+    return jsonify(ok=True)
+
+
+@app.post("/api/autodemo/settings")
+def autodemo_settings():
+    import re as _re
+    from cs2stats import webapi
+    d = request.get_json(silent=True) or {}
+    if "enabled" in d:
+        db.set_setting("autodemo_enabled", "1" if d["enabled"] else "0")
+    key, auth, code = (str(d.get(k) or "").strip() for k in ("key", "auth", "last_code"))
+    if key:
+        if not _re.fullmatch(r"[0-9A-Fa-f]{32}", key):
+            return jsonify(ok=False, message="La clave de la Web API son 32 caracteres (0-9, A-F)"), 400
+        db.set_setting("steam_webapi_key", key.upper())
+    if auth:
+        if not _re.fullmatch(r"[A-Za-z0-9]{4}-[A-Za-z0-9]{5}-[A-Za-z0-9]{4}", auth):
+            return jsonify(ok=False, message="El código de autenticación tiene el formato XXXX-XXXXX-XXXX"), 400
+        db.set_setting("steam_auth_code", auth.upper())
+    if code:
+        if not webapi.valid_sharecode(code):
+            return jsonify(ok=False, message="El código de partida empieza por CSGO- (p. ej. CSGO-xxxxx-xxxxx-xxxxx-xxxxx-xxxxx)"), 400
+        db.set_setting("steam_last_sharecode", code)
+    if d.get("clear_webapi"):
+        for k in ("steam_webapi_key", "steam_auth_code", "steam_last_sharecode", "webapi_status"):
+            db.ex("DELETE FROM settings WHERE key=?", (k,))
+    return jsonify(ok=True, message="Guardado")
+
+
+@app.get("/api/inventory")
+def inventory_get():
+    from cs2stats import inventory
+    return jsonify(inventory.latest())
+
+
+@app.post("/api/inventory/refresh")
+def inventory_refresh():
+    from cs2stats import inventory
+    threading.Thread(target=inventory.refresh, daemon=True).start()
+    return jsonify(ok=True)
+
+
+@app.get("/api/csstats-profile")
+def csstats_profile():
+    raw = db.get_setting("csstats_profile")
+    return jsonify(json.loads(raw) if raw else None)
+
+
+@app.get("/")
+def index():
+    return send_from_directory(Path(app.root_path) / "static", "index.html", max_age=0)
+
+
+@app.after_request
+def no_stale_assets(resp):
+    # Que el navegador revise siempre la página y su JS/CSS: así los cambios se ven al recargar
+    if request.path == "/" or request.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+if __name__ == "__main__":
+    if config.PORT == 3030:  # una copia de pruebas en otro puerto no toca el .cfg de CS2
+        ok, msg = config.install_gsi_cfg()
+        print("[GSI]", msg)
+    importer.start_background(interval=600)  # busca demos nuevas en las carpetas cada 10 minutos
+    if config.PORT == 3030:  # la copia de pruebas no descarga ni actualiza sola
+        from cs2stats import autodemo, inventory
+        autodemo.start_background(interval=600)
+        inventory.start_background(every_hours=6)
+        from cs2stats import news
+        news.start_background(every_hours=6)  # noticias (traducidas), versión y market cap
+        from cs2stats import utils_extra
+        utils_extra.start_background()        # alertas de precio (cada hora) y copia semanal de la base de datos
+        try:  # arranque con CS2: si está activado y el vigilante no corre, se pone en marcha
+            from cs2stats import autostart
+            if autostart.status()["enabled"] and not autostart.watcher_running():
+                autostart.enable()
+        except Exception as e:
+            print("[vigilante]", e)
+    url = f"http://{config.HOST}:{config.PORT}"
+    print(f"\n  CS2 Stats en {url}\n  (Ctrl+C para cerrar)\n")
+    if not os.environ.get("CS2STATS_NO_BROWSER"):
+        from cs2stats.browser import open_url
+        threading.Timer(1.2, lambda: open_url(url)).start()  # en Chrome si está instalado
+    app.run(host=config.HOST, port=config.PORT, debug=False, threaded=True)

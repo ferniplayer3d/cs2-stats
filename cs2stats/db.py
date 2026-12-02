@@ -1,0 +1,146 @@
+import sqlite3
+import threading
+from .config import DB_PATH
+
+_lock = threading.RLock()
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS matches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL,              -- gsi | demo | gsi+demo
+    status TEXT NOT NULL,              -- live | finished | incomplete
+    demo_file TEXT UNIQUE,
+    map TEXT, mode TEXT,
+    played_at TEXT, ended_at TEXT,
+    my_steamid TEXT, my_name TEXT,
+    my_score INTEGER DEFAULT 0, enemy_score INTEGER DEFAULT 0,
+    result TEXT,                       -- W | L | T
+    rounds INTEGER DEFAULT 0,
+    kills INTEGER DEFAULT 0, deaths INTEGER DEFAULT 0, assists INTEGER DEFAULT 0,
+    hs_kills INTEGER, damage INTEGER, utility_damage INTEGER, enemies_flashed INTEGER,
+    mvps INTEGER DEFAULT 0, score INTEGER DEFAULT 0,
+    kast_rounds INTEGER, k2 INTEGER, k3 INTEGER, k4 INTEGER, k5 INTEGER,
+    opening_kills INTEGER, opening_deaths INTEGER,
+    rating REAL,
+    premier_old INTEGER, premier_new INTEGER
+);
+CREATE TABLE IF NOT EXISTS match_players (
+    match_id INTEGER, steamid TEXT, name TEXT, is_me INTEGER, my_team INTEGER,
+    kills INTEGER, deaths INTEGER, assists INTEGER, hs_kills INTEGER,
+    damage INTEGER, adr REAL, kast REAL, rating REAL, mvps INTEGER, premier INTEGER,
+    PRIMARY KEY (match_id, steamid)
+);
+CREATE TABLE IF NOT EXISTS rounds (
+    match_id INTEGER, num INTEGER, my_side TEXT, winner_side TEXT, won INTEGER,
+    kills INTEGER, hs INTEGER, damage INTEGER, died INTEGER, reason TEXT,
+    PRIMARY KEY (match_id, num)
+);
+CREATE TABLE IF NOT EXISTS weapon_kills (
+    match_id INTEGER, weapon TEXT, kills INTEGER, hs INTEGER,
+    PRIMARY KEY (match_id, weapon)
+);
+CREATE TABLE IF NOT EXISTS imported_files (
+    path TEXT PRIMARY KEY, status TEXT, message TEXT, match_id INTEGER, at TEXT
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS gsi_events (      -- lo que llega en vivo: pos | kill | death | shots
+    match_id INTEGER, ts REAL, type TEXT, x REAL, y REAL, z REAL,
+    weapon TEXT, hs INTEGER, round INTEGER, side TEXT, n INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_gsi_events_match ON gsi_events(match_id);
+CREATE TABLE IF NOT EXISTS match_spatial (   -- mapas de calor y aim (JSON), sale de la demo
+    match_id INTEGER PRIMARY KEY, version INTEGER, data TEXT
+);
+"""
+
+
+def connect():
+    c = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA journal_mode=WAL")
+    return c
+
+
+MIGRATIONS = {
+    "matches": {
+        "external_id": "TEXT",        # id de partida en csstats.gg
+        "csstats_rating": "REAL",
+        "clutch_won": "INTEGER",
+        "rank_value": "INTEGER",      # rango competitivo / nivel FACEIT
+        "has_banned": "INTEGER",
+        "money_earned": "INTEGER",    # $ del juego ganados (recompensas), registrado en vivo
+        "money_spent": "INTEGER",     # $ del juego gastados en compras, registrado en vivo
+    },
+    "rounds": {
+        "my_equip": "INTEGER",        # valor de tu equipo al acabar la compra (demo)
+        "team_equip": "REAL",         # media de tu equipo
+        "enemy_equip": "REAL",        # media del rival
+    },
+    "weapon_kills": {
+        "shots": "INTEGER",           # disparos tuyos con esa arma (demo)
+        "hits": "INTEGER",            # disparos que dieron a un enemigo
+    },
+}
+
+_conn = connect()
+with _lock:
+    _conn.executescript(SCHEMA)
+    for table, cols in MIGRATIONS.items():
+        have = {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}
+        for col, typ in cols.items():
+            if col not in have:
+                _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+    _conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_matches_external ON matches(external_id)")
+    _conn.commit()
+
+
+def q(sql, args=()):
+    with _lock:
+        return [dict(r) for r in _conn.execute(sql, args).fetchall()]
+
+
+def q1(sql, args=()):
+    r = q(sql, args)
+    return r[0] if r else None
+
+
+def ex(sql, args=()):
+    with _lock:
+        cur = _conn.execute(sql, args)
+        _conn.commit()
+        return cur.lastrowid
+
+
+def insert(table, row, replace=False):
+    cols = ", ".join(row)
+    ph = ", ".join("?" for _ in row)
+    verb = "INSERT OR REPLACE" if replace else "INSERT"
+    return ex(f"{verb} INTO {table} ({cols}) VALUES ({ph})", tuple(row.values()))
+
+
+def update(table, row, where, args):
+    sets = ", ".join(f"{k}=?" for k in row)
+    ex(f"UPDATE {table} SET {sets} WHERE {where}", tuple(row.values()) + tuple(args))
+
+
+def get_setting(key, default=None):
+    r = q1("SELECT value FROM settings WHERE key=?", (key,))
+    return r["value"] if r else default
+
+
+def set_setting(key, value):
+    ex("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, str(value)))
+
+
+def transaction():
+    """with db.transaction() as c: ... (bloquea y hace commit/rollback)."""
+    class _T:
+        def __enter__(self):
+            _lock.acquire()
+            return _conn
+        def __exit__(self, et, e, tb):
+            try:
+                _conn.rollback() if et else _conn.commit()
+            finally:
+                _lock.release()
+    return _T()

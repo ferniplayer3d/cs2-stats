@@ -1,0 +1,2107 @@
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (v, d = 0) => v == null || Number.isNaN(v) ? "—" : Number(v).toFixed(d);
+const MAPS = m => (m || "?").replace(/^(de|cs|ar)_/, "").replace(/^./, c => c.toUpperCase());
+const MODES = { premier: "Premier", competitive: "Competitivo", wingman: "Wingman", casual: "Casual", deathmatch: "Deathmatch", unknown: "Otro", gungameprogressive: "Carrera de armas", faceit: "FACEIT", unranked: "Sin rango" };
+const SKILL = ["", "Plata I", "Plata II", "Plata III", "Plata IV", "Plata Élite", "Plata Élite Maestro", "Nova de Oro I", "Nova de Oro II", "Nova de Oro III", "Nova de Oro Maestro", "Guardián Maestro I", "Guardián Maestro II", "Guardián Maestro Élite", "Guardián Maestro Distinguido", "Águila Legendaria", "Águila Legendaria Maestra", "Maestro Supremo de Primera Clase", "Élite Global"];
+const SOURCES = { gsi: "en vivo", demo: "demo", "gsi+demo": "vivo+demo", csstats: "csstats", "csstats+demo": "csstats+demo" };
+function rankCell(m) {
+  if (m.premier_new) {
+    const pd = m.premier_old ? m.premier_new - m.premier_old : null;
+    return m.premier_new + (pd != null ? ` <span class="${pd >= 0 ? "up" : "down"}">${pd >= 0 ? "+" : ""}${pd}</span>` : "");
+  }
+  if (m.rank_value && m.mode === "competitive") return `<span title="Rango competitivo de mapa">${esc(SKILL[m.rank_value] || "Rango " + m.rank_value)}</span>`;
+  if (m.rank_value && m.mode === "faceit") return `FACEIT nv. ${m.rank_value}`;
+  return "—";
+}
+const date = s => s ? new Date(s).toLocaleString("es-ES", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
+const api = (u, o) => fetch(u, o).then(r => r.json());
+
+let metric = "rating";
+let summaryData = null;
+
+function toast(msg, ms = 3500) {
+  const t = $("#toast"); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
+}
+function qs() {
+  const p = new URLSearchParams();
+  if ($("#fMode").value) p.set("mode", $("#fMode").value);
+  if ($("#fMap").value) p.set("map", $("#fMap").value);
+  if ($("#fLast").value) p.set("last", $("#fLast").value);
+  return p.toString();
+}
+
+// ---------- Resumen ----------
+async function loadSummary() {
+  const d = summaryData = await api("/api/summary?" + qs());
+  fillSelect($("#fMode"), d.filters.modes, m => MODES[m] || m);
+  fillSelect($("#fMap"), d.filters.maps, MAPS);
+  renderPremier(d.premier);
+  renderKpis(d.kpis);
+  renderChart();
+  renderMaps(d.maps);
+  renderWeapons(d.weapons);
+}
+function fillSelect(sel, values, label) {
+  const cur = sel.value;
+  const first = sel.options[0].outerHTML;
+  sel.innerHTML = first + values.map(v => `<option value="${esc(v)}">${esc(label(v))}</option>`).join("");
+  sel.value = values.includes(cur) ? cur : "";
+}
+function renderPremier(p) {
+  const el = $("#premier");
+  if (!p) { el.hidden = true; return; }
+  const diff = p.premier_old ? p.premier_new - p.premier_old : null;
+  const tier = premierTier(p.premier_new);
+  el.hidden = false;
+  // El color sale del rating cada vez que se pinta: si bajas o subes de franja, cambia solo
+  el.className = `premier tier-${tier.n}`;
+  el.style.setProperty("--tier", tier.color);
+  el.title = `Premier ${tier.range} · ${tier.name}${diff != null ? ` · última partida ${diff >= 0 ? "+" : ""}${diff}` : ""}`;
+  el.innerHTML = `<span class="prem-label">Premier</span>` +
+    `<span class="prem-badge"><i class="prem-stripes"></i><b>${String(Math.round(p.premier_new)).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}</b></span>` +
+    (diff != null ? `<small class="prem-diff ${diff >= 0 ? "up" : "down"}">${diff >= 0 ? "▲ +" : "▼ "}${Math.abs(diff).toLocaleString("es-ES")}</small>` : "");
+}
+// Franjas de Premier con los colores del juego (cada 5.000 puntos)
+const PREMIER_TIERS = [
+  { min: 0, color: "#b0c3d9", name: "Gris" },
+  { min: 5000, color: "#8cc6ff", name: "Azul claro" },
+  { min: 10000, color: "#6a7dff", name: "Azul" },
+  { min: 15000, color: "#c166ff", name: "Morado" },
+  { min: 20000, color: "#f03cff", name: "Rosa" },
+  { min: 25000, color: "#eb4b4b", name: "Rojo" },
+  { min: 30000, color: "#fed700", name: "Oro" },
+];
+function premierTier(v) {
+  let i = 0;
+  PREMIER_TIERS.forEach((t, j) => { if (v >= t.min) i = j; });
+  const t = PREMIER_TIERS[i], next = PREMIER_TIERS[i + 1];
+  const fmtN = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return { n: i, color: t.color, name: t.name, range: next ? `${fmtN(t.min)}–${fmtN(next.min - 1)}` : `${fmtN(t.min)}+` };
+}
+function renderKpis(k) {
+  const tiles = [
+    ["Partidas", k.matches, `${k.wins}V · ${k.losses}D${k.ties ? ` · ${k.ties}E` : ""}`],
+    ["% Victorias", k.winrate != null ? fmt(k.winrate, 1) + "%" : "—", ""],
+    ["Rating", fmt(k.rating, 2), "demos: HLTV 1.0 · csstats: el suyo"],
+    ["K/D", fmt(k.kd, 2), `${k.kills ?? 0} / ${k.deaths ?? 0}`],
+    ["ADR", fmt(k.adr, 1), "daño medio por ronda"],
+    ["HS %", k.hs != null ? fmt(k.hs, 1) + "%" : "—", ""],
+    ["KAST", k.kast != null ? fmt(k.kast, 1) + "%" : "—", `solo tus ${k.detail_n} partidas con demo`],
+    ["Duelos iniciales", k.opening != null ? fmt(k.opening, 1) + "%" : "—", `ganados · ${k.detail_n} con demo`],
+    ["Multikills", (k.k3 ?? 0) + (k.k4 ?? 0) + (k.k5 ?? 0), `3K ${k.k3 ?? 0} · 4K ${k.k4 ?? 0} · ACE ${k.k5 ?? 0}`],
+  ];
+  $("#kpis").innerHTML = tiles.map(([l, v, s]) =>
+    `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+  loadMoney();
+}
+
+// Dinero del juego: $ con punto en los miles desde 1.000
+const cash = v => (v < 0 ? "-" : "") + "$" + String(Math.abs(Math.round(v || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+// Acumulado de todas tus partidas en vivo (no depende de los filtros); se actualiza durante la partida
+async function loadMoney() {
+  try { renderMoney(await api("/api/money")); } catch { }
+}
+function renderMoney(m) {
+  const box = $("#moneyBox"); if (!box) return;
+  m = m || { earned: 0, spent: 0, total: 0, matches: 0 };
+  const per = n => m.matches ? `${cash(n / m.matches)} por partida` : "";
+  box.innerHTML = `
+    <div class="money-head">Dinero en partida · ${m.reset_at ? `desde el ${new Date(m.reset_at).toLocaleDateString("es-ES", { day: "numeric", month: "short" })}` : "acumulado"}${m.live ? ' <span class="res live">EN VIVO</span>' : ""}</div>
+    <div class="money-row earned"><span class="ml">GANADO</span><span class="mv">${cash(m.earned)}</span><span class="ms">${per(m.earned)}</span></div>
+    <div class="money-row spent"><span class="ml">GASTADO</span><span class="mv">${cash(m.spent)}</span><span class="ms">${per(m.spent)}</span></div>
+    <div class="money-row total"><span class="ml">TOTAL</span><span class="mv">${cash(m.total)}</span><span class="ms">${m.matches ? `${m.matches} ${m.matches === 1 ? "partida" : "partidas"} en vivo` : "Juega con la app abierta para registrarlo"}</span></div>`;
+}
+
+// ---------- Gráfico de línea (SVG propio) ----------
+const METRICS = {
+  rating: { t: "Rating por partida", d: 2, ref: 1 },
+  adr: { t: "ADR por partida", d: 1 },
+  kd: { t: "K/D por partida", d: 2, ref: 1 },
+  premier_new: { t: "Evolución Premier", d: 0 },
+};
+// Zoom del gráfico: ventana visible en índices de partida [a, b] (null = todo)
+let chartView = null, chartKey = "";
+// En Premier, miles con punto: 1.000, 17.946
+const cfmt = (v, d) => metric === "premier_new" && v != null && !Number.isNaN(v)
+  ? (v < 0 ? "-" : "") + String(Math.round(Math.abs(v))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")
+  : fmt(v, d);
+const MIN_SPAN = 4;  // como mucho, 5 partidas en pantalla
+function setChartView(a, b, n) {
+  const span = Math.max(MIN_SPAN, Math.min(n - 1, b - a));
+  if (span >= n - 1) { chartView = null; return; }
+  a = Math.max(0, Math.min(n - 1 - span, a));
+  chartView = { a, b: a + span };
+}
+function renderChart() {
+  const el = $("#chart");
+  $("#chartTitle").textContent = METRICS[metric].t;
+  const pts = (summaryData?.trend || []).map(m => ({ ...m, kd: m.deaths ? m.kills / m.deaths : null }))
+    .filter(m => m[metric] != null);
+  if (pts.length < 2) { $("#chartLegend").innerHTML = ""; el.innerHTML = `<div class="empty">Necesitas al menos 2 partidas con este dato.</div>`; return; }
+  const key = `${metric}|${pts.length}|${pts[0].id}|${pts[pts.length - 1].id}`;
+  if (key !== chartKey) { chartKey = key; chartView = null; }  // otro dato o filtro: vuelve a verlo todo
+  const A = chartView ? chartView.a : 0, B = chartView ? chartView.b : pts.length - 1;
+  const i0 = Math.max(0, Math.floor(A)), i1 = Math.min(pts.length - 1, Math.ceil(B));
+  const W = el.clientWidth || 800, H = el.clientHeight || 240, P = { l: 44, r: 12, t: 10, b: 26 };
+  const vals = pts.map(p => p[metric]);
+  const vis = vals.slice(i0, i1 + 1);
+  let lo = Math.min(...vis), hi = Math.max(...vis);
+  if (METRICS[metric].ref != null) { lo = Math.min(lo, METRICS[metric].ref); hi = Math.max(hi, METRICS[metric].ref); }
+  const pad = (hi - lo) * 0.1 || 1; lo -= pad; hi += pad;
+  if (metric !== "premier_new") lo = Math.max(0, lo);
+  const PW = W - P.l - P.r;
+  const x = i => P.l + ((i - A) * PW) / (B - A);
+  const y = v => P.t + (1 - (v - lo) / (hi - lo)) * (H - P.t - P.b);
+  const ticks = niceTicks(lo, hi, 4);
+  const dDec = metric === "premier_new" ? 0 : METRICS[metric].d === 2 ? 1 : 0;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${METRICS[metric].t}">` +
+    `<defs><clipPath id="plotClip"><rect x="${P.l - 5}" y="0" width="${PW + 10}" height="${H}"/></clipPath></defs>`;
+  for (const t of ticks) s += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/>` +
+    `<text x="${P.l - 8}" y="${y(t) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${cfmt(t, dDec)}</text>`;
+  const ref = METRICS[metric].ref;
+  if (ref != null) s += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(ref)}" y2="${y(ref)}" stroke="var(--axis)" stroke-dasharray="4 4"/>`;
+  // Separadores de temporada Premier: se dibujan antes que la línea para quedar de fondo
+  if (metric === "premier_new" && summaryData?.seasons?.length) {
+    let lastLx = -1e9, row = 0;
+    summaryData.seasons.forEach(se => {
+      const idx = pts.findIndex(p => p.played_at >= se.start);
+      if (idx < 0) return;
+      let sx = idx === 0 ? x(0) : (x(idx - 1) + x(idx)) / 2;
+      if (sx > W - P.r) return;
+      // Temporada que empezó antes de la zona visible: su etiqueta se queda pegada al borde izquierdo
+      const next = summaryData.seasons.find(o => o.start > se.start);
+      const nextIdx = next ? pts.findIndex(p => p.played_at >= next.start) : -1;
+      if (sx < P.l) { if (nextIdx >= 0 && (x(nextIdx - 1) + x(nextIdx)) / 2 <= P.l + 30) return; sx = P.l; }
+      if (idx > 0 && sx > P.l) s +=`<line x1="${sx}" x2="${sx}" y1="${P.t}" y2="${H - P.b}" stroke="var(--neon)" stroke-opacity=".45" stroke-width="1" stroke-dasharray="5 5"/>`;
+      // Si la etiqueta choca con la anterior, bájala una fila
+      row = sx - lastLx < 26 ? (row + 1) % 3 : 0;
+      lastLx = sx;
+      s += `<text x="${sx + 4}" y="${P.t + 12 + row * 13}" font-size="11" font-weight="600" fill="var(--neon)" fill-opacity=".85">T${se.season}</text>`;
+    });
+    pts.forEach(p => { p._season = [...summaryData.seasons].reverse().find(se => p.played_at >= se.start)?.season; });
+  }
+  const vStart = Math.ceil(A - 1e-9), vEnd = Math.floor(B + 1e-9), nVis = vEnd - vStart + 1;
+  const step = Math.max(1, Math.ceil(nVis / 8));
+  const multiYear = new Date(pts[vStart].played_at).getFullYear() !== new Date(pts[vEnd].played_at).getFullYear();
+  const dfmt = multiYear ? { month: "short", year: "2-digit" } : { day: "2-digit", month: "short" };
+  for (let i = vStart; i <= vEnd; i++) {
+    if ((i - vStart) % step && i !== vEnd) continue;
+    if (i !== vEnd && vEnd - i < step / 2 && i !== vStart) continue;  // que no se pisen con la última
+    s += `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === vStart && x(i) < P.l + 30 ? "start" : i === vEnd && x(i) > W - P.r - 30 ? "end" : "middle"}" font-size="11" fill="var(--muted)">${new Date(pts[i].played_at).toLocaleDateString("es-ES", dfmt)}</text>`;
+  }
+  const line = (ys, attrs) => `<path d="${ys.map((v, i) => i < i0 - 1 || i > i1 + 1 ? "" : `${i === Math.max(0, i0 - 1) ? "M" : "L"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("")}" fill="none" stroke-linejoin="round" ${attrs}/>`;
+  const big = pts.length > 30, many = nVis > 30;
+  let avg = null;
+  if (big) {
+    // Media de las últimas 10 partidas; en Premier no cruza de una temporada a otra (el rating se reinicia)
+    const N = 10;
+    avg = vals.map((_, i) => {
+      let w = pts.slice(Math.max(0, i - N + 1), i + 1);
+      if (metric === "premier_new") w = w.filter(p => p._season === pts[i]._season);
+      return w.reduce((a, p) => a + p[metric], 0) / w.length;
+    });
+    pts.forEach((p, i) => p._avg = avg[i]);
+  }
+  s += `<g clip-path="url(#plotClip)">`;
+  if (many) {
+    // Con muchas partidas en pantalla: cada partida en gris fino y la media como línea principal
+    s += line(vals, `stroke="var(--muted)" stroke-opacity=".45" stroke-width="1"`);
+    s += line(avg, `class="neon-line" stroke="var(--neon)" stroke-width="2"`);
+  } else {
+    // Con zoom (o pocas partidas): cada partida con su punto de victoria/derrota
+    if (avg) s += line(avg, `stroke="var(--neon)" stroke-opacity=".35" stroke-width="1.5" stroke-dasharray="4 3"`);
+    s += line(vals, `class="neon-line" stroke="var(--neon)" stroke-width="2"`);
+    const r = nVis > 18 ? 3 : 4;
+    for (let i = vStart; i <= vEnd; i++) { const p = pts[i]; s += `<circle cx="${x(i)}" cy="${y(p[metric])}" r="${r}" fill="${p.result === "W" ? "var(--good)" : p.result === "L" ? "var(--bad)" : "var(--muted)"}" stroke="var(--surface)" stroke-width="2"/>`; }
+  }
+  s += `</g>`;
+  $("#chartLegend").innerHTML = (many
+    ? `<span class="lg"><i style="background:var(--neon)"></i>Media de 10 partidas</span><span class="lg"><i style="background:var(--muted)"></i>Cada partida</span>`
+    : `<span class="lg"><i style="background:var(--good)"></i>Victoria</span><span class="lg"><i style="background:var(--bad)"></i>Derrota</span>` +
+      (avg ? `<span class="lg"><i style="background:var(--neon);opacity:.5"></i>Media de 10</span>` : "")) +
+    (chartView ? `<span class="lg zoom-info">Partidas ${vStart + 1}–${vEnd + 1} de ${pts.length}</span>` : "");
+  s += `<line id="xh" y1="${P.t}" y2="${H - P.b}" stroke="var(--muted)" visibility="hidden"/>`;
+  s += `<rect x="${P.l}" y="0" width="${PW}" height="${H}" fill="transparent" id="hit"/></svg>`;
+  s += `<div class="zoom-ctl"><button data-z="in" title="Acercar">+</button><button data-z="out" title="Alejar"${chartView ? "" : " disabled"}>−</button>` +
+    `<button data-z="reset" title="Ver todas las partidas"${chartView ? "" : " disabled"}>Todo</button></div>` +
+    (chartView ? `<div class="zoom-bar"><i style="left:${(100 * A / (pts.length - 1)).toFixed(2)}%;width:${(100 * (B - A) / (pts.length - 1)).toFixed(2)}%"></i></div>` : "");
+  el.innerHTML = s;
+  el.classList.toggle("zoomed", !!chartView);
+  const svg = el.querySelector("svg"), tip = $("#tip"), xh = el.querySelector("#xh");
+  const hit = el.querySelector("#hit");
+  const idxAt = e => {
+    const r = svg.getBoundingClientRect();
+    return A + (((e.clientX - r.left) * (W / r.width) - P.l) / PW) * (B - A);
+  };
+  const n = pts.length;
+  const zoomAt = (f, c) => {  // f < 1 acerca, f > 1 aleja; c = partida que se queda bajo el ratón
+    const span = (B - A) * f;
+    setChartView(c - (c - A) * f, c - (c - A) * f + span, n);
+    renderChart();
+  };
+  el.querySelector(".zoom-ctl").onclick = e => {
+    const z = e.target.dataset?.z; if (!z) return;
+    if (z === "reset") { chartView = null; renderChart(); } else zoomAt(z === "in" ? 0.5 : 2, (A + B) / 2);
+  };
+  // Rueda del ratón: zoom centrado en el ratón (si ya está todo a la vista, deja hacer scroll a la página)
+  el.onwheel = e => {
+    if (!svg.contains(e.target)) return;
+    const out = e.deltaY > 0;
+    if (out && !chartView) return;
+    if (!out && B - A <= MIN_SPAN + 1e-6) { e.preventDefault(); return; }
+    e.preventDefault();
+    tip.hidden = true;
+    zoomAt(out ? 1.25 : 0.8, Math.max(0, Math.min(n - 1, idxAt(e))));
+  };
+  // Arrastrar para moverse por el gráfico con zoom
+  let drag = null;
+  hit.addEventListener("mousedown", e => {
+    if (!chartView || e.button !== 0) return;
+    const r = svg.getBoundingClientRect();
+    drag = { x: e.clientX, a: A, per: (B - A) / (PW * r.width / W), moved: false };
+    e.preventDefault();
+    const move = ev => {
+      const dx = ev.clientX - drag.x;
+      if (Math.abs(dx) > 3) drag.moved = true;
+      if (!drag.moved) return;
+      tip.hidden = true;
+      setChartView(drag.a - dx * drag.per, drag.a - dx * drag.per + (B - A), n);
+      cancelAnimationFrame(drag.raf); drag.raf = requestAnimationFrame(renderChart);
+    };
+    const up = () => {
+      removeEventListener("mousemove", move); removeEventListener("mouseup", up);
+      chartDragged = drag.moved; drag = null; el.classList.remove("dragging");
+    };
+    el.classList.add("dragging");
+    addEventListener("mousemove", move); addEventListener("mouseup", up);
+  });
+  hit.addEventListener("dblclick", () => { chartView = null; renderChart(); });
+  hit.addEventListener("mousemove", e => {
+    if (el.classList.contains("dragging")) return;
+    const i = Math.max(vStart, Math.min(vEnd, Math.round(idxAt(e))));
+    const p = pts[i];
+    xh.setAttribute("x1", x(i)); xh.setAttribute("x2", x(i)); xh.setAttribute("visibility", "visible");
+    tip.hidden = false;
+    tip.innerHTML = `<b>${cfmt(p[metric], METRICS[metric].d)}</b> ${metric === "premier_new" ? "Premier" : METRICS[metric].t.split(" ")[0]}${p._avg != null ? ` · media ${cfmt(p._avg, METRICS[metric].d)}` : ""}${metric === "premier_new" && p._season ? ` · Temporada ${p._season}` : ""}<br>${MAPS(p.map)} · <span class="res ${p.result}">${resLabel(p.result)}</span><br>${p.kills}/${p.deaths} · ${date(p.played_at)}`;
+    tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px";
+    tip.style.top = (e.clientY - tip.offsetHeight - 10) + "px";
+  });
+  hit.addEventListener("mouseleave", () => { tip.hidden = true; xh.setAttribute("visibility", "hidden"); });
+  hit.addEventListener("click", e => {
+    if (chartDragged) { chartDragged = false; return; }  // fue un arrastre, no un clic
+    openMatch(pts[Math.max(vStart, Math.min(vEnd, Math.round(idxAt(e))))].id);
+  });
+}
+let chartDragged = false;
+function niceTicks(lo, hi, n) {
+  const span = hi - lo, raw = span / n, mag = 10 ** Math.floor(Math.log10(raw));
+  const st = [1, 2, 2.5, 5, 10].map(m => m * mag).find(m => m >= raw) || raw;
+  const out = []; for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(+v.toFixed(6));
+  return out;
+}
+// Rating coloreado (solo el número): < 1 rojo · 1–1,5 naranja · 1,5–2 verde · > 2 dorado
+function ratingNum(v) {
+  if (v == null || Number.isNaN(v)) return "—";
+  const cls = v < 1 ? "rt-low" : v < 1.5 ? "rt-mid" : v <= 2 ? "rt-good" : "rt-elite";
+  return `<span class="rt ${cls}">${fmt(v, 2)}</span>`;
+}
+const resLabel = r => ({ W: "V", L: "D", T: "E" }[r] || "…");
+
+function renderMaps(maps) {
+  if (!maps.length) { $("#maps").innerHTML = `<div class="empty">Sin partidas todavía.</div>`; return; }
+  $("#maps").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Mapa</th><th class="n">Partidas</th><th class="n">% Vic.</th><th class="n">K/D</th><th class="n">ADR</th><th class="n">Rating</th></tr></thead><tbody>` +
+    maps.map(m => `<tr class="click" data-map="${esc(m.map)}"><td>${esc(MAPS(m.map))}</td><td class="n">${m.n}</td><td class="n">${fmt(m.winrate, 0)}%</td><td class="n">${fmt(m.kd, 2)}</td><td class="n">${fmt(m.adr, 1)}</td><td class="n">${fmt(m.rating, 2)}</td></tr>`).join("") +
+    `</tbody></table></div>`;
+  $("#maps").querySelectorAll("tr[data-map]").forEach(tr => tr.onclick = () => { $("#fMap").value = tr.dataset.map; refresh(); });
+}
+// Nombres tal cual salen en CS2 (resource/csgo_spanish.txt)
+const WEAPON_NAMES = {
+  ak47: "AK-47", aug: "AUG", awp: "AWP", deagle: "Desert Eagle", elite: "Berettas dobles", famas: "FAMAS",
+  fiveseven: "Five-seveN", g3sg1: "G3SG1", galilar: "Galil AR", glock: "Glock-18", hkp2000: "P2000", m249: "M249",
+  m4a1: "M4A4", m4a1_silencer: "M4A1-S", mac10: "MAC-10", p90: "P90", ump45: "UMP-45", xm1014: "XM1014",
+  bizon: "PP-Bizon", mag7: "MAG-7", negev: "Negev", sawedoff: "Recortada", tec9: "Tec-9", taser: "Zeus x27",
+  mp7: "MP7", mp5sd: "MP5-SD", mp9: "MP9", nova: "Nova", p250: "P250", cz75a: "CZ75-Auto", scar20: "SCAR-20",
+  sg556: "SG 553", ssg08: "SSG 08", revolver: "Revólver R8", usp_silencer: "USP-S",
+  hegrenade: "Granada AE", inferno: "Molotov", molotov: "Molotov", incgrenade: "Granada incendiaria",
+  flashbang: "Granada aturdidora", smokegrenade: "Granada de humo", decoy: "Granada señuelo", planted_c4: "Explosivo C4",
+  bayonet: "Bayoneta", knife_flip: "Cuchillo plegable", knife_gut: "Cuchillo Destripador", knife_css: "Cuchillo clásico",
+  knife_m9_bayonet: "Bayoneta M9", knife_karambit: "Karambit", knife_tactical: "Cuchillo del Cazador",
+  knife_butterfly: "Cuchillo Mariposa", knife_falchion: "Cuchillo Alfanje", knife_push: "Dagas Sombrías",
+  knife_survival_bowie: "Cuchillo Bowie", knife_cord: "Cuchillo encordado", knife_canis: "Cuchillo de supervivencia",
+  knife_ursus: "Cuchillo ursus", knife_gypsy_jackknife: "Navaja", knife_outdoor: "Cuchillo nómada",
+  knife_widowmaker: "Cuchillo Garra", knife_stiletto: "Estilete", knife_skeleton: "Cuchillo esqueletizado",
+  knife_kukri: "Cuchillo kukri", knifegg: "Cuchillo dorado",
+};
+const weaponName = w => (WEAPON_NAMES[w] || (/knife|bayonet/.test(w) ? "Cuchillo" : w.replace(/_/g, " "))).toUpperCase();
+// Icono del arma en línea con el texto (mapas de calor); el nombre del juego queda como texto alternativo
+const wIcon = w => {
+  w = String(w || "").replace(/^weapon_/, "");
+  if (!w || w === "?") return "";
+  const n = esc(weaponName(w));
+  return `<span class="wi" role="img" aria-label="${n}" title="${n}" style="--icon:url('/api/weapon-icon/${encodeURIComponent(w)}')"></span>`;
+};
+const weaponIcon = w =>`<span class="wicon" style="--icon:url('/api/weapon-icon/${encodeURIComponent(w)}')"></span>`;
+
+function renderWeapons(ws) {
+  if (!ws.length) { $("#weapons").innerHTML = `<div class="empty">Importa demos para ver tus armas.</div>`; return; }
+  const max = Math.max(...ws.map(w => w.kills));
+  $("#weapons").innerHTML = `<div class="wbars"><div class="whead"><span></span><span></span><span>Bajas</span><span>HS</span><span>Precisión</span></div>` +
+    ws.map(w =>
+      `<div class="row" title="${w.kills} bajas · ${w.hs} headshots (${fmt(100 * w.hs / w.kills, 0)}%)` +
+      `${w.shots ? ` · ${w.hits} impactos de ${w.shots} disparos` : ""}">` +
+      `<div class="name">${weaponIcon(w.weapon)}<span>${esc(weaponName(w.weapon))}</span></div>` +
+      `<div class="track"><div class="fill" style="width:${(100 * w.kills / max).toFixed(1)}%"></div></div>` +
+      `<div class="val">${w.kills}</div>` +
+      `<div class="val hs">${w.hs}</div>` +
+      `<div class="val acc">${w.acc == null ? "—" : fmt(w.acc, 1) + "%"}</div></div>`).join("") + `</div>`;
+}
+
+// ---------- Lista de partidas ----------
+async function loadMatches() {
+  const ms = await api("/api/matches?" + qs());
+  $("#matchCount").textContent = ms.length ? ms.length + " partidas" : "";
+  if (!ms.length) {
+    $("#matches").innerHTML = `<div class="empty">Aún no hay partidas. Juega con la app abierta (GSI) o pulsa «Buscar demos nuevas».</div>`;
+    return;
+  }
+  $("#matches").innerHTML = `<table><thead><tr><th>Fecha</th><th>Mapa</th><th>Modo</th><th></th><th class="n">Marcador</th><th class="n">K</th><th class="n">D</th><th class="n">A</th><th class="n">ADR</th><th class="n">HS%</th><th class="n">Rating</th><th class="n">Rango</th><th>Fuente</th></tr></thead><tbody>` +
+    ms.map(m => {
+      const adr = m.damage != null && m.rounds ? m.damage / m.rounds : null;
+      const hs = m.hs_kills != null && m.kills ? 100 * m.hs_kills / m.kills : null;
+      const pd = m.premier_new && m.premier_old ? m.premier_new - m.premier_old : null;
+      const st = m.status === "live" ? `<span class="res live">EN VIVO</span>` : m.status === "incomplete" ? `<span class="tag">incompleta</span>` : `<span class="res ${m.result}">${resLabel(m.result)}</span>`;
+      return `<tr class="click" data-id="${m.id}"><td>${date(m.played_at)}</td><td>${esc(MAPS(m.map))}</td><td>${esc(MODES[m.mode] || m.mode || "")}</td><td>${st}</td>` +
+        `<td class="n">${m.my_score}–${m.enemy_score}</td><td class="n">${m.kills}</td><td class="n">${m.deaths}</td><td class="n">${m.assists}</td>` +
+        `<td class="n">${fmt(adr, 1)}</td><td class="n">${fmt(hs, 0)}</td><td class="n">${ratingNum(m.rating)}</td>` +
+        `<td class="n">${rankCell(m)}</td>` +
+        `<td><span class="tag">${SOURCES[m.source] || m.source}</span>${m.has_banned ? ` <span class="tag down" title="Un jugador de esta partida fue baneado">VAC</span>` : ""}</td></tr>`;
+    }).join("") + `</tbody></table>`;
+  $("#matches").querySelectorAll("tr[data-id]").forEach(tr => tr.onclick = () => openMatch(+tr.dataset.id));
+  fitMatchList();
+}
+// La lista muestra 15 partidas; el resto, con la barra de desplazamiento de dentro
+const VISIBLE_MATCHES = 15;
+function fitMatchList() {
+  const box = $("#matches"), head = box.querySelector("thead"), rows = box.querySelectorAll("tbody tr");
+  if (!head || !rows.length || !box.offsetParent) return; // sección plegada: se ajusta al abrirla
+  box.classList.toggle("scrolling", rows.length > VISIBLE_MATCHES); // primero el estilo compacto, luego medir
+  let h = head.offsetHeight;
+  rows.forEach((r, i) => { if (i < VISIBLE_MATCHES) h += r.offsetHeight; });
+  box.style.maxHeight = rows.length > VISIBLE_MATCHES ? h + 2 + "px" : "";
+}
+
+// ---------- Detalle de partida ----------
+async function openMatch(id) {
+  const d = await api("/api/match/" + id), m = d.match;
+  const adr = m.damage != null && m.rounds ? m.damage / m.rounds : null;
+  const kast = m.kast_rounds != null && m.rounds ? 100 * m.kast_rounds / m.rounds : null;
+  const half = m.rounds > 24 ? 12 : 12; // MR12
+  const rounds = d.rounds.map((r, i) => {
+    const c = r.won == null ? "U" : r.won ? "W" : "L";
+    const sideCh = i > 0 && r.my_side && d.rounds[i - 1].my_side && r.my_side !== d.rounds[i - 1].my_side;
+    return `<div class="rnd ${c}${sideCh ? " half" : ""}" title="Ronda ${r.num} · ${r.my_side || "?"} · ${c === "W" ? "ganada" : c === "L" ? "perdida" : "?"}${r.reason ? " (" + r.reason.replace(/_/g, " ") + ")" : ""} · ${r.kills} kills${r.damage != null ? " · " + r.damage + " daño" : ""}${r.died ? " · muerto" : " · sobreviviste"}"><span class="k">${r.kills || ""}</span><span>${r.died ? "✝" : ""}</span></div>`;
+  }).join("");
+  const kp = [
+    ["K / D / A", `${m.kills} / ${m.deaths} / ${m.assists}`], ["Rating", fmt(m.rating, 2)], ["ADR", fmt(adr, 1)],
+    ["HS %", m.hs_kills != null && m.kills ? fmt(100 * m.hs_kills / m.kills, 0) + "%" : "—"], ["KAST", kast != null ? fmt(kast, 0) + "%" : "—"],
+    ["Daño utilidad", m.utility_damage ?? "—"], ["Enemigos cegados", m.enemies_flashed ?? "—"],
+    ["Duelos iniciales", m.opening_kills != null ? `${m.opening_kills} – ${m.opening_deaths}` : "—"],
+    ["MVPs", m.mvps], ["2K · 3K · 4K · Ace", m.k2 != null ? `${m.k2} · ${m.k3} · ${m.k4} · ${m.k5}` : "—"],
+  ];
+  const team = (mine) => {
+    const ps = d.players.filter(p => !!p.my_team === mine);
+    if (!ps.length) return "";
+    return `<div class="team-title">${mine ? "Tu equipo" : "Rivales"}</div><div class="table-wrap"><table><thead><tr><th>Jugador</th><th class="n">K</th><th class="n">D</th><th class="n">A</th><th class="n">HS%</th><th class="n">ADR</th><th class="n">KAST</th><th class="n">Rating</th><th class="n">Premier</th></tr></thead><tbody>` +
+      ps.map(p => `<tr class="${p.is_me ? "me" : ""}"><td>${esc(p.name)}</td><td class="n">${p.kills}</td><td class="n">${p.deaths}</td><td class="n">${p.assists}</td><td class="n">${p.kills ? fmt(100 * p.hs_kills / p.kills, 0) : 0}</td><td class="n">${fmt(p.adr, 1)}</td><td class="n">${fmt(p.kast, 0)}%</td><td class="n">${fmt(p.rating, 2)}</td><td class="n">${p.premier ?? "—"}</td></tr>`).join("") +
+      `</tbody></table></div>`;
+  };
+  const pd = m.premier_new && m.premier_old ? m.premier_new - m.premier_old : null;
+  $("#detailBody").innerHTML = `
+    <div class="dhead"><div>
+      <h3>${esc(MAPS(m.map))} · <span class="${m.result === "W" ? "up" : m.result === "L" ? "down" : ""}">${m.my_score} – ${m.enemy_score}</span></h3>
+      <div class="sub">${esc(MODES[m.mode] || m.mode || "")} · ${date(m.played_at)}${m.premier_new ? ` · Premier ${m.premier_new}${pd != null ? ` (<span class="${pd >= 0 ? "up" : "down"}">${pd >= 0 ? "+" : ""}${pd}</span>)` : ""}` : ""}</div>
+    </div><button class="close" onclick="this.closest('dialog').close()">✕</button></div>
+    <div class="mini-kpis">${kp.map(([l, v]) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div></div>`).join("")}</div>
+    ${d.rounds.length ? `<h2>Rondas <small class="tag">número = tus kills · ✝ = moriste · pasa el ratón para detalles</small></h2><div class="rounds">${rounds}</div>` : ""}
+    ${team(true)}${team(false)}
+    ${d.weapons.length ? `<div class="team-title">Tus kills por arma</div><div>${d.weapons.map(w => `<span class="tag">${esc(w.weapon)} ${w.kills}${w.hs ? ` (${w.hs} hs)` : ""}</span>`).join(" ")}</div>` : ""}
+    ${!d.players.length ? `<p class="s" style="color:var(--muted)">${m.source === "csstats" ? "Partida importada de csstats.gg (solo tus números)." : "Partida registrada en vivo."} Importa su demo para ver el marcador de los 10 jugadores, rondas y KAST.</p>` : ""}
+    ${m.external_id ? `<p style="color:var(--muted);font-size:calc(12px * var(--fs))">csstats.gg · rating ${fmt(m.csstats_rating, 2)} · clutches ganados ${m.clutch_won ?? "—"} · partida ${esc(m.external_id)}</p>` : ""}
+    <div id="heatBox"></div>
+    <p class="detail-actions"><button class="btn" id="cardMatch" title="Descargar una imagen de esta partida para compartirla">Tarjeta PNG</button>
+      ${m.demo_file ? `<button class="btn" id="postMatch">Ver informe post-partida</button>` : ""}
+      <button class="btn danger" id="delMatch">Eliminar partida</button></p>`;
+  $("#cardMatch").onclick = () => typeof exportMatchCard === "function" && exportMatchCard(d);
+  const pm = $("#postMatch"); if (pm) pm.onclick = () => { $("#detail").close(); typeof openPostmatch === "function" && openPostmatch(id); };
+  if (m.demo_file || String(m.source).includes("gsi")) loadSpatial(id, d);
+  else $("#heatBox").innerHTML = `<p style="color:var(--muted);font-size:calc(13px * var(--fs));margin-top:14px">Mapas de calor y puntería: descarga la demo de esta partida en CS2 (Ver → Tus partidas) y se analizará sola.</p>`;
+  $("#delMatch").onclick = async () => {
+    if (!confirm("¿Eliminar esta partida de tus estadísticas?")) return;
+    await api("/api/match/" + id, { method: "DELETE" });
+    $("#detail").close(); refresh();
+  };
+  $("#detail").showModal();
+}
+
+// ---------- Mapas de calor y puntería (desde la demo) ----------
+const UTIL = { smoke: ["Humo", "#b9b4c7"], flash: ["Flash", "#fff3a3"], he: ["HE", "#ff5c5c"], molotov: ["Molotov", "#ff9f2e"] };
+const UTIL_R = { smoke: 144, molotov: 120 }; // radio aprox. en unidades del juego
+// Color del tema (Apariencia) como [r, g, b], para dibujar en canvas
+function themeRGB(name) { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim().split(/[\s,]+/).map(Number); return v.length === 3 && v.every(n => n >= 0) ? v : [199, 125, 255]; }
+const sideColor = s => s === "T" ? "#f0a83a" : s === "CT" ? "#5aa2ff" : `rgb(${themeRGB("--neon-rgb")})`;
+
+/* Componente de mapa de calor.
+   s:   {map, layers, scale, kills[], utility[]}
+   cfg: {whoOptions (html), match(rec, role, who) -> bool, name(rec, role) -> string, extra(rec) -> string} */
+function heatView(root, s, cfg) {
+  const st = { mode: "kills", who: "me", side: "", view: "points", util: "", layer: "", pts: [], img: new Image(), sel: new Set() };
+  root.innerHTML = `
+    <div class="heat-controls">
+      <div class="seg h-mode"><button data-v="kills" class="on">Kills</button><button data-v="deaths">Muertes</button>${s.utility.length ? `<button data-v="util">Utilidad</button>` : ""}${s.positions?.length ? `<button data-v="pos" title="Por dónde te mueves (muestras cada pocos segundos)">Posición</button>` : ""}</div>
+      <label>Jugador <select class="h-who">${cfg.whoOptions}</select></label>
+      <label>Lado <select class="h-side"><option value="">T y CT</option><option value="T">T</option><option value="CT">CT</option></select></label>
+      <label class="h-utilL" hidden>Granada <select class="h-util"><option value="">Todas</option>${Object.entries(UTIL).map(([k, [n]]) => `<option value="${k}">${n}</option>`).join("")}</select></label>
+      ${s.layers.length > 1 ? `<label>Piso <select class="h-layer"><option value="">Superior</option><option value="lower">Inferior</option></select></label>` : ""}
+      <div class="seg h-view"><button data-v="points" class="on">Puntos</button><button data-v="heat">Calor</button></div>
+    </div>
+    <div class="h-rounds"></div>
+    <div class="heat-grid">
+      <div class="heat-canvas"><canvas class="h-cv" width="1024" height="1024"></canvas></div>
+      <div><div class="heat-legend h-legend"></div><div class="heat-stats h-stats"></div></div>
+    </div>`;
+  const q = sel => root.querySelector(sel), cv = q(".h-cv");
+  const radarUrl = () => `/api/radar/${encodeURIComponent(s.map)}${st.layer ? "?layer=" + st.layer : ""}`;
+  st.img.onload = draw; st.img.src = radarUrl();
+  const segs = (sel, key) => q(sel).onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    st[key] = b.dataset.v; q(sel).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    q(".h-utilL").hidden = st.mode !== "util"; draw();
+  };
+  segs(".h-mode", "mode"); segs(".h-view", "view");
+  q(".h-who").onchange = e => { st.who = e.target.value; draw(); };
+  q(".h-side").onchange = e => { st.side = e.target.value; draw(); };
+  q(".h-util").onchange = e => { st.util = e.target.value; draw(); };
+  if (q(".h-layer")) q(".h-layer").onchange = e => { st.layer = e.target.value; st.img.src = radarUrl(); };
+
+  // Fila de rondas: clic para resaltar (varias a la vez); el resto se difumina
+  const rounds = cfg.rounds || [];
+  function renderRounds() {
+    const box = q(".h-rounds");
+    if (!rounds.length) { box.innerHTML = ""; return; }
+    const sided = rounds.some(r => r.side);
+    const cell = (r, i) => {
+      const res = r.won == null ? "U" : r.won ? "W" : "L";
+      const half = i > 0 && r.side && rounds[i - 1].side && r.side !== rounds[i - 1].side;
+      const tip = `Ronda ${r.num}${r.side ? " · " + r.side : ""}${r.won != null ? (r.won ? " · ganada" : " · perdida") : ""}${r.kills != null ? ` · ${r.kills} kills` : ""}${r.died ? " · moriste" : ""}`;
+      return `<button class="hr ${sided ? res : "U"}${st.sel.has(r.num) ? " on" : ""}${half ? " half" : ""}" data-r="${r.num}" title="${tip}">${r.num}${r.kills ? `<small>${"•".repeat(Math.min(r.kills, 5))}</small>` : ""}</button>`;
+    };
+    const blank = (r, i) => `<span class="hr-gap${i > 0 && r.side && rounds[i - 1].side && r.side !== rounds[i - 1].side ? " half" : ""}"></span>`;
+    const row = (label, fn) => `<div class="hr-row"><span class="hr-label${label ? " side-" + label : ""}">${label || "Ronda"}</span>${rounds.map(fn).join("")}</div>`;
+    box.innerHTML = (sided
+      ? row("T", (r, i) => r.side === "T" ? cell(r, i) : blank(r, i)) + row("CT", (r, i) => r.side === "CT" ? cell(r, i) : blank(r, i))
+      : row("", cell)) +
+      `<div class="hr-help">${st.sel.size ? `Resaltando ronda${st.sel.size > 1 ? "s" : ""} ${[...st.sel].sort((a, b) => a - b).join(", ")} · <button class="linkbtn h-clear">ver todas</button>` : "Haz clic en una o varias rondas para resaltar sus kills"}</div>`;
+    box.querySelectorAll(".hr").forEach(b => b.onclick = () => {
+      const n = +b.dataset.r; st.sel.has(n) ? st.sel.delete(n) : st.sel.add(n); renderRounds(); draw();
+    });
+    const c = box.querySelector(".h-clear"); if (c) c.onclick = () => { st.sel.clear(); renderRounds(); draw(); };
+  }
+  renderRounds();
+
+  function draw() {
+    const g = cv.getContext("2d"), L = st.layer, extra = cfg.extra || (() => "");
+    g.clearRect(0, 0, 1024, 1024);
+    if (st.img.complete && st.img.naturalWidth) g.drawImage(st.img, 0, 0, 1024, 1024);
+    g.fillStyle = "rgba(11,7,18,.45)"; g.fillRect(0, 0, 1024, 1024);
+    const pts = []; let legend = "", stats = "";
+    if (st.mode === "kills" || st.mode === "deaths") {
+      const K = st.mode === "kills";
+      const list = s.kills.filter(k => K ? (k.a && !k.tk && cfg.match(k, "a", st.who) && (!st.side || k.as_ === st.side) && k.al === L)
+                                         : (cfg.match(k, "v", st.who) && (!st.side || k.vs === st.side) && k.vl === L));
+      list.forEach(k => pts.push({ r: k.r, x: K ? k.ax : k.vx, y: K ? k.ay : k.vy, c: K ? sideColor(k.as_) : "#ff4d5e",
+        ox: K ? k.vx : k.ax, oy: K ? k.vy : k.ay,
+        info: `${extra(k)}Ronda ${k.r} · ${esc(cfg.name(k, "a") || (k.v ? "rival" : "mundo"))} ➜ ${esc(cfg.name(k, "v") || "rival")}${k.w ? " · " + wIcon(k.w) : ""}${k.hs ? " · HS" : ""}` }));
+      legend = K ? `<span class="lg"><i style="background:#f0a83a"></i>Desde T</span><span class="lg"><i style="background:#5aa2ff"></i>Desde CT</span><span class="lg"><i style="background:rgba(255,255,255,.35)"></i>Línea hasta la víctima</span>`
+                 : `<span class="lg"><i style="background:#ff4d5e"></i>Dónde murió</span><span class="lg"><i style="background:rgba(255,255,255,.35)"></i>Línea desde el asesino</span>`;
+      stats = `<b>${list.length}</b> ${K ? "kills" : "muertes"}${K ? ` · ${list.filter(k => k.hs).length} HS` : ""}`;
+      if (K && list.length) {
+        const w = {}; list.forEach(k => w[k.w] = (w[k.w] || 0) + 1);
+        stats += `<div class="wi-list">${Object.entries(w).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, c]) => `<span class="wi-item">${wIcon(n) || esc(n)}<b>${c}</b></span>`).join("")}</div>`;
+      }
+    } else if (st.mode === "pos") {
+      const list = (s.positions || []).filter(p => cfg.match(p, "p", st.who) && (!st.side || p.s === st.side) && p.l === L);
+      list.forEach(p => pts.push({ r: p.r, x: p.x, y: p.y, c: sideColor(p.s), small: true, info: `${extra(p)}Ronda ${p.r} · ${esc(cfg.name(p, "p") || "?")} (${p.s || "?"})` }));
+      legend = `<span class="lg"><i style="background:#f0a83a"></i>Como T</span><span class="lg"><i style="background:#5aa2ff"></i>Como CT</span>`;
+      stats = `<b>${list.length}</b> muestras de posición<br><span style="color:var(--muted)">Usa la vista «Calor» para ver por dónde pasas más tiempo.</span>`;
+    } else {
+      const list = s.utility.filter(u => cfg.match(u, "p", st.who) && (!st.side || u.s === st.side) && (!st.util || u.k === st.util) && u.l === L);
+      list.forEach(u => pts.push({ r: u.r, x: u.x, y: u.y, c: UTIL[u.k][1], u,
+        info: `${extra(u)}Ronda ${u.r} · ${UTIL[u.k][0]} de ${esc(cfg.name(u, "p") || "?")}${u.k === "flash" ? ` · ${u.en} enemigos cegados${u.tm ? `, ${u.tm} compañeros` : ""}` : ""}${u.dmg ? ` · ${u.dmg} de daño` : ""}` }));
+      legend = Object.entries(UTIL).map(([k, [n, c]]) => `<span class="lg"><i style="background:${c}"></i>${n}</span>`).join("");
+      const by = k => list.filter(u => u.k === k), fl = by("flash"), he = by("he"), mo = by("molotov");
+      stats = `<b>${list.length}</b> granadas · ${by("smoke").length} humos · ${fl.length} flashes · ${he.length} HE · ${mo.length} molotovs` +
+        (fl.length ? `<br>Flashes: <b>${fl.reduce((a, u) => a + u.en, 0)}</b> enemigos cegados (${fmt(fl.reduce((a, u) => a + u.bs, 0), 1)} s), ${fl.reduce((a, u) => a + u.tm, 0)} compañeros` : "") +
+        (he.length || mo.length ? `<br>Daño: HE <b>${he.reduce((a, u) => a + (u.dmg || 0), 0)}</b> · molotov <b>${mo.reduce((a, u) => a + (u.dmg || 0), 0)}</b>` : "");
+    }
+    const sel = st.sel.size > 0;
+    const active = sel ? pts.filter(p => st.sel.has(p.r)) : pts;
+    const faded = sel ? pts.filter(p => !st.sel.has(p.r)) : [];
+    st.pts = active;
+    if (sel) stats += `<br><span class="hr-stat">Ronda${st.sel.size > 1 ? "s" : ""} ${[...st.sel].sort((a, b) => a - b).join(", ")}: <b>${active.length}</b> ${st.mode === "kills" ? "kills" : st.mode === "deaths" ? "muertes" : st.mode === "pos" ? "muestras" : "granadas"}</span>`;
+    if (st.view === "heat") drawDensity(g, active);
+    else {
+      const dot = pts.length > 150 ? 6 : 9;
+      // Rondas no seleccionadas: difuminadas, sin líneas, por debajo
+      g.globalAlpha = .16;
+      faded.forEach(p => { g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, p.small ? 4 : dot - 2, 0, 7); g.fill(); });
+      g.globalAlpha = 1;
+      active.forEach(p => {
+        if (sel && !p.small) { g.shadowColor = p.c; g.shadowBlur = 18; }
+        if (p.ox != null) {
+          g.strokeStyle = "rgba(255,255,255,.28)"; g.lineWidth = 2; g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.ox, p.oy); g.stroke();
+          g.fillStyle = "rgba(255,255,255,.55)"; g.beginPath(); g.arc(p.ox, p.oy, 4, 0, 7); g.fill();
+        }
+        if (p.u && UTIL_R[p.u.k]) {
+          g.fillStyle = p.u.k === "smoke" ? "rgba(200,195,215,.22)" : "rgba(255,140,40,.22)";
+          g.beginPath(); g.arc(p.x, p.y, UTIL_R[p.u.k] / (s.scale || 5), 0, 7); g.fill();
+        }
+        if (p.small) { g.globalAlpha = .55; g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, 4, 0, 7); g.fill(); g.globalAlpha = 1; return; }
+        g.fillStyle = p.c; g.strokeStyle = "#0b0712"; g.lineWidth = 3;
+        g.beginPath(); g.arc(p.x, p.y, sel ? dot + 3 : dot, 0, 7); g.fill(); g.shadowBlur = 0; g.stroke();
+        if (sel && p.r != null) {  // número de ronda junto al punto
+          g.font = "bold 22px system-ui, sans-serif"; g.lineWidth = 5; g.strokeStyle = "#0b0712"; g.fillStyle = "#fff";
+          g.strokeText(p.r, p.x + 14, p.y - 10); g.fillText(p.r, p.x + 14, p.y - 10);
+        }
+      });
+      g.shadowBlur = 0;
+    }
+    q(".h-legend").innerHTML = st.view === "heat" ? `<span class="lg"><i style="background:linear-gradient(90deg,rgb(var(--acc2-rgb) / .45),var(--accent),#fff)"></i>Pocas → muchas</span>` : legend;
+    q(".h-stats").innerHTML = pts.length ? stats : "Sin datos con estos filtros.";
+  }
+
+  const tip = $("#tip");
+  cv.onmousemove = e => {
+    if (st.view !== "points") { tip.hidden = true; return; }
+    const r = cv.getBoundingClientRect(), mx = (e.clientX - r.left) * 1024 / r.width, my = (e.clientY - r.top) * 1024 / r.height;
+    let best = null, bd = 18 * 1024 / r.width;
+    st.pts.forEach(p => { const dd = Math.hypot(p.x - mx, p.y - my); if (dd < bd) { bd = dd; best = p; } });
+    if (!best) { tip.hidden = true; return; }
+    tip.hidden = false; tip.innerHTML = best.info;
+    tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px";
+    tip.style.top = (e.clientY - tip.offsetHeight - 10) + "px";
+  };
+  cv.onmouseleave = () => tip.hidden = true;
+  return { redraw: draw };
+}
+
+function drawDensity(g, pts) {
+  if (!pts.length) return;
+  const off = document.createElement("canvas"); off.width = off.height = 1024;
+  const o = off.getContext("2d");
+  pts.forEach(p => {
+    const gr = o.createRadialGradient(p.x, p.y, 0, p.x, p.y, 42);
+    gr.addColorStop(0, "rgba(0,0,0,.35)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+    o.fillStyle = gr; o.beginPath(); o.arc(p.x, p.y, 42, 0, 7); o.fill();
+  });
+  const img = o.getImageData(0, 0, 1024, 1024), a = img.data;
+  let max = 0; for (let i = 3; i < a.length; i += 4) if (a[i] > max) max = a[i];
+  const a2 = themeRGB("--acc2-rgb"), stops = [a2.map(x => Math.round(x * .43)), a2, themeRGB("--neon-rgb"), [255, 255, 255]];
+  for (let i = 0; i < a.length; i += 4) {
+    const v = a[i + 3] / (max || 1); if (!v) continue;
+    const f = v * (stops.length - 1), j = Math.min(stops.length - 2, Math.floor(f)), t = f - j;
+    for (let c = 0; c < 3; c++) a[i + c] = stops[j][c] + (stops[j + 1][c] - stops[j][c]) * t;
+    a[i + 3] = Math.min(235, 60 + v * 200);
+  }
+  o.putImageData(img, 0, 0);
+  g.drawImage(off, 0, 0);
+}
+
+const AIM_NOTE = `Precisión = impactos / disparos. 1ª bala = acierto del primer disparo tras 0,4 s sin disparar. Quieto = primeras balas disparadas a menos de 75 u/s (counter-strafe). Kills de 1 bala = kills sin impactos previos a la víctima. TTK = tiempo mediano desde el primer impacto hasta la kill en el resto de duelos. Mira = ángulo mediano entre la mira y la cabeza del rival 250 ms antes del primer impacto (menos es mejor; aproximado).`;
+const aimCol = (v, suf = "", dec = 1) => v == null ? "—" : fmt(v, dec) + suf;
+const aimCells = a => `<td class="n">${a.shots ?? "—"}</td><td class="n">${aimCol(a.acc, "%")}</td><td class="n">${aimCol(a.first_acc, "%")}</td>` +
+  `<td class="n">${aimCol(a.hs_hits, "%")}</td><td class="n">${aimCol(a.still, "%", 0)}</td><td class="n">${aimCol(a.onetap, "%", 0)}</td>` +
+  `<td class="n">${a.ttk == null ? "—" : a.ttk + " ms"}</td><td class="n">${aimCol(a.xhair, "°")}</td>`;
+const AIM_HEAD = `<th class="n">Disparos</th><th class="n">Precisión</th><th class="n">1ª bala</th><th class="n">Impactos cabeza</th><th class="n">Quieto</th><th class="n">Kills de 1 bala</th><th class="n">TTK</th><th class="n">Mira</th>`;
+const GROUPS = { head: "cabeza", chest: "pecho", stomach: "estómago", arms: "brazos", legs: "piernas", other: "otros" };
+
+const roundsOf = d => d.rounds.map(r => ({ num: r.num, side: r.my_side, won: r.won, kills: r.kills, died: r.died }));
+
+// Detalle de una partida
+async function loadSpatial(id, d, box = $("#heatBox")) {
+  box.innerHTML = `<div class="heat-loading">Analizando la demo (posiciones, granadas y disparos)…</div>`;
+  const r = await fetch(`/api/match/${id}/spatial`), s = await r.json();
+  if (r.status === 404) { box.innerHTML = `<p style="color:var(--muted);font-size:calc(13px * var(--fs));margin-top:14px">${esc(s.error)}</p>`; return; }
+  if (!r.ok) { box.innerHTML = `<p class="err">${esc(s.error || "No se pudo analizar la demo")}</p>`; return; }
+  const me = d.match.my_steamid, names = { ...s.players };
+  d.players.forEach(p => names[p.steamid] = p.name);
+  const mine = new Set(d.players.filter(p => p.my_team).map(p => p.steamid));
+  if (s.source === "gsi") {
+    // Registrado en vivo: solo tu jugador
+    const a = s.aim[me] || {};
+    box.innerHTML = `<h2 style="margin-top:20px">Mapa de calor <small class="tag">registrado en vivo</small></h2>
+      <p class="aim-note" style="margin-top:0">Mientras juegas CS2 solo envía tus datos: tus kills, muertes, posiciones y disparos. Importa la demo de esta partida para ver granadas, impactos y a los demás jugadores.</p>
+      <div class="h-root"></div>
+      <h2 style="margin-top:20px">Tus disparos</h2>
+      <div class="mini-kpis"><div class="kpi"><div class="l">Balas disparadas</div><div class="v">${a.shots ?? "—"}</div></div>
+        <div class="kpi"><div class="l">Kills</div><div class="v">${a.kills ?? 0}</div></div>
+        <div class="kpi"><div class="l">Kills con HS</div><div class="v">${a.hs_kills != null ? fmt(a.hs_kills, 0) + "%" : "—"}</div></div>
+        <div class="kpi"><div class="l">Balas por kill</div><div class="v">${a.shots && a.kills ? fmt(a.shots / a.kills, 1) : "—"}</div></div></div>
+      ${Object.keys(a.weapons || {}).length ? `<div>${Object.entries(a.weapons).sort((x, y) => y[1] - x[1]).map(([w, n]) => `<span class="tag wi-item">${wIcon(w) || esc(w)}<b>${n}</b></span>`).join(" ")}</div>` : ""}`;
+    heatView(box.querySelector(".h-root"), s, {
+      whoOptions: `<option value="me">Tú</option>`, match: () => true, name: (rec, role) => names[rec[role]],
+      rounds: roundsOf(d),
+    });
+    return;
+  }
+  box.innerHTML = `<h2 style="margin-top:20px">Mapa de calor</h2><div class="h-root"></div>
+    <h2 style="margin-top:20px">Puntería</h2><div class="table-wrap aim-table"></div><p class="aim-note">${AIM_NOTE}</p>`;
+  heatView(box.querySelector(".h-root"), s, {
+    whoOptions: `<option value="me">Tú</option><option value="team">Tu equipo</option><option value="enemy">Rivales</option><option value="all">Todos</option>` +
+      d.players.map(p => `<option value="${p.steamid}">${esc(p.name)}${p.is_me ? " (tú)" : ""}</option>`).join(""),
+    match: (rec, role, who) => {
+      const sid = rec[role];
+      return who === "all" ? true : who === "me" ? sid === me : who === "team" ? mine.has(sid) : who === "enemy" ? !mine.has(sid) : sid === who;
+    },
+    name: (rec, role) => names[rec[role]],
+    rounds: roundsOf(d),
+  });
+  const rows = d.players.map(p => ({ p, a: s.aim[p.steamid] || {} }))
+    .sort((x, y) => (y.p.my_team - x.p.my_team) || ((y.p.rating || 0) - (x.p.rating || 0)));
+  box.querySelector(".aim-table").innerHTML = `<table><thead><tr><th>Jugador</th><th class="n">Rating</th>${AIM_HEAD}</tr></thead><tbody>` +
+    rows.map(({ p, a }) => `<tr class="${p.is_me ? "me" : ""}" title="Impactos: ${Object.entries(a.groups || {}).map(([k, v]) => (GROUPS[k] || k) + " " + v).join(", ")}">` +
+      `<td>${p.my_team ? "" : '<span class="tag">rival</span> '}${esc(p.name)}</td><td class="n">${fmt(p.rating, 2)}</td>${aimCells(a)}</tr>`).join("") + `</tbody></table>`;
+}
+
+// Sección principal: eliges una partida y ves su mapa de calor + tu puntería partida a partida
+const matchLabel = m => `${date(m.played_at)} · ${MAPS(m.map)} · ${m.status === "live" ? "EN VIVO" : resLabel(m.result)} ${m.my_score}–${m.enemy_score}${m.kind === "gsi" ? " (en vivo, solo tus datos)" : ""}`;
+async function selectHeatMatch(id) {
+  const sel = $("#haMatch"); if (sel) sel.value = String(id);
+  const body = $("#heatAll .ha-body"); if (!body) return;
+  try { localStorage.setItem("cs2fp.heatMatch", id); } catch { }
+  const d = await api("/api/match/" + id);
+  await loadSpatial(id, d, body);
+}
+async function loadHeatAll() {
+  const box = $("#heatAll");
+  const keep = $("#haMatch")?.value;
+  if (!keep) box.innerHTML = `<div class="heat-loading">Buscando tus partidas con demo…</div>`;
+  const s = await api("/api/heat");
+  if (!s.matches?.length) { box.innerHTML = `<div class="empty">Aún no tienes demos. La app las descarga sola desde Steam (⚙ Configuración) o puedes bajarlas en CS2 (Ver → Tus partidas).</div>`; return; }
+  let saved = keep; try { saved = saved || localStorage.getItem("cs2fp.heatMatch"); } catch { }
+  const current = s.matches.some(m => String(m.id) === String(saved)) ? saved : s.matches[0].id;
+  box.innerHTML = `
+    <div class="heat-controls">
+      <label>Partida <select id="haMatch">${s.matches.map(m => `<option value="${m.id}">${esc(matchLabel(m))}</option>`).join("")}</select></label>
+      <span class="tag">${s.matches.length} partidas con mapa de calor</span>
+    </div>
+    <div class="ha-body"></div>
+    <h2 style="margin-top:22px">Tu puntería partida a partida</h2>
+    <div class="table-wrap" id="aimTrend"></div><p class="aim-note">${AIM_NOTE} Haz clic en una fila para ver el mapa de calor de esa partida.</p>`;
+  $("#haMatch").onchange = e => selectHeatMatch(e.target.value);
+  selectHeatMatch(current);
+  // Puntería: una fila por partida (de la más reciente a la más antigua) + media
+  const A = s.aim;
+  const avg = k => { const v = A.map(a => a[k]).filter(x => x != null); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+  const mean = { shots: Math.round(avg("shots") || 0), acc: avg("acc"), first_acc: avg("first_acc"), hs_hits: avg("hs_hits"), still: avg("still"),
+                 onetap: avg("onetap"), ttk: avg("ttk") != null ? Math.round(avg("ttk")) : null, xhair: avg("xhair") };
+  $("#aimTrend").innerHTML = `<table><thead><tr><th>Fecha</th><th>Mapa</th><th></th><th class="n">Rating</th>${AIM_HEAD}</tr></thead><tbody>` +
+    A.map(a => `<tr class="click" data-id="${a.id}"><td>${date(a.played_at)}${a.kind === "gsi" ? ` <span class="tag" title="Registrada en vivo: solo balas disparadas. Importa su demo para el resto.">en vivo</span>` : ""}</td><td>${esc(MAPS(a.map))}</td><td>${a.status === "live" ? `<span class="res live">EN VIVO</span>` : `<span class="res ${a.result}">${resLabel(a.result)}</span>`} ${a.my_score}–${a.enemy_score}</td><td class="n">${fmt(a.rating, 2)}</td>${aimCells(a)}</tr>`).join("") +
+    `<tr class="avg"><td colspan="3"><b>Media</b></td><td class="n">${fmt(avg("rating"), 2)}</td>${aimCells(mean)}</tr></tbody></table>`;
+  $("#aimTrend").querySelectorAll("tr[data-id]").forEach(tr => tr.onclick = () => {
+    selectHeatMatch(+tr.dataset.id); $("#heatAll").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
+
+// ---------- En vivo ----------
+let lastLiveId = null, lastLiveStatus = null;
+async function pollLive() {
+  try {
+    const l = await api("/api/live");
+    const recent = l.last_update && Date.now() - new Date(l.last_update) < 60000;
+    $("#gsiDot").classList.toggle("on", !!recent);
+    $("#gsiTxt").textContent = recent ? "CS2 conectado" : "CS2 sin conexión";
+    const el = $("#live");
+    if (l.in_match && l.match) {
+      const m = l.match, st = l.player?.state || {};
+      el.hidden = false;
+      if (el.dataset.mid !== String(m.id)) {
+        el.dataset.mid = m.id;
+        el.innerHTML = `<div class="live-grid"></div>`;
+      }
+      el.querySelector(".live-grid").innerHTML = `
+        <div><span class="res live">EN VIVO</span> <b>${esc(MAPS(m.map))}</b> · ${esc(MODES[m.mode] || m.mode || "")}
+          ${l.watching ? `<span class="watching" title="Los datos de esta tarjeta siguen siendo los tuyos">👁 observando a ${esc(l.watching)}</span>` : ""}</div>
+        <div class="score">${m.my_score} – ${m.enemy_score}</div>
+        <div class="kpi"><div class="l">K / D / A</div><div class="v">${m.kills} / ${m.deaths} / ${m.assists}</div></div>
+        <div class="kpi"><div class="l">MVPs</div><div class="v">${m.mvps}</div></div>
+        <div class="kpi"><div class="l">HS</div><div class="v">${m.hs_kills ?? 0}</div></div>
+        ${st.money != null ? `<div class="kpi"><div class="l">Tu dinero</div><div class="v">${cash(st.money)}</div></div>` : ""}`;
+      loadMoney(); // la caja de dinero suma en directo mientras juegas
+    } else { el.hidden = true; delete el.dataset.mid; }
+    const key = (l.match?.id || "") + (l.match?.status || "");
+    if (key !== lastLiveStatus) { lastLiveStatus = key; if (lastLiveId !== null) refresh(); lastLiveId = l.match?.id || 0; }
+  } catch { }
+}
+
+// ---------- Estado / ajustes ----------
+let wasScanning = false;
+async function pollStatus() {
+  try {
+    const s = await api("/api/status");
+    const sc = s.scanner;
+    $("#scanTxt").textContent = sc.running ? `Analizando demo${sc.queue > 1 ? "s (" + sc.queue + ")" : ""}…` : s.pending ? `${s.pending} demo(s) nuevas` : "Demos al día";
+    if (wasScanning && !sc.running) { refresh(); if (sc.last_message) toast(sc.last_message); }
+    wasScanning = sc.running;
+    return s;
+  } catch { }
+}
+// ---------- Barra de progreso: procesado de la última partida ----------
+let procShown = null, procHideT = null;
+const procDismissed = () => { try { return localStorage.getItem("cs2fp.procDismissed"); } catch { return null; } };
+async function pollProcessing() {
+  let p;
+  try { p = await api("/api/processing"); } catch { return; }
+  const el = $("#procBar");
+  if (p.show && p.failed && String(p.match_id) === procDismissed()) p = { show: false };
+  if (p.show) {
+    clearTimeout(procHideT); procHideT = null;
+    procShown = p.match_id;
+    el.hidden = false;
+    el.className = "proc" + (p.failed ? " failed" : "");
+    el.innerHTML = `<div class="proc-top"><span class="proc-title">Última partida · ${esc(MAPS(p.map))} ${esc(p.score)}${p.queue > 1 ? ` <span class="proc-q" title="Partidas esperando su demo; se procesan una detrás de otra">${p.queue} en cola</span>` : ""}</span>` +
+      `<span class="proc-pct">${p.failed ? "" : p.pct + "%"}</span>${p.failed ? `<button class="proc-x" title="Ocultar" aria-label="Ocultar">✕</button>` : ""}</div>` +
+      `<div class="proc-track"><div class="proc-fill" style="width:${p.pct}%"></div></div>` +
+      `<div class="proc-step">${esc(p.step)}</div>`;
+    const x = el.querySelector(".proc-x");
+    if (x) x.onclick = () => { try { localStorage.setItem("cs2fp.procDismissed", String(p.match_id)); } catch { } el.hidden = true; };
+  } else if (procShown != null && !procHideT && !el.hidden) {
+    // Terminó: se ve completa un momento y desaparece; se recargan las estadísticas con los datos de la demo
+    el.className = "proc done";
+    const fill = el.querySelector(".proc-fill"); if (fill) fill.style.width = "100%";
+    const pct = el.querySelector(".proc-pct"); if (pct) pct.textContent = "100%";
+    const step = el.querySelector(".proc-step"); if (step) step.textContent = "Datos de la partida listos ✓";
+    refresh();
+    procHideT = setTimeout(() => { el.hidden = true; procShown = null; procHideT = null; }, 3000);
+  } else if (!procHideT) el.hidden = true;
+}
+
+// ---------- Configuración: menú lateral por secciones ----------
+const SET_PAGES = [
+  { id: "cuenta", group: "", icon: "user", label: "Mi cuenta" },
+  { id: "inicio", group: "", icon: "power", label: "Inicio automático" },
+  { id: "juego", group: "Juego", icon: "pulse", label: "Conexión con CS2" },
+  { id: "descarga", group: "Demos", icon: "download", label: "Descarga automática" },
+  { id: "webapi", group: "Demos", icon: "key", label: "Steam Web API" },
+  { id: "carpetas", group: "Demos", icon: "folder", label: "Carpetas y errores" },
+  { id: "dinero", group: "Datos", icon: "euro", label: "Dinero en partida" },
+  { id: "descanso", group: "Comodidades", icon: "coffee", label: "Aviso de descanso" },
+  { id: "atajos", group: "Comodidades", icon: "keyboard", label: "Atajos de teclado" },
+  { id: "apariencia", group: "Experiencia", icon: "palette", label: "Apariencia" },
+];
+let settingsPage = "cuenta";
+const SET_ICONS = {
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-6.5 8-6.5s8 2.1 8 6.5"/>',
+  power: '<path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>',
+  pulse: '<path d="M2 12h4l3-7 5 14 3-7h5"/>',
+  download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/>',
+  key: '<circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.8-8.8"/><path d="m16.5 6.5 3 3"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  euro: '<path d="M18 6.5A7 7 0 1 0 18 17.5"/><path d="M4 10h10M4 14h10"/>',
+  coffee: '<path d="M4 9h13v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17M8 2.5c-.6 1 .6 2 0 3M12 2.5c-.6 1 .6 2 0 3"/>',
+  keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7 14h10"/>',
+  palette: '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.4A4.6 4.6 0 0 0 21 9.8C21 6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15.5" cy="7.5" r="1.2"/>',
+};
+const setIcon = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SET_ICONS[n]}</svg>`;
+
+// Al cambiar el tamaño de letra los botones del menú cambian de alto: la pastilla se recoloca
+let setPillPlace = null;
+window.addEventListener("cs2fp:theme", () => setPillPlace && setPillPlace());
+window.addEventListener("resize", () => setPillPlace && setPillPlace());
+function setupSettingsNav(prevScroll) {
+  const body = $("#settingsBody"), nav = body.querySelector(".set-nav"), pill = nav.querySelector(".set-pill"), main = body.querySelector(".set-main");
+  const place = (anim) => {
+    const on = nav.querySelector(".set-item.on"); if (!on) return;
+    if (!anim) pill.style.transition = "none";
+    pill.style.transform = `translateY(${on.offsetTop}px)`; pill.style.height = on.offsetHeight + "px";
+    if (!anim) { pill.offsetHeight; pill.style.transition = ""; }
+  };
+  requestAnimationFrame(() => { place(false); main.scrollTop = prevScroll; });
+  setPillPlace = () => requestAnimationFrame(() => place(false));
+  nav.querySelectorAll(".set-item").forEach(b => b.onclick = () => {
+    if (b.dataset.pg === settingsPage) return;
+    settingsPage = b.dataset.pg;
+    nav.querySelectorAll(".set-item").forEach(x => x.classList.toggle("on", x === b));
+    body.querySelectorAll(".set-pg").forEach(pg => {
+      const show = pg.dataset.pg === settingsPage; pg.hidden = !show;
+      if (show) {
+        pg.classList.remove("enter"); pg.offsetWidth; pg.classList.add("enter");
+        pg.addEventListener("animationend", () => pg.classList.remove("enter"), { once: true });   // libera la capa al terminar
+      } else pg.classList.remove("enter");
+    });
+    main.scrollTop = 0; place(true);
+  });
+}
+
+// ---------- Configuración → Apariencia (color con selector X/Y y tamaño de letra) ----------
+const LOOK_FS = [11, 12, 13, 14, 15, 16, 18, 20];
+const LOOK_PRESETS = [["Morado neón", 272, 100], ["Azul eléctrico", 215, 100], ["Cian", 188, 100], ["Verde ácido", 120, 85], ["Dorado", 45, 100], ["Naranja", 24, 100], ["Rojo", 355, 95], ["Rosa", 320, 100], ["Grafito", 230, 12]];
+const lookHex = (h, s) => "#" + cs2Look.hsl(h, s, 68).split(" ").map(n => (+n).toString(16).padStart(2, "0")).join("").toUpperCase();
+function lookPageHTML() {
+  const o = cs2Look.get(), fi = Math.max(0, LOOK_FS.indexOf(o.fs));
+  return `
+    <div class="item"><b>Color de la app</b>
+      <div class="look-row">
+        <div class="look-pad" id="lookPad" tabindex="0" role="slider" aria-label="Color de la app: tono (izquierda-derecha) e intensidad (arriba-abajo)">
+          <div class="look-thumb" id="lookThumb"></div>
+        </div>
+        <div class="look-side">
+          <div class="look-prev">
+            <div class="look-prev-top"><span class="neon">FerniPlayer</span><span class="look-hex" id="lookHex"></span></div>
+            <div class="look-prev-bar"><i></i></div>
+            <div class="look-prev-row"><span class="btn primary">Botón</span><label class="switch" style="margin:0"><input type="checkbox" checked tabindex="-1"></label><span class="chip imp">Etiqueta</span></div>
+          </div>
+          <div class="look-presets">${LOOK_PRESETS.map(([n, h, s]) => `<button class="look-sw" data-h="${h}" data-s="${s}" title="${n}" aria-label="${n}" style="--c:rgb(${cs2Look.hsl(h, s, 68)})"></button>`).join("")}</div>
+        </div>
+      </div>
+      <p class="aim-note">Arrastra el punto: de izquierda a derecha cambias el tono y de arriba abajo la intensidad (abajo del todo, gris). También funcionan las flechas del teclado. Se guarda al soltar.</p>
+    </div>
+    <div class="item"><b>Tamaño de la letra</b>
+      <div class="look-fs">
+        <input type="range" id="lookFs" min="0" max="${LOOK_FS.length - 1}" step="1" value="${fi}" aria-label="Tamaño de la letra">
+        <div class="look-ticks">${LOOK_FS.map((v, i) => `<span class="${i === fi ? "on" : ""}${v === 14 ? " def" : ""}">${v}px</span>`).join("")}</div>
+      </div>
+      <div class="look-sample">Así se lee el texto: 24 bajas · 1.250 € ganados · rating <span class="up" style="font-weight:700">1,32</span></div>
+    </div>
+    <div class="item"><b>Tema</b>
+      <div class="seg look-theme" id="lookTheme">${[["auto", "Como Windows"], ["dark", "Oscuro"], ["light", "Claro"]].map(([k, l]) => `<button data-t="${k}"${o.theme === k ? ' class="on"' : ""}>${l}</button>`).join("")}</div>
+      <p class="aim-note">«Como Windows» cambia solo cuando cambias el modo claro u oscuro del sistema.</p>
+    </div>
+    <div class="item"><b>Brillo neón</b>
+      <div class="look-glow"><input type="range" id="lookGlow" min="0" max="200" step="10" value="${o.glow}" aria-label="Brillo neón"><output id="lookGlowV">${o.glow} %</output></div>
+      <p class="aim-note">0 % quita los resplandores (más sobrio y algo más ligero); 100 % es el de siempre; 200 %, neón a tope.</p>
+    </div>
+    <div class="item"><b>Comodidad</b>
+      <label class="switch"><input type="checkbox" id="lookCompact"${o.compact ? " checked" : ""}> Modo compacto: menos espacio entre elementos para ver más de un vistazo</label>
+      <label class="switch"><input type="checkbox" id="lookMotion"${o.motion ? " checked" : ""}> Reducir animaciones: los cambios de pestaña, desplegables y ventanas aparecen al instante</label>
+    </div>
+    <div class="item look-reset"><b>Volver a lo de siempre</b>
+      <button class="btn ghost" id="lookReset">Restablecer apariencia</button>
+      <span class="aim-note" style="margin:0">Morado neón, letra de 14px, tema como Windows, brillo 100 % y animaciones normales.</span>
+    </div>`;
+}
+function setupLookPage() {
+  const pad = $("#lookPad"); if (!pad) return;
+  const thumb = $("#lookThumb"), fs = $("#lookFs");
+  let cur = cs2Look.get(), raf = 0;
+  const show = () => {
+    thumb.style.left = (cur.h / 360 * 100) + "%"; thumb.style.top = (100 - cur.s) + "%";
+    thumb.style.background = `rgb(${cs2Look.hsl(cur.h, cur.s, 68)})`;
+    $("#lookHex").textContent = lookHex(cur.h, cur.s);
+    pad.setAttribute("aria-valuetext", `tono ${cur.h}°, intensidad ${cur.s}%`);
+    document.querySelectorAll(".look-sw").forEach(b => b.classList.toggle("on", +b.dataset.h === cur.h && +b.dataset.s === cur.s));
+  };
+  const live = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => cs2Look.apply(cur)); show(); };
+  const commit = () => { cs2Look.save(cur); show(); };
+  const fromEvent = e => {
+    const r = pad.getBoundingClientRect();
+    cur.h = Math.round(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * 360) % 361;
+    cur.s = Math.round(100 - Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) * 100);
+    live();
+  };
+  pad.onpointerdown = e => { pad.setPointerCapture(e.pointerId); pad.classList.add("drag"); fromEvent(e); };
+  pad.onpointermove = e => { if (pad.hasPointerCapture(e.pointerId)) fromEvent(e); };
+  pad.onpointerup = pad.onpointercancel = e => { if (!pad.classList.contains("drag")) return; pad.classList.remove("drag"); commit(); };
+  pad.onkeydown = e => {
+    const st = e.shiftKey ? 10 : 2, k = e.key;
+    if (k === "ArrowLeft") cur.h = (cur.h - st + 360) % 360; else if (k === "ArrowRight") cur.h = (cur.h + st) % 360;
+    else if (k === "ArrowUp") cur.s = Math.min(100, cur.s + st); else if (k === "ArrowDown") cur.s = Math.max(0, cur.s - st);
+    else return;
+    e.preventDefault(); commit();
+  };
+  document.querySelectorAll(".look-sw").forEach(b => b.onclick = () => { cur.h = +b.dataset.h; cur.s = +b.dataset.s; commit(); });
+  fs.oninput = () => {
+    cur.fs = LOOK_FS[+fs.value]; commit();
+    document.querySelectorAll(".look-ticks span").forEach((t, i) => t.classList.toggle("on", i === +fs.value));
+  };
+  $("#lookTheme").onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    cur.theme = b.dataset.t; commit();
+    $("#lookTheme").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  };
+  const glow = $("#lookGlow");
+  glow.oninput = () => { cur.glow = +glow.value; $("#lookGlowV").textContent = glow.value + " %"; live(); };
+  glow.onchange = commit;
+  $("#lookCompact").onchange = e => { cur.compact = e.target.checked; commit(); syncAllPills(false); };
+  $("#lookMotion").onchange = e => { cur.motion = e.target.checked; commit(); };
+  $("#lookReset").onclick = () => {
+    cur = { ...cs2Look.DEF }; commit(); fs.value = LOOK_FS.indexOf(cur.fs);
+    document.querySelectorAll(".look-ticks span").forEach((t, i) => t.classList.toggle("on", i === +fs.value));
+    glow.value = cur.glow; $("#lookGlowV").textContent = cur.glow + " %";
+    $("#lookCompact").checked = false; $("#lookMotion").checked = false;
+    $("#lookTheme").querySelectorAll("button").forEach(x => x.classList.toggle("on", x.dataset.t === "auto"));
+    syncAllPills(false);
+    toast("Apariencia restablecida");
+  };
+  show();
+}
+
+async function openSettings() {
+  const [s, ad, money, as, tilt] = await Promise.all([api("/api/status"), api("/api/autodemo"), api("/api/money"), api("/api/autostart"), api("/api/tilt")]);
+  const st = ad.status, w = ad.webapi;
+  const AD_ST = { ok: ["descargada", "up"], caducada: ["caducada en Valve", ""], error: ["error", "down"], pendiente: ["Valve aún la prepara", ""] };
+  const errN = s.errors.length;
+  if (!SET_PAGES.some(p => p.id === settingsPage)) settingsPage = SET_PAGES[0].id;
+  const P = id => `<section class="set-pg" data-pg="${id}"${id === settingsPage ? "" : " hidden"}>
+      <div class="set-h"><h3>${SET_PAGES.find(p => p.id === id).label}</h3></div><div class="settings-list">`, E = `</div></section>`;
+  const prevScroll = $("#settingsBody .set-main")?.scrollTop || 0;
+  $("#settingsBody").innerHTML = `
+    <div class="set-wrap">
+    <nav class="set-nav" aria-label="Secciones de la configuración">
+      <div class="set-brand">Configuración</div>
+      <div class="set-pill" aria-hidden="true"></div>
+      ${SET_PAGES.map((p, i) => `${p.group !== (SET_PAGES[i - 1] || {}).group ? `${i ? `<div class="set-sep"></div>` : ""}${p.group ? `<div class="set-group">${p.group}</div>` : ""}` : ""}
+        <button class="set-item${p.id === settingsPage ? " on" : ""}" data-pg="${p.id}">${setIcon(p.icon)}<span>${p.label}</span>${p.id === "carpetas" && errN ? `<em class="set-badge bad">${errN}</em>` : p.badge ? `<em class="set-badge">${p.badge}</em>` : ""}</button>`).join("")}
+    </nav>
+    <div class="set-main">
+      <button class="close set-close" title="Cerrar (Esc)" aria-label="Cerrar" onclick="this.closest('dialog').close()">✕</button>
+      ${P("apariencia")}${lookPageHTML()}${E}
+      ${P("descanso")}
+      <div class="item"><b>Aviso de descanso (tilt)</b>
+        <label class="switch"><input type="checkbox" id="tiltOn" ${tilt.enabled ? "checked" : ""}> Avisarme con una notificación de Windows cuando lleve una mala racha</label>
+        <div class="tilt-form${tilt.enabled ? "" : " off"}">
+          <label>Tras <input type="number" id="tiltLosses" min="2" max="10" value="${tilt.losses}"${tilt.enabled ? "" : " disabled"}> derrotas seguidas</label>
+          <label>o al perder <input type="number" id="tiltDrop" min="100" max="3000" step="50" value="${tilt.drop}"${tilt.enabled ? "" : " disabled"}> puntos de Premier en la sesión</label>
+        </div>
+        <p class="aim-note">También avisa si tu rating medio de las 3 últimas partidas baja de 0,80. Se comprueba al terminar cada partida (en vivo o al importar su demo), solo una vez por racha, y sale un aviso arriba en Estadísticas. Una sesión son partidas con menos de 100 minutos entre una y otra.</p>
+        <div class="tilt-now">Ahora: ${tilt.session_matches ? `${tilt.session_matches} ${tilt.session_matches === 1 ? "partida" : "partidas"} en tu última sesión · racha de ${tilt.streak} ${tilt.streak === 1 ? "derrota" : "derrotas"}${tilt.premier_delta ? ` · Premier ${tilt.premier_delta > 0 ? "+" : ""}${tilt.premier_delta}` : ""}` : "sin partidas recientes"}</div>
+      </div>${E}
+      ${P("atajos")}
+      <div class="item"><b>En cualquier parte</b>
+        <div class="keys"><span><kbd>Ctrl</kbd> + <kbd>K</kbd></span>Buscar: secciones, partidas («mirage»), repeticiones («replay inferno»), ajustes y acciones</div>
+        <div class="keys"><span><kbd>Esc</kbd></span>Cerrar la ventana abierta</div>
+      </div>
+      <div class="item"><b>En la Replay</b>
+        <div class="keys"><span><kbd>Espacio</kbd></span>Reproducir / pausa</div>
+        <div class="keys"><span><kbd>←</kbd> <kbd>→</kbd></span>5 segundos atrás / adelante (con <kbd>Mayús</kbd>, 1 segundo)</div>
+        <div class="keys"><span><kbd>↑</kbd> <kbd>↓</kbd></span>Más o menos velocidad</div>
+        <div class="keys"><span><kbd>N</kbd> <kbd>P</kbd></span>Ronda siguiente / anterior</div>
+        <div class="keys"><span>Rueda · arrastrar · doble clic</span>Zoom · mover el mapa · ver todo</div>
+      </div>
+      <div class="item"><b>En la búsqueda</b>
+        <div class="keys"><span><kbd>↑</kbd> <kbd>↓</kbd></span>Moverte por los resultados</div>
+        <div class="keys"><span><kbd>Enter</kbd></span>Abrir el resultado marcado</div>
+      </div>${E}
+      ${P("inicio")}
+      <div class="item"><b>Arrancar con CS2</b>
+        <label class="switch"><input type="checkbox" id="asOn" ${as.enabled ? "checked" : ""}> Abrir CS2 FerniPlayer automáticamente al arrancar CS2</label>
+        <div style="font-size:calc(12px * var(--fs));margin-top:4px;color:var(--muted)">${as.enabled ? (as.running ? "Vigilando: en cuanto abras CS2 se pone en marcha (minimizada en la barra de tareas)." : "Activado: empezará a vigilar al iniciar Windows.") : "Desactivado: tendrás que abrirla con iniciar.bat."}</div>
+        <div class="as-browser${as.enabled ? "" : " off"}" role="radiogroup" aria-label="Abrir la página">
+          <span>Abrir la página</span>
+          ${[["close", "Al cerrar CS2", "Ves tus estadísticas justo al terminar de jugar"], ["open", "Al abrir CS2", "Puede ponerse delante del juego un momento"], ["never", "Nunca", "La abres tú en 127.0.0.1:3030"]]
+            .map(([v, l, h]) => `<label title="${h}"><input type="radio" name="asBrowser" value="${v}"${as.browser === v ? " checked" : ""}${as.enabled ? "" : " disabled"}> ${l}</label>`).join("")}
+        </div>
+        <p class="aim-note">Un pequeño programa sin ventana se inicia con Windows y comprueba cada 5 segundos si CS2 está abierto. Así nunca se te olvida abrir la app y se registran tus partidas en vivo. Al cerrar CS2 la app sigue abierta para descargar la demo.</p>
+      </div>${E}
+      ${P("descarga")}
+      <div class="item"><b>Descarga automática de demos</b>
+        <label class="switch"><input type="checkbox" id="adOn" ${ad.enabled ? "checked" : ""}> Buscar y descargar mis demos nuevas cada 10 minutos</label>
+        <div class="ad-tip">🎮 <b>Mientras juegas:</b> descarga la repetición en CS2 (Ver → Tus partidas → descargar) y la app la analiza en segundos. Con CS2 abierto la app no habla con Valve: Steam reserva esa conexión para el juego.</div>
+        <div style="margin:6px 0">${st.running ? `<span class="heat-loading" style="margin:0">Buscando${st.downloading ? ` · descargando ${esc(st.downloading)}${st.progress != null ? " " + st.progress + "%" : ""}` : "…"}</span>` : esc(st.message || "Aún no ha buscado")}
+          ${st.last_run ? `<span style="color:var(--muted);font-size:calc(12px * var(--fs))"> · última búsqueda ${date(st.last_run)}</span>` : ""}</div>
+        <button class="btn primary" id="adRun">Buscar ahora</button>
+        <p class="aim-note">Usa tu Steam abierto para preguntar a Valve por tus partidas recientes (como la pestaña «Tus partidas» de CS2) y baja las demos de sus servidores. No pide contraseña. Solo busca con CS2 cerrado, para no interferir con tus partidas.</p>
+        ${ad.recent.length ? `<table style="margin-top:6px"><thead><tr><th>Partida</th><th>Estado</th><th>Vía</th></tr></thead><tbody>${ad.recent.map(r =>
+          `<tr><td>${r.matchtime ? date(new Date(r.matchtime * 1000).toISOString()) : "—"}</td><td class="${(AD_ST[r.status] || [])[1] || ""}">${esc((AD_ST[r.status] || [r.status])[0])}${r.status === "error" ? ": " + esc(r.message) : ""}</td><td>${esc(r.source || "")}</td></tr>`).join("")}</tbody></table>` : ""}
+      </div>${E}
+      ${P("webapi")}
+      <div class="item"><b>Steam Web API (opcional: no perder ninguna partida)</b>
+        <p class="aim-note" style="margin-top:2px">Steam solo da tus últimas ~8 partidas. Con estos datos la app recorre todos tus códigos de partida nuevos. Se guardan solo en tu PC.</p>
+        <div class="form-grid">
+          <label>Clave de la Web API <a href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener">conseguirla</a>
+            <input id="wKey" type="password" autocomplete="off" placeholder="${w.key ? esc(w.key) + " (guardada)" : "32 caracteres"}"></label>
+          <label>Código de autenticación <a href="https://help.steampowered.com/es/wizard/HelpWithGameIssue/?appid=730&issueid=128" target="_blank" rel="noopener">conseguirlo</a>
+            <input id="wAuth" type="password" autocomplete="off" placeholder="${w.auth ? "•••• (guardado)" : "XXXX-XXXXX-XXXX"}"></label>
+          <label>Código de tu última partida
+            <input id="wCode" autocomplete="off" placeholder="${w.last_code ? esc(w.last_code) : "CSGO-xxxxx-xxxxx-xxxxx-xxxxx-xxxxx"}"></label>
+        </div>
+        <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="wSave">Guardar</button>${w.key || w.auth ? `<button class="btn ghost" id="wClear">Borrar datos de la Web API</button>` : ""}</div>
+        ${w.status ? `<div style="font-size:calc(12px * var(--fs));margin-top:6px;color:var(--muted)">Último uso: ${esc(w.status)}</div>` : ""}
+      </div>${E}
+      ${P("dinero")}
+      <div class="item" id="moneyReset"><b>Contador de dinero en partida</b>
+        <div class="mr-now">Ahora: ganado ${cash(money.earned)} · gastado ${cash(money.spent)} · total ${cash(money.total)}
+          ${money.reset_at ? `<span class="mr-since">· contando desde el ${date(money.reset_at)}</span>` : ""}</div>
+        <div class="mr-step" data-step="0"><button class="btn danger" id="mrStart">Reiniciar el dinero a 0</button>
+          ${money.can_undo ? `<button class="btn ghost" id="mrUndo">Deshacer el último reinicio</button>` : ""}</div>
+        <p class="aim-note">Pone GANADO, GASTADO y TOTAL a 0 y empieza a contar de nuevo. No borra ninguna partida.</p>
+      </div>${E}
+      ${P("juego")}
+      <div class="item"><b>Carpeta de CS2</b><code>${esc(s.cs2_dir || "No encontrada")}</code></div>
+      <div class="item"><b>Game State Integration (estadísticas en vivo)</b>${s.gsi_installed ? "Instalado ✓ — si CS2 estaba abierto al instalarlo, reinícialo." : "No instalado"}
+        <div style="margin-top:6px"><button class="btn" id="btnGsi">${s.gsi_installed ? "Reinstalar" : "Instalar"} GSI</button></div>
+        <div style="color:var(--muted);font-size:calc(12px * var(--fs));margin-top:4px">Última señal del juego: ${s.gsi_last ? date(s.gsi_last) : "nunca"}</div></div>${E}
+      ${P("cuenta")}
+      <div class="item"><b>Tus cuentas (detectadas en este PC)</b>${Object.entries(s.accounts).map(([id, n]) => `${esc(n)} <code>${id}</code>`).join("<br>") || "—"}</div>${E}
+      ${P("carpetas")}
+      <div class="item"><b>Carpetas donde busco demos (cada 10 minutos)</b>${s.demo_folders.map(f => `<code>${esc(f)}</code>`).join("<br>")}</div>
+      ${s.errors.length ? `<div class="item"><b>Demos con error (${s.errors.length})</b>${s.errors.map(e => `<div class="err">${esc(e.path.split(/[\\/]/).pop())}: ${esc(e.message)}</div>`).join("")}
+        <div style="margin-top:6px"><button class="btn" id="btnRetry">Reintentar</button></div></div>` : `<div class="item"><b>Demos con error</b>Ninguna ✓</div>`}
+      ${E}
+    </div></div>`;
+  setupSettingsNav(prevScroll);
+  setupLookPage();
+  const tiltSave = async b => { const r = await fetch("/api/tilt", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }).then(x => x.json()); if (typeof loadTilt === "function") loadTilt(); return r; };
+  $("#tiltOn").onchange = async e => { await tiltSave({ enabled: e.target.checked }); toast(e.target.checked ? "Aviso de descanso activado" : "Aviso de descanso desactivado"); openSettings(); };
+  $("#tiltLosses").onchange = e => tiltSave({ losses: +e.target.value });
+  $("#tiltDrop").onchange = e => tiltSave({ drop: +e.target.value });
+  $("#btnGsi").onclick = async () => { const r = await api("/api/install-gsi", { method: "POST" }); toast(r.message, 6000); openSettings(); };
+  const rt = $("#btnRetry"); if (rt) rt.onclick = async () => { await api("/api/retry", { method: "POST" }); toast("Reintentando…"); $("#settings").close(); };
+  const post = (u, b) => fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }).then(r => r.json());
+  $("#adOn").onchange = e => post("/api/autodemo/settings", { enabled: e.target.checked }).then(() => openSettings());  document.querySelectorAll('input[name="asBrowser"]').forEach(r => r.onchange = async () => {
+    const res = await post("/api/autostart", { browser: r.value }); toast(res.message, 4000);
+  });
+  $("#asOn").onchange = async e => {
+    e.target.disabled = true;
+    const r = await post("/api/autostart", { enabled: e.target.checked });
+    toast(r.message, 5000); setTimeout(openSettings, 800);
+  };
+  $("#adRun").onclick = async () => {
+    await post("/api/autodemo/run", {}); toast("Buscando tus demos en Steam…");
+    const tick = setInterval(async () => { if (!$("#settings").open) return clearInterval(tick); const a = await api("/api/autodemo"); if (!a.status.running) clearInterval(tick); openSettings(); }, 2000);
+  };
+  $("#wSave").onclick = async () => {
+    const r = await post("/api/autodemo/settings", { key: $("#wKey").value, auth: $("#wAuth").value, last_code: $("#wCode").value });
+    toast(r.message, 5000); if (r.ok) openSettings();
+  };
+  // Reinicio del dinero con doble comprobación (dos pasos antes de poner el contador a 0)
+  const mr = $("#moneyReset .mr-step");
+  const mrStep = n => {
+    mr.dataset.step = n;
+    if (n === 0) { openSettings(); return; }
+    mr.innerHTML = n === 1
+      ? `<div class="mr-ask">¿Estás seguro de que quieres reiniciar el dinero?</div>
+         <button class="btn danger" id="mrYes1">Sí, reiniciar</button><button class="btn ghost" id="mrNo">Cancelar</button>`
+      : `<div class="mr-ask strong">Última comprobación: el contador (${cash(money.earned)} ganados, ${cash(money.spent)} gastados) volverá a 0. ¿Seguro?</div>
+         <button class="btn danger" id="mrYes2">Sí, poner a 0</button><button class="btn ghost" id="mrNo">No, dejarlo como está</button>`;
+    $("#mrNo").onclick = () => mrStep(0);
+    if (n === 1) { $("#mrYes1").onclick = () => mrStep(2); $("#mrNo").focus(); }
+    else {
+      $("#mrNo").focus();
+      $("#mrYes2").onclick = async () => {
+        const r = await post("/api/money/reset", { confirm: "REINICIAR" });
+        toast(r.message, 5000); loadMoney(); openSettings();
+      };
+    }
+  };
+  $("#mrStart").onclick = () => mrStep(1);
+  const mu = $("#mrUndo"); if (mu) mu.onclick = async () => { const r = await post("/api/money/reset", { undo: true }); toast(r.message, 5000); loadMoney(); openSettings(); };
+  const wc = $("#wClear"); if (wc) wc.onclick = async () => { if (!confirm("¿Borrar la clave y los códigos de Steam guardados?")) return; await post("/api/autodemo/settings", { clear_webapi: true }); openSettings(); };
+  // Al abrir, el foco va a la sección activa (si no, el navegador resalta «Mi cuenta» aunque estés en otra)
+  if (!$("#settings").open) { $("#settings").showModal(); $("#settingsBody .set-item.on")?.focus({ preventScroll: true }); }
+}
+
+// ---------- Perfil de csstats.gg (foto de tus totales) ----------
+async function loadCsProfile() {
+  const p = await api("/api/csstats-profile"), el = $("#csProfile"), wrap = $("#csProfileWrap");
+  if (!p || !p.summary) { wrap.hidden = true; return; }
+  wrap.hidden = false;
+  $("#csDate").textContent = "importado el " + date(p.imported_at);
+  const s = p.summary;
+  const tiles = [
+    ["Partidas", s.Played, `${s.Won}V · ${s.Lost}D · ${s.Tied}E`], ["% Victorias", s["Win Rate"], ""],
+    ["Rating csstats", s["HLTV Rating"], ""], ["K/D", s["K/D"], `${s.Kills} / ${s.Deaths}`],
+    ["ADR", s.ADR, ""], ["HS %", s["HS%"], `${s.Headshots} headshots`], ["KAST", s.KAST, ""],
+    ["Rondas", s.Rounds, `${Number(s.Damage || 0).toLocaleString("es-ES")} de daño`],
+  ];
+  if (p.premier) tiles.unshift(["Premier " + (p.premier.season || "").replace("Season", "T."), Number(p.premier.current).toLocaleString("es-ES"), `máx. ${Number(p.premier.best).toLocaleString("es-ES")} · ${p.premier.wins} victorias`]);
+  const clutch = Object.entries(p.clutch || {}).filter(([k]) => k !== "1vX");
+  const ws = (p.weapons || []).slice(0, 15);
+  el.innerHTML = `
+    <div class="kpis">${tiles.map(([l, v, sub]) => `<div class="kpi"><div class="l">${esc(l)}</div><div class="v">${esc(v ?? "—")}</div><div class="s">${esc(sub)}</div></div>`).join("")}</div>
+    <div class="grid2" style="margin-top:16px">
+      <div>
+        <h2>Clutches</h2>
+        <table><thead><tr><th>Situación</th><th class="n">Éxito</th><th class="n">Ganados</th><th class="n">Perdidos</th></tr></thead><tbody>
+        ${clutch.map(([k, c]) => `<tr><td>${k}</td><td class="n">${esc(c.pct)}</td><td class="n">${esc(c.w ?? "—")}</td><td class="n">${esc(c.l ?? "—")}</td></tr>`).join("")}
+        </tbody></table>
+        ${p.entry ? `<h2 style="margin-top:16px">Entradas (primer duelo)</h2><table><thead><tr><th></th><th class="n">Total</th><th class="n">T</th><th class="n">CT</th></tr></thead><tbody>
+          <tr><td>% éxito</td>${p.entry.success.map(v => `<td class="n">${esc(v)}</td>`).join("")}</tr>
+          <tr><td>% rondas en que entras</td>${p.entry.attempts.map(v => `<td class="n">${esc(v)}</td>`).join("")}</tr></tbody></table>` : ""}
+      </div>
+      <div class="table-wrap">
+        <h2>Armas</h2>
+        <table><thead><tr><th>Arma</th><th class="n">Kills</th><th class="n">HS%</th><th class="n">Precisión</th><th class="n">A la cabeza</th><th class="n">Daño</th></tr></thead><tbody>
+        ${ws.map(w => `<tr><td>${esc(w.Weapon)}</td><td class="n">${esc(w.Kills)}</td><td class="n">${esc(w["HS%"])}</td><td class="n">${esc(w.Accuracy)}</td><td class="n">${esc(w.Head)}</td><td class="n">${Number(w.Damage || 0).toLocaleString("es-ES")}</td></tr>`).join("")}
+        </tbody></table>
+      </div>
+    </div>
+    ${p.maps?.length ? `<h2 style="margin-top:16px">Mapas según csstats</h2><div class="table-wrap"><table><thead><tr><th>Mapa</th><th class="n">Partidas</th><th class="n">% Vic.</th><th class="n">K/D</th><th class="n">ADR</th><th class="n">Rating</th><th class="n">KAST</th><th class="n">% Vic. T</th><th class="n">% Vic. CT</th></tr></thead><tbody>
+      ${p.maps.map(m => `<tr><td>${esc(MAPS(m.Map))}</td><td class="n">${esc(m["Times Played"])}</td><td class="n">${esc(m["WR%"])}</td><td class="n">${esc(m["K/D"])}</td><td class="n">${esc(m.ADR)}</td><td class="n">${esc(m.Rating)}</td><td class="n">${esc(m.KAST)}</td><td class="n">${esc(m["T WR%"])}</td><td class="n">${esc(m["CT WR%"])}</td></tr>`).join("")}
+      </tbody></table></div>` : ""}`;
+}
+
+function refresh() {
+  loadSummary(); loadMatches(); loadCsProfile(); loadHeatAll(); loadInventory();
+  if (typeof loadStatsNew === "function") loadStatsNew();   // previsión, vetos, compañeros, aviso de descanso
+  // Extras y Análisis solo se calculan cuando están a la vista (o al entrar en la pestaña)
+  if (location.hash === "#extras") loadExtras(); else extrasDirty = true;
+  if (location.hash === "#analisis" && typeof loadAnalysis === "function") loadAnalysis(); else analysisDirty = true;
+  if (location.hash === "#clips" && typeof loadClips === "function") loadClips(); else if (typeof clipsDirty !== "undefined") clipsDirty = true;
+}
+let extrasDirty = true, analysisDirty = true;
+function loadExtras() { extrasDirty = false; loadSessions(); loadDuels(); loadEconomy(); loadZones(); loadGoals(); loadAimTrend(); loadUtils(); }
+
+// ---------- Zonas débiles por mapa ----------
+let zoneState = { map: null, mode: "deaths", side: "", layer: "" }, zoneData = null;
+const ZONE_MODES = { deaths: "Dónde mueres", killers: "Desde dónde te matan", kills: "Dónde matas" };
+async function loadZones() {
+  const box = $("#zones");
+  try { zoneData = await api("/api/extras/zones?" + qs() + (zoneState.map ? "&zmap=" + encodeURIComponent(zoneState.map) : "")); }
+  catch { box.innerHTML = `<div class="empty">No se pudieron calcular las zonas.</div>`; return; }
+  if (!zoneData.map) { box.innerHTML = `<div class="empty">Necesitas demos analizadas con estos filtros.</div>`; $("#zonesTag").textContent = "tus demos"; return; }
+  zoneState.map = zoneData.map;
+  $("#zonesTag").textContent = `${zoneData.matches} ${zoneData.matches === 1 ? "demo" : "demos"} en ${MAPS(zoneData.map)}`;
+  const layers = zoneData.layers || [""];
+  if (!layers.includes(zoneState.layer)) zoneState.layer = "";
+  box.innerHTML = `
+    <div class="zone-bar">
+      <label>Mapa <select id="zMap">${zoneData.maps.map(m => `<option value="${esc(m.map)}"${m.map === zoneData.map ? " selected" : ""}>${esc(MAPS(m.map))} (${m.n})</option>`).join("")}</select></label>
+      <div class="seg" id="zMode">${Object.entries(ZONE_MODES).map(([k, l]) => `<button data-m="${k}"${k === zoneState.mode ? ' class="on"' : ""}>${l}</button>`).join("")}</div>
+      <div class="seg" id="zSide">${[["", "T y CT"], ["T", "T"], ["CT", "CT"]].map(([k, l]) => `<button data-s="${k}"${k === zoneState.side ? ' class="on"' : ""}>${l}</button>`).join("")}</div>
+      ${layers.length > 1 ? `<div class="seg" id="zLayer">${layers.map(l => `<button data-l="${l}"${l === zoneState.layer ? ' class="on"' : ""}>${l ? "Piso inferior" : "Piso superior"}</button>`).join("")}</div>` : ""}
+    </div>
+    <div class="zone-grid">
+      <div class="zone-map"><canvas id="zCanvas" width="1024" height="1024" aria-label="Mapa de zonas"></canvas></div>
+      <div class="zone-list" id="zList"></div>
+    </div>`;
+  $("#zMap").onchange = e => { zoneState.map = e.target.value; zoneState.layer = ""; loadZones(); };
+  $("#zMode").onclick = e => { const b = e.target.closest("button"); if (b) { zoneState.mode = b.dataset.m; loadZonesDraw(); } };
+  $("#zSide").onclick = e => { const b = e.target.closest("button"); if (b) { zoneState.side = b.dataset.s; loadZonesDraw(); } };
+  const zl = $("#zLayer"); if (zl) zl.onclick = e => { const b = e.target.closest("button"); if (b) { zoneState.layer = b.dataset.l; loadZonesDraw(); } };
+  loadZonesDraw();
+}
+function loadZonesDraw() {
+  const d = zoneData, st = zoneState;
+  ["#zMode", "#zSide", "#zLayer"].forEach(s => $(s)?.querySelectorAll("button").forEach(b => b.classList.toggle("on",
+    (b.dataset.m ?? b.dataset.s ?? b.dataset.l) === (s === "#zMode" ? st.mode : s === "#zSide" ? st.side : st.layer))));
+  const pts = (d[st.mode] || []).filter(p => (!st.side || p.s === st.side) && (p.l || "") === st.layer);
+  const c = $("#zCanvas"), g = c.getContext("2d");
+  const img = new Image();
+  img.onload = img.onerror = () => {
+    g.clearRect(0, 0, 1024, 1024);
+    if (img.naturalWidth) g.drawImage(img, 0, 0, 1024, 1024);
+    g.fillStyle = "rgba(11,7,18,.5)"; g.fillRect(0, 0, 1024, 1024);
+    if (st.mode === "killers") {  // líneas desde quien te mata hasta donde caes
+      g.strokeStyle = "rgba(255,90,90,.28)"; g.lineWidth = 1.5;
+      pts.forEach(p => { if (p.fx != null) { g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.fx, p.fy); g.stroke(); } });
+    }
+    heatLayer(g, pts, st.mode === "kills" ? [60, 220, 120] : [255, 70, 70]);
+    const zs = d.zones.filter(z => (z.l || "") === st.layer && (!st.side || z.side === st.side));
+    zs.forEach((z, i) => {
+      const col = z.tag === "danger" ? "#ff4d5e" : z.tag === "strong" ? "#3ddc84" : "#f5c542";
+      g.lineWidth = 3; g.strokeStyle = col; g.fillStyle = "rgba(11,7,18,.75)";
+      g.beginPath(); g.arc(z.x, z.y, 17, 0, 7); g.fill(); g.stroke();
+      g.fillStyle = col; g.font = "bold 17px system-ui"; g.textAlign = "center"; g.fillText(String(i + 1), z.x, z.y + 6);
+    });
+    $("#zList").innerHTML = `<div class="zone-sum"><b>${pts.length}</b> ${st.mode === "kills" ? "kills tuyas" : st.mode === "deaths" ? "muertes tuyas" : "rivales que te mataron"}${st.side ? " como " + st.side : ""}</div>` +
+      (zs.length ? zs.map((z, i) => `<div class="zone-item ${z.tag}"><span class="zn">${i + 1}</span><div><b>${z.tag === "danger" ? "Zona peligrosa" : z.tag === "strong" ? "Zona fuerte" : "Zona igualada"}</b>` +
+        `<span>${z.kills} kills · ${z.deaths} muertes · K/D ${z.kd ?? "∞"}${z.side ? " · sobre todo como " + z.side : ""}</span></div></div>`).join("")
+        : `<div class="empty">Aún no hay zonas con suficientes duelos aquí.</div>`) +
+      `<p class="aim-note">Rojo: donde caes mucho y matas poco (cambia de posición o pide apoyo). Verde: donde ganas los duelos. Sale de tus ${d.matches} ${d.matches === 1 ? "demo" : "demos"} en ${esc(MAPS(d.map))}.</p>`;
+  };
+  img.src = `/api/radar/${d.map}${st.layer ? "?layer=" + st.layer : ""}`;
+}
+// Mancha de calor: se acumulan puntos difuminados y se colorean según la densidad
+function heatLayer(g, pts, rgb) {
+  if (!pts.length) return;
+  const off = document.createElement("canvas"); off.width = off.height = 1024;
+  const o = off.getContext("2d"), R = 34;
+  pts.forEach(p => {
+    const gr = o.createRadialGradient(p.x, p.y, 0, p.x, p.y, R);
+    gr.addColorStop(0, "rgba(0,0,0,.35)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+    o.fillStyle = gr; o.beginPath(); o.arc(p.x, p.y, R, 0, 7); o.fill();
+  });
+  const im = o.getImageData(0, 0, 1024, 1024), a = im.data;
+  for (let i = 3; i < a.length; i += 4) {
+    const v = a[i]; if (!v) continue;
+    const t = Math.min(1, v / 200);
+    a[i - 3] = rgb[0] + (255 - rgb[0]) * t * t; a[i - 2] = rgb[1] + (235 - rgb[1]) * t * t; a[i - 1] = rgb[2] * (1 - t) + 80 * t * t;
+    a[i] = Math.min(230, 60 + v * 1.6);
+  }
+  o.putImageData(im, 0, 0);
+  g.drawImage(off, 0, 0);
+}
+
+// ---------- Objetivos ----------
+let goalsData = null;
+async function loadGoals() {
+  try { goalsData = await api("/api/goals"); } catch { $("#goals").innerHTML = `<div class="empty">No se pudieron cargar los objetivos.</div>`; return; }
+  renderGoals();
+}
+function goalVal(v, m) { return v == null ? "—" : fmt(v, m.dec).replace(".", ",") + (m.pct ? "%" : ""); }
+function renderGoals() {
+  const d = goalsData, M = d.metrics;
+  const first = Object.keys(M)[0];
+  const sug = k => { const v = d.now[k]; if (v == null) return ""; const f = M[k].higher ? 1.05 : 0.92; return (v * f).toFixed(M[k].dec); };
+  $("#goals").innerHTML = `
+    <div class="goal-list">${d.goals.length ? d.goals.map((g, i) => {
+      const up = g.previous != null && g.current != null ? (g.current - g.previous) * (g.higher ? 1 : -1) : null;
+      return `<div class="goal ${g.done ? "done" : ""}">
+        <div class="goal-h"><b>${esc(g.label)} ${g.higher ? "≥" : "≤"} ${goalVal(g.target, g)}</b><span class="muted">últimas ${g.last} partidas</span>
+          <button class="goal-x" data-i="${i}" title="Quitar objetivo" aria-label="Quitar objetivo">✕</button></div>
+        <div class="goal-bar"><i style="width:${g.progress}%"></i></div>
+        <div class="goal-s"><span class="goal-now">${goalVal(g.current, g)}</span>${g.done ? '<span class="up">✓ conseguido</span>' : `<span class="muted">${g.progress.toFixed(0)}% del objetivo</span>`}
+          ${up == null ? "" : `<span class="${up >= 0 ? "up" : "down"}">${up >= 0 ? "▲" : "▼"} ${goalVal(Math.abs(g.current - g.previous), g)} vs las ${g.last} anteriores</span>`}
+          <span class="muted">· media histórica ${goalVal(g.overall, g)}</span></div>
+      </div>`;
+    }).join("") : `<div class="empty">Aún no tienes objetivos. Crea uno abajo (te propongo una mejora del 5% sobre tus últimas 10 partidas).</div>`}</div>
+    <div class="goal-form">
+      <label>Métrica <select id="gMetric">${Object.entries(M).map(([k, m]) => `<option value="${k}">${esc(m.label)}</option>`).join("")}</select></label>
+      <label>Objetivo <input id="gTarget" type="number" step="any" inputmode="decimal" value="${sug(first)}"></label>
+      <label>En las últimas <select id="gLast"><option>10</option><option>20</option><option>50</option></select> partidas</label>
+      <button class="btn primary" id="gAdd">Añadir objetivo</button>
+      <span class="muted" id="gNow">ahora: ${goalVal(d.now[first], M[first])}</span>
+    </div>`;
+  $("#gMetric").onchange = e => { $("#gTarget").value = sug(e.target.value); $("#gNow").textContent = "ahora: " + goalVal(d.now[e.target.value], M[e.target.value]); };
+  const save = list => fetch("/api/goals", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ goals: list }) }).then(r => r.json()).then(r => { goalsData = r; renderGoals(); });
+  const cur = () => d.goals.map(g => ({ metric: g.metric, target: g.target, last: g.last }));
+  $("#gAdd").onclick = () => {
+    const t = parseFloat(String($("#gTarget").value).replace(",", "."));
+    if (!isFinite(t)) { toast("Escribe un número para el objetivo"); return; }
+    save([...cur(), { metric: $("#gMetric").value, target: t, last: +$("#gLast").value }]);
+  };
+  $("#goals").querySelectorAll(".goal-x").forEach(b => b.onclick = () => save(cur().filter((_, i) => i !== +b.dataset.i)));
+}
+
+// ---------- Tendencia de puntería ----------
+async function loadAimTrend() {
+  let rows;
+  try { rows = await api("/api/extras/aim?" + qs()); } catch { return; }
+  const box = $("#aimTrend");
+  if (rows.length < 2) { box.innerHTML = `<div class="empty">Necesitas al menos 2 demos analizadas con estos filtros.</div>`; return; }
+  const defs = [["acc", "Precisión", "%", true, "de tus balas dan a un rival"], ["first_acc", "Primera bala", "%", true, "aciertos con el primer disparo"],
+    ["hs", "Impactos a la cabeza", "%", true, "de tus impactos"], ["xhair", "Colocación de mira", "°", false, "grados de error antes de disparar"],
+    ["ttk", "Tiempo para matar", " ms", false, "desde el primer impacto"], ["still", "Disparas quieto", "%", true, "de tus primeras balas"]];
+  box.innerHTML = `<div class="trend-grid">${defs.map(([k, l, u, higher, sub]) => {
+    const v = rows.map(r => r[k]).filter(x => x != null);
+    if (v.length < 2) return "";
+    const avg = v.reduce((a, b) => a + b, 0) / v.length, half = Math.floor(v.length / 2);
+    const a1 = v.slice(0, half).reduce((a, b) => a + b, 0) / half, a2 = v.slice(half).reduce((a, b) => a + b, 0) / (v.length - half);
+    const better = higher ? a2 > a1 : a2 < a1, delta = a2 - a1;
+    return `<div class="trend"><div class="l">${l}</div><div class="trend-v">${fmt(v[v.length - 1], u === " ms" ? 0 : 1).replace(".", ",")}${u}
+      <small class="${Math.abs(delta) < 0.05 ? "muted" : better ? "up" : "down"}">${delta >= 0 ? "▲" : "▼"} ${fmt(Math.abs(delta), u === " ms" ? 0 : 1).replace(".", ",")}${u}</small></div>
+      ${sparkline(rows.filter(r => r[k] != null), k, higher)}<div class="s">media ${fmt(avg, u === " ms" ? 0 : 1).replace(".", ",")}${u} · ${sub}</div></div>`;
+  }).join("")}</div><p class="aim-note">La flecha compara tus partidas más recientes con las primeras: verde si mejoras (en mira y tiempo para matar, menos es mejor).</p>`;
+}
+function sparkline(rows, k, higher) {
+  const W = 220, H = 46, v = rows.map(r => r[k]), lo = Math.min(...v), hi = Math.max(...v), sp = hi - lo || 1;
+  const x = i => 4 + i * (W - 8) / (v.length - 1), y = val => H - 5 - (val - lo) / sp * (H - 10);
+  const pts = v.map((val, i) => `${x(i).toFixed(1)},${y(val).toFixed(1)}`).join(" ");
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Evolución">
+    <polyline points="${pts}" fill="none" stroke="var(--neon)" stroke-width="2" stroke-linejoin="round"/>
+    ${rows.map((r, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(v[i]).toFixed(1)}" r="3" fill="var(--neon)"><title>${MAPS(r.map)} · ${date(r.played_at)}: ${v[i]}</title></circle>`).join("")}</svg>`;
+}
+
+// ---------- Utilidades: avisos, copias de seguridad y alertas de precio ----------
+async function loadUtils() {
+  let u;
+  try { u = await api("/api/utils"); } catch { $("#utils").innerHTML = `<div class="empty">No se pudo cargar.</div>`; return; }
+  const kb = n => n > 1048576 ? (n / 1048576).toFixed(1).replace(".", ",") + " MB" : Math.round(n / 1024) + " KB";
+  const euro = v => v == null ? "—" : v.toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".") + " €";
+  const post = (url, b) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b || {}) }).then(r => r.json());
+  $("#utils").innerHTML = `
+    <div class="util-grid">
+      <div class="util"><h3 class="sess-h">Avisos de Windows</h3>
+        <label class="switch"><input type="checkbox" id="uNotify"${u.notify ? " checked" : ""}> Avisarme cuando una partida esté procesada y cuando salte una alerta de precio</label>
+        <div style="margin-top:8px"><button class="btn" id="uTest">Probar aviso</button></div>
+        <p class="aim-note">Sale en la esquina de Windows aunque no tengas la app abierta en el navegador (la ventana de iniciar.bat sí tiene que estar abierta).</p>
+      </div>
+      <div class="util"><h3 class="sess-h">Copias de seguridad <small>${u.last_backup ? "última: " + date(u.last_backup) : "ninguna todavía"}</small></h3>
+        <button class="btn primary" id="uBackup">Hacer copia ahora</button>
+        <div class="backup-list">${u.backups.length ? u.backups.map(b => `<div class="bk"><span>${date(b.at)}${b.auto ? ' <small class="muted">auto</small>' : ""}</span><span class="muted">${kb(b.size)}</span><a href="/api/utils/backup/${encodeURIComponent(b.name)}" download>Descargar</a></div>`).join("") : `<div class="muted">Aún no hay copias.</div>`}</div>
+        <p class="aim-note">Se hace una sola cada semana y se guardan las 10 últimas en <code>${esc(u.backup_dir)}</code>. Para restaurar una, cierra la app y cámbiala por <code>data\\cs2stats.db</code>.</p>
+      </div>
+    </div>
+    <div class="util"><h3 class="sess-h">Alertas de precio <small>se revisan cada hora con los precios de CSFloat</small></h3>
+      ${u.items.length ? `<div class="alert-form">
+        <label>Skin <select id="aItem">${u.items.map(i => `<option value="${esc(i.name)}" data-p="${i.unit_eur}">${esc(i.name)} · ${euro(i.unit_eur)}</option>`).join("")}</select></label>
+        <label>Avisar si <select id="aCond"><option value="above">sube por encima de</option><option value="below">baja de</option></select></label>
+        <label>Precio <input id="aPrice" type="number" min="0" step="0.01" inputmode="decimal"> €</label>
+        <button class="btn primary" id="aAdd">Crear alerta</button>
+      </div>` : `<div class="empty">Necesitas tu inventario cargado (sección Inventario de Steam) para elegir skins.</div>`}
+      <div class="table-wrap"><table class="alert-t"><thead><tr><th>Skin</th><th>Condición</th><th class="n">Precio ahora</th><th>Estado</th><th></th></tr></thead><tbody>
+        ${u.alerts.length ? u.alerts.map(a => `<tr><td>${esc(a.item)}</td><td>${a.cond === "above" ? "sube de" : "baja de"} ${euro(a.price_eur)}</td><td class="n">${euro(a.last_price)}</td>` +
+          `<td>${a.active ? `<span class="muted">vigilando${a.checked_at ? " · " + date(a.checked_at) : ""}</span>` : `<span class="up">✓ cumplida ${a.triggered_at ? date(a.triggered_at) : ""}</span>`}</td>` +
+          `<td><button class="btn ghost danger aDel" data-id="${a.id}" title="Borrar alerta">✕</button></td></tr>`).join("") : `<tr><td colspan="5" class="muted">Sin alertas.</td></tr>`}
+      </tbody></table></div>
+      ${u.alerts.some(a => a.active) ? `<button class="btn" id="aCheck" style="margin-top:8px">Revisar precios ahora</button>` : ""}
+    </div>`;
+  $("#uNotify").onchange = e => post("/api/utils/notify", { enabled: e.target.checked });
+  $("#uTest").onclick = async () => { const r = await post("/api/utils/notify", { test: true }); toast(r.message, 4000); };
+  $("#uBackup").onclick = async () => { $("#uBackup").disabled = true; const r = await post("/api/utils/backup"); toast(r.message, 5000); loadUtils(); };
+  const it = $("#aItem");
+  if (it) {
+    const fill = () => { const p = +it.selectedOptions[0].dataset.p; $("#aPrice").value = (p * ($("#aCond").value === "above" ? 1.1 : 0.9)).toFixed(2); };
+    it.onchange = fill; $("#aCond").onchange = fill; fill();
+    $("#aAdd").onclick = async () => {
+      const r = await post("/api/utils/alerts", { item: it.value, cond: $("#aCond").value, price: parseFloat(String($("#aPrice").value).replace(",", ".")) });
+      toast(r.message, 4000); if (r.ok) loadUtils();
+    };
+  }
+  $("#utils").querySelectorAll(".aDel").forEach(b => b.onclick = async () => { await fetch("/api/utils/alerts/" + b.dataset.id, { method: "DELETE" }); loadUtils(); });
+  const ck = $("#aCheck"); if (ck) ck.onclick = async () => { ck.disabled = true; const r = await post("/api/utils/alerts/check"); toast(r.message, 5000); loadUtils(); };
+}
+
+// ---------- Duelos, tradeos y clutches ----------
+const rateCls = (v, ref = 50) => v == null || Math.abs(v - ref) < 1 ? "" : v > ref ? "up" : "down";
+// Barra partida en dos: ganados (verde) frente a perdidos (rojo)
+const wlBar = (w, l) => { const n = w + l; return n ? `<div class="wl"><i class="w" style="width:${(100 * w / n).toFixed(1)}%"></i><i class="l" style="width:${(100 * l / n).toFixed(1)}%"></i></div>` : `<div class="wl"></div>`; };
+async function loadDuels() {
+  const box = $("#duels");
+  let d;
+  try { d = await api("/api/extras/duels?" + qs()); } catch { box.innerHTML = `<div class="empty">No se pudieron analizar los duelos.</div>`; return; }
+  $("#duelsTag").textContent = `${d.matches} ${d.matches === 1 ? "demo" : "demos"} · ${d.rounds} rondas`;
+  if (!d.matches) { box.innerHTML = `<div class="empty">Necesitas demos analizadas con estos filtros (se bajan solas tras cada partida).</div>`; return; }
+  const o = d.opening, t = d.trades, ct = d.clutch_total;
+  const opTile = (lbl, x) => `<div class="kpi"><div class="l">${lbl}</div><div class="v ${rateCls(x.rate)}">${pctTxt(x.rate)}</div>` +
+    `${wlBar(x.won, x.lost)}<div class="s">${x.won} ganados · ${x.lost} perdidos</div></div>`;
+  const row = (name, x) => `<tr><td>${name}</td><td class="n">${x.n}</td><td class="wlc">${wlBar(x.won ?? x.kills, x.lost ?? x.deaths)}</td><td class="n ${rateCls(x.rate)}">${pctTxt(x.rate)}</td></tr>`;
+  box.innerHTML = `
+    <h3 class="sess-h">Duelos iniciales <small>la primera baja de la ronda, cuando participas tú</small></h3>
+    <div class="kpis sess-kpis">${opTile("Total", o.all)}${opTile("Como T", o.T)}${opTile("Como CT", o.CT)}
+      <div class="kpi"><div class="l">Entras en</div><div class="v">${pctTxt(d.rounds ? 100 * o.all.n / d.rounds : null)}</div><div class="s">de las rondas abres tú el duelo</div></div></div>
+    <div class="grid2 sess-grid">
+      <div><h3 class="sess-h">Por mapa</h3><table class="duel-t"><thead><tr><th>Mapa</th><th class="n">Duelos</th><th></th><th class="n">Ganados</th></tr></thead><tbody>
+        ${d.opening_maps.map(x => row(esc(MAPS(x.map)), x)).join("")}</tbody></table></div>
+      <div><h3 class="sess-h">Por arma</h3><table class="duel-t"><thead><tr><th>Arma</th><th class="n">Duelos</th><th></th><th class="n">Ganados</th></tr></thead><tbody>
+        ${d.opening_weapons.map(x => row(`<span class="wi-item">${wIcon(x.weapon)}<span class="wn">${esc(weaponName(x.weapon))}</span></span>`, x)).join("")}</tbody></table></div>
+    </div>
+
+    <h3 class="sess-h">Duelos por distancia <small>todas tus kills y muertes · ganados = tus kills</small></h3>
+    <div class="kpis dist-kpis">${d.distance.map(x => `<div class="kpi"><div class="l">${x.label} <span>${x.range}</span></div>` +
+      `<div class="v ${rateCls(x.rate)}">${pctTxt(x.rate)}</div>${wlBar(x.kills, x.deaths)}<div class="s">${x.kills} kills · ${x.deaths} muertes</div></div>`).join("")}</div>
+
+    <div class="grid2 sess-grid">
+      <div><h3 class="sess-h">Tradeos <small>vengar a un compañero en menos de 5 s</small></h3>
+        <div class="kpis sess-after">
+          <div class="kpi"><div class="l">Tus muertes tradeadas</div><div class="v ${rateCls(t.traded_rate, 25)}">${pctTxt(t.traded_rate)}</div><div class="s">${t.traded} de ${t.my_deaths} · ${t.untraded} sin vengar</div></div>
+          <div class="kpi"><div class="l">Tradeos que haces tú</div><div class="v">${t.trade_kills}</div><div class="s">${pctTxt(t.i_traded_rate)} de las muertes de tus compañeros</div></div>
+        </div>
+        <p class="aim-note">${t.traded_rate != null && t.traded_rate < 20 ? "Mueres muchas veces sin que nadie te vengue: juega más cerca de tus compañeros o espera a que te sigan antes de asomarte." : "Tu equipo suele estar cerca para vengarte cuando caes."}</p>
+      </div>
+      <div><h3 class="sess-h">Clutches <small>te quedas solo contra X rivales · ${ct.won} de ${ct.n} ganados</small></h3>
+        <table class="duel-t"><thead><tr><th>Situación</th><th class="n">Veces</th><th></th><th class="n">Ganados</th></tr></thead><tbody>
+          ${d.clutch.map(x => row(`1 contra ${x.vs}`, x)).join("")}</tbody></table>
+        ${d.clutch_recent.length ? `<div class="clutch-recent">${d.clutch_recent.map(c => `<button class="chip ${c.won ? "ok" : "ko"}" data-id="${c.match_id}" title="Abrir la partida">1v${c.vs} · ${esc(MAPS(c.map))} R${c.round} ${c.won ? "✓" : "✗"}</button>`).join("")}</div>` : ""}
+      </div>
+    </div>
+    <p class="aim-note">Sale de las ${d.matches} partidas con demo analizada que cumplen los filtros: cuantas más demos, más fiable.</p>`;
+  box.querySelectorAll(".clutch-recent [data-id]").forEach(b => b.onclick = () => openMatch(+b.dataset.id));
+}
+
+// ---------- Economía por ronda ----------
+async function loadEconomy() {
+  const box = $("#economy");
+  let e;
+  try { e = await api("/api/extras/economy?" + qs()); } catch { box.innerHTML = `<div class="empty">No se pudo analizar la economía.</div>`; return; }
+  $("#econTag").textContent = e.rounds ? `${e.matches} demos · ${e.rounds} rondas` : "tus demos";
+  if (!e.rounds) { box.innerHTML = `<div class="empty">Necesitas demos analizadas con estos filtros.</div>`; return; }
+  const L = e.labels, cell = x => x.n ? `<td class="n ${rateCls(x.rate)}" title="${x.won} de ${x.n} rondas">${pctTxt(x.rate)}<small>${x.n}</small></td>` : `<td class="n muted">—</td>`;
+  const types = ["eco", "force", "full"];
+  // Las ecos se juegan para perder (ahorrar): el punto débil se busca entre pistolas, force y compra completa
+  const worst = e.by_type.filter(x => x.n >= 5 && x.type !== "eco").sort((a, b) => a.rate - b.rate)[0];
+  const sideCell = x => x.n ? `<span class="${rateCls(x.rate)}">${pctTxt(x.rate)}</span> <small class="muted">${x.n}</small>` : "—";
+  box.innerHTML = `
+    <h3 class="sess-h">Según la compra de tu equipo <small>valor medio del equipo al acabar la compra: eco &lt; $1.500 · force $1.500–3.500 · completa ≥ $3.500</small></h3>
+    <div class="table-wrap"><table><thead><tr><th>Compra</th><th class="n">Rondas</th><th></th><th class="n">Ganadas</th><th class="n">Como T</th><th class="n">Como CT</th><th class="n">Tus kills/ronda</th><th class="n">Tu ADR</th><th class="n">Sobrevives</th></tr></thead><tbody>
+      ${e.by_type.map(x => `<tr><td><b>${x.label}</b></td><td class="n">${x.n}</td><td class="wlc">${wlBar(x.won, x.n - x.won)}</td><td class="n ${rateCls(x.rate)}">${pctTxt(x.rate)}</td>` +
+        `<td class="n">${sideCell(x.T)}</td><td class="n">${sideCell(x.CT)}</td><td class="n">${x.kpr ?? "—"}</td><td class="n">${x.adr ?? "—"}</td><td class="n">${pctTxt(x.survive)}</td></tr>`).join("")}
+    </tbody></table></div>
+    ${worst ? `<div class="sess-advice ${worst.rate < 40 ? "warn" : "good"}">${worst.rate < 40
+      ? `Tu punto débil: ${worst.label.toLowerCase()}. Ganas solo el ${pctTxt(worst.rate)} de esas rondas${worst.CT.n && worst.T.n ? ` (${pctTxt(worst.T.rate)} como T, ${pctTxt(worst.CT.rate)} como CT)` : ""}.`
+      : `No hay un tipo de compra en el que te hundas: tu peor caso, ${worst.label.toLowerCase()}, aún gana el ${pctTxt(worst.rate)}.`}</div>` : ""}
+
+    <div class="grid2 sess-grid">
+      <div><h3 class="sess-h">Tu compra contra la del rival <small>% de rondas ganadas · debajo: rondas</small></h3>
+        <table class="econ-m"><thead><tr><th>Tú \\ Rival</th>${types.map(b => `<th class="n">${L[b]}</th>`).join("")}</tr></thead><tbody>
+          ${types.map(a => `<tr><th>${L[a]}</th>${types.map(b => cell(e.matrix.find(m => m.mine === a && m.theirs === b))).join("")}</tr>`).join("")}
+        </tbody></table></div>
+      <div><h3 class="sess-h">Momentos clave</h3>
+        <div class="kpis sess-after">
+          <div class="kpi"><div class="l">Pistolas ganadas</div><div class="v ${rateCls(e.by_type[0].rate)}">${pctTxt(e.by_type[0].rate)}</div><div class="s">${e.by_type[0].won} de ${e.by_type[0].n}</div></div>
+          <div class="kpi"><div class="l">2.ª ronda tras ganar pistolas</div><div class="v ${rateCls(e.after_pistol_win.rate, 70)}">${pctTxt(e.after_pistol_win.rate)}</div><div class="s">${e.after_pistol_win.won} de ${e.after_pistol_win.n} convertidas</div></div>
+          <div class="kpi"><div class="l">Antieco (completa vs eco)</div><div class="v ${rateCls(e.anti_eco.rate, 85)}">${pctTxt(e.anti_eco.rate)}</div><div class="s">${e.anti_eco.n - e.anti_eco.won} rondas regaladas de ${e.anti_eco.n}</div></div>
+          <div class="kpi"><div class="l">Rondas robadas</div><div class="v ${rateCls(e.upset.rate, 30)}">${pctTxt(e.upset.rate)}</div><div class="s">eco/force contra compra completa · ${e.upset.won} de ${e.upset.n}</div></div>
+        </div>
+        <p class="aim-note">Tu equipo medio vale $${String(e.avg_equip.T).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} como T y $${String(e.avg_equip.CT).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} como CT.
+          ${e.desync.n ? `${e.desync.n} ${e.desync.n === 1 ? "vez" : "veces"} no compraste mientras tu equipo hacía compra completa (ganasteis ${e.desync.won}).` : "Siempre compras a la vez que tu equipo."}</p>
+      </div>
+    </div>`;
+}
+
+// ---------- Sesiones: cansancio, horas, días y rachas ----------
+const pctTxt = v => v == null ? "—" : fmt(v, 0) + "%";
+// Columnas que suben (verde) o bajan (rojo) respecto a tu winrate medio; atenuadas si hay pocas partidas
+function divBars(items, avg, min, compact = false, labelKey = "label") {
+  const max = Math.max(8, ...items.filter(i => i.n).map(i => Math.abs(i.winrate - avg)));
+  return `<div class="dbars">` + items.map(i => {
+    if (!i.n) return `<div class="dcol empty" title="Sin partidas"><div class="dv">—</div><div class="dplot"></div><div class="dl">${esc(i[labelKey])}</div><div class="dn">0</div></div>`;
+    const d = i.winrate - avg, h = Math.min(50, 50 * Math.abs(d) / max);
+    const tone = Math.abs(d) < 1 ? "flat" : d > 0 ? "pos" : "neg";  // menos de 1 punto: igual que tu media
+    return `<div class="dcol${i.n < min ? " few" : ""}" title="${esc(i[labelKey])}: ${pctTxt(i.winrate)} de victorias (${i.w}V · ${i.l}D) · rating ${i.rating ?? "—"} · K/D ${i.kd ?? "—"} · ${i.n} partidas${i.n < min ? " (pocas: dato poco fiable)" : ""}">` +
+      `<div class="dv ${tone === "flat" ? "" : tone === "pos" ? "up" : "down"}">${pctTxt(i.winrate)}</div>` +
+      `<div class="dplot"><div class="dbar ${tone}" style="height:${tone === "flat" ? 0 : h.toFixed(1)}%"></div></div>` +
+      `<div class="dl">${esc(i[labelKey])}</div><div class="dn">${compact ? i.n : `${i.n} · ${i.rating ?? "—"}`}</div></div>`;
+  }).join("") + `</div>`;
+}
+async function loadSessions() {
+  const box = $("#sessions");
+  let d;
+  try { d = await api("/api/sessions?" + qs()); } catch { box.innerHTML = `<div class="empty">No se pudieron calcular las sesiones.</div>`; return; }
+  if (!d.n) { box.innerHTML = `<div class="empty">Sin partidas con estos filtros.</div>`; return; }
+  const s = d.summary, min = d.min_reliable, all = d.by_pos.reduce((a, p) => a + p.w, 0) / d.n * 100;
+  const sk = d.streaks, A = d.after;
+  const fd = t => new Date(t).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "2-digit" });
+  const streak = (lbl, x, cls) => `<div class="kpi"><div class="l">${lbl}</div><div class="v ${cls}">${x ? x.len : "—"}</div><div class="s">${x ? (x.from === x.to || !x.to ? fd(x.from) : `${fd(x.from)} → ${fd(x.to)}`) : ""}</div></div>`;
+  const cur = sk.current, curTxt = cur ? `${cur.len} ${cur.result === "W" ? (cur.len === 1 ? "victoria" : "victorias") : cur.result === "L" ? (cur.len === 1 ? "derrota" : "derrotas") : (cur.len === 1 ? "empate" : "empates")}` : "—";
+  const tone = v => v == null || Math.abs(v - all) < 1 ? "" : v > all ? "up" : "down";
+  const afterTile = (lbl, x, hint) => `<div class="kpi${x.n < min ? " few" : ""}"><div class="l">${lbl}</div><div class="v ${tone(x.winrate)}">${pctTxt(x.winrate)}</div>` +
+    `<div class="s">rating ${x.rating ?? "—"} · ${x.n} partidas${hint ? " · " + hint : ""}</div></div>`;
+  // Horas ordenadas de mediodía a mediodía, para que las sesiones nocturnas queden juntas
+  const hours = [...d.by_hour.slice(12), ...d.by_hour.slice(0, 12)].filter(h => h.n).map(h => ({ ...h, label: String(h.hour).padStart(2, "0") + "h" }));
+  box.innerHTML = `
+    <div class="sess-advice ${d.advice.level}">${esc(d.advice.text)}</div>
+    <div class="kpis sess-kpis">
+      <div class="kpi"><div class="l">Sesiones</div><div class="v">${s.sessions}</div><div class="s">${s.matches} partidas · pausa de más de ${d.gap_min} min = sesión nueva</div></div>
+      <div class="kpi"><div class="l">Partidas por sesión</div><div class="v">${fmt(s.avg_len, 1).replace(".", ",")}</div><div class="s">la más larga: ${s.longest}</div></div>
+      <div class="kpi"><div class="l">Sesiones en positivo</div><div class="v">${pctTxt(s.positive)}</div><div class="s">más victorias que derrotas</div></div>
+      <div class="kpi"><div class="l">Racha actual</div><div class="v ${cur?.result === "W" ? "up" : cur?.result === "L" ? "down" : ""}">${curTxt}</div><div class="s">${cur ? "desde el " + fd(cur.from) : ""}</div></div>
+    </div>
+
+    <h3 class="sess-h">Según la partida de la sesión <small>winrate · arriba o abajo de tu media (${pctTxt(all)}) · debajo: partidas · rating</small></h3>
+    ${divBars(d.by_pos, all, min)}
+
+    <div class="grid2 sess-grid">
+      <div><h3 class="sess-h">Después de ganar o perder <small>siguiente partida de la misma sesión</small></h3>
+        <div class="kpis sess-after">${afterTile("1.ª de la sesión", A.first)}${afterTile("Tras una victoria", A.win)}${afterTile("Tras una derrota", A.loss)}${afterTile("Tras 2 derrotas seguidas", A.loss2)}</div>
+        <p class="aim-note">${A.loss.n >= min && A.win.n >= min ? (A.loss.winrate < A.win.winrate - 5
+          ? `Después de perder rindes peor (${pctTxt(A.loss.winrate)} frente a ${pctTxt(A.win.winrate)}): tras una derrota, tómate un descanso antes de la siguiente.`
+          : `Perder no te hunde: tras una derrota ganas el ${pctTxt(A.loss.winrate)} de las siguientes partidas.`) : "Aún hay pocas partidas para comparar."}</p>
+      </div>
+      <div><h3 class="sess-h">Rachas</h3>
+        <div class="kpis sess-after">${streak("Mejor racha de victorias", sk.best_win, "up")}${streak("Peor racha de derrotas", sk.worst_loss, "down")}</div>
+      </div>
+    </div>
+
+    <h3 class="sess-h">Por hora del día <small>hora de inicio · de mediodía a mediodía · debajo: partidas (pasa el ratón para ver el rating)</small></h3>
+    ${divBars(hours, all, min, true)}
+    <div class="kpis sess-blocks">${d.by_block.map(b => `<div class="kpi${b.n < min ? " few" : ""}"><div class="l">${b.label} <span>${b.range}</span></div><div class="v ${tone(b.winrate)}">${pctTxt(b.winrate)}</div><div class="s">rating ${b.rating ?? "—"} · ${b.n} partidas</div></div>`).join("")}</div>
+
+    <h3 class="sess-h">Por día de la semana</h3>
+    ${divBars(d.by_day, all, min)}
+
+    <h3 class="sess-h">Últimas sesiones</h3>
+    <div class="table-wrap"><table><thead><tr><th>Sesión</th><th class="n">Partidas</th><th class="n">V–D</th><th class="n">Rating</th><th class="n">K/D</th><th class="n">ADR</th><th class="n">Premier</th></tr></thead><tbody>
+      ${d.recent.map(x => `<tr><td>${date(x.start)}${x.matches > 1 ? ` <span class="muted">→ ${new Date(x.end).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</span>` : ""}</td>` +
+        `<td class="n">${x.matches}${x.counted !== x.matches ? ` <span class="muted">(${x.counted})</span>` : ""}</td><td class="n"><span class="up">${x.w}</span>–<span class="down">${x.l}</span></td>` +
+        `<td class="n">${x.rating ?? "—"}</td><td class="n">${x.kd ?? "—"}</td><td class="n">${x.adr ?? "—"}</td>` +
+        `<td class="n">${x.premier_delta == null ? "—" : `<span class="${x.premier_delta >= 0 ? "up" : "down"}">${x.premier_delta >= 0 ? "+" : ""}${cfmtPremier(x.premier_delta)}</span>`}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="aim-note">Las columnas atenuadas tienen menos de ${min} partidas: tómalas con cautela. Los filtros de arriba (modo, mapa, últimas N) se aplican aquí también, pero el número de partida de la sesión cuenta todas las que jugaste ese día.</p>`;
+}
+const cfmtPremier = v => String(Math.abs(Math.round(v))).replace(/\B(?=(\d{3})+(?!\d))/g, ".").replace(/^/, v < 0 ? "-" : "");
+
+// ---------- Inventario de Steam valorado con CSFloat ----------
+// Euros con punto en los miles desde 1.000 (Intl es-ES no agrupa los números de 4 cifras)
+function eur(v) {
+  if (v == null || isNaN(v)) return "—";
+  const [i, d] = Math.abs(v).toFixed(2).split(".");
+  return (v < 0 ? "-" : "") + i.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "," + d + " €";
+}
+const STEAM_IMG = "https://community.cloudflare.steamstatic.com/economy/image/";
+let invShowAll = false, invPoll = null;
+async function loadInventory() {
+  const box = $("#inventory"), inv = await api("/api/inventory"), s = inv.snapshot, st = inv.status;
+  const head = `<div class="inv-actions"><button class="btn" id="invRefresh" ${st.running ? "disabled" : ""}>${st.running ? "Actualizando…" : "Actualizar ahora"}</button>
+    ${st.running ? `<span class="heat-loading" style="margin:0">${esc(st.message || "")}</span>` : st.message ? `<span class="err">${esc(st.message)}</span>` : ""}</div>`;
+  if (!s) {
+    box.innerHTML = `<div class="empty">Aún no se ha valorado tu inventario.</div>${head}`;
+  } else {
+    const items = s.data, priced = items.filter(i => i.unit_eur != null), unpriced = items.filter(i => i.unit_eur == null);
+    const shown = invShowAll ? priced : priced.slice(0, 25);
+    const h = inv.history, prev = h.length > 1 ? h[h.length - 2].total_eur : null, diff = prev != null ? s.total_eur - prev : null;
+    box.innerHTML = `
+      <div class="inv-top">
+        <div class="inv-total"><div class="l">Valor total</div><div class="v">${eur(s.total_eur)}</div>
+          <div class="s">${diff != null ? `<span class="${diff >= 0 ? "up" : "down"}">${diff >= 0 ? "▲ +" : "▼ "}${eur(diff)}</span> desde la última vez · ` : ""}actualizado ${date(s.at)}</div></div>
+        <div class="kpi"><div class="l">Objetos</div><div class="v">${s.items}</div><div class="s">${s.priced} con precio</div></div>
+        <div class="kpi"><div class="l">Objeto más caro</div><div class="v" style="font-size:calc(18px * var(--fs))">${priced[0] ? eur(priced[0].unit_eur) : "—"}</div><div class="s">${priced[0] ? esc(priced[0].name) : ""}</div></div>
+        <div class="kpi"><div class="l">Cambio CSFloat</div><div class="v" style="font-size:calc(18px * var(--fs))">1 $ = ${fmt(s.eur_rate, 4).replace(".", ",")} €</div><div class="s">precio más bajo publicado</div></div>
+      </div>
+      ${h.length > 1 ? `<div class="inv-hist" id="invHist"></div>` : ""}
+      ${head}
+      <div class="table-wrap"><table class="inv-table"><thead><tr><th></th><th>Objeto</th><th class="n">Cant.</th><th class="n">Precio</th><th class="n">Total</th><th class="n">% del total</th></tr></thead><tbody>
+      ${shown.map(i => `<tr><td class="inv-ico">${i.icon ? `<img src="${STEAM_IMG}${esc(i.icon)}/64fx48f" alt="" loading="lazy">` : ""}</td>
+        <td><span style="color:${esc(i.color || "inherit")}">${esc(i.name)}</span>${i.tradable ? "" : ' <span class="tag" title="Aún no se puede intercambiar">bloqueado</span>'}<div class="inv-type">${esc(i.type || "")}</div></td>
+        <td class="n">${i.qty}</td><td class="n">${eur(i.unit_eur)}</td><td class="n"><b>${eur(i.total_eur)}</b></td>
+        <td class="n">${s.total_eur ? fmt(100 * i.total_eur / s.total_eur, 1).replace(".", ",") + " %" : "—"}</td></tr>`).join("")}
+      </tbody></table></div>
+      ${priced.length > 25 ? `<button class="linkbtn" id="invAll" style="margin-top:8px">${invShowAll ? "Ver solo los 25 más valiosos" : `Ver los ${priced.length} objetos con precio`}</button>` : ""}
+      ${unpriced.length ? `<p class="aim-note">Sin precio en CSFloat (no se venden): ${unpriced.map(i => esc(i.name) + (i.qty > 1 ? " ×" + i.qty : "")).join(", ")}.</p>` : ""}
+      <p class="aim-note">Precio = el anuncio más barato en CSFloat de cada objeto (en cuchillos Doppler es la fase más barata), convertido a euros con el cambio de CSFloat. Se actualiza solo cada 6 horas.</p>`;
+    const all = $("#invAll"); if (all) all.onclick = () => { invShowAll = !invShowAll; loadInventory(); };
+    if (h.length > 1 && typeof renderInvHistory === "function") renderInvHistory($("#invHist"), h);
+  }
+  $("#invRefresh").onclick = async () => { await fetch("/api/inventory/refresh", { method: "POST" }); loadInventory(); };
+  clearTimeout(invPoll);
+  if (st.running) invPoll = setTimeout(loadInventory, 2000);
+}
+
+// ---------- Secciones desplegables (se recuerda qué tienes plegado) ----------
+const FOLD_KEY = "cs2fp.folds";
+function readFolds() { try { return JSON.parse(localStorage.getItem(FOLD_KEY)) || {}; } catch { return {}; } }
+function saveFolds(f) { try { localStorage.setItem(FOLD_KEY, JSON.stringify(f)); } catch { } }
+const folds = [...document.querySelectorAll("details.fold")];
+const savedFolds = readFolds();
+folds.forEach(d => {
+  if (d.dataset.key in savedFolds) d.open = savedFolds[d.dataset.key];
+  d.addEventListener("toggle", () => {
+    const f = readFolds(); f[d.dataset.key] = d.open; saveFolds(f);
+    updateToggleAll();
+    if (d.open && d.dataset.key === "grafico") renderChart(); // el SVG necesita su ancho real
+    if (d.open && d.dataset.key === "partidas") fitMatchList();
+  });
+});
+function updateToggleAll() {
+  $("#btnToggleAll").textContent = folds.some(d => d.open && !d.hidden) ? "Plegar todo" : "Desplegar todo";
+}
+$("#btnToggleAll").onclick = () => {
+  const open = !folds.some(d => d.open && !d.hidden);
+  folds.forEach(d => animateDetails(d, open));
+};
+updateToggleAll();
+$("#csIn").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append("page", f);
+  toast(`Importando ${f.name}…`, 60000);
+  const r = await api("/api/import-csstats", { method: "POST", body: fd });
+  toast(r.message, 7000); e.target.value = "";
+  if (r.ok) refresh();
+};
+
+$("#btnScan").onclick = async () => { await api("/api/scan", { method: "POST" }); toast("Buscando demos nuevas…"); setTimeout(pollStatus, 800); };
+$("#btnSettings").onclick = openSettings;
+$("#fileIn").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append("demo", f);
+  toast(`Subiendo y analizando ${f.name}…`, 60000);
+  const r = await api("/api/import", { method: "POST", body: fd });
+  toast(r.message, 5000); e.target.value = "";
+  if (r.ok) { refresh(); if (r.match_id) openMatch(r.match_id); }
+};
+["#fMode", "#fMap", "#fLast"].forEach(s => $(s).onchange = refresh);
+$("#metricSeg").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  metric = b.dataset.m;
+  $("#metricSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  renderChart();
+};
+document.querySelectorAll("dialog").forEach(d => d.addEventListener("click", e => { if (e.target === d) d.close(); }));
+addEventListener("resize", () => { clearTimeout(renderChart._t); renderChart._t = setTimeout(renderChart, 150); });
+
+// ---------- Pestañas: Estadísticas / Noticias ----------
+const VIEWS = { stats: "#viewStats", extras: "#viewExtras", analysis: "#viewAnalysis", replay: "#viewReplay", clips: "#viewClips", news: "#viewNews" };
+const VIEW_TITLES = { stats: "Estadísticas", extras: "Extras", analysis: "Análisis", replay: "Replay", clips: "Clips", news: "Noticias" };
+let curView = null, viewTimer = null;
+// Apariencia → «Reducir animaciones» (clase rm) o la opción de Windows
+const reduceMotion = () => document.documentElement.classList.contains("rm") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+function showView() {
+  const v = { "#noticias": "news", "#extras": "extras", "#replay": "replay", "#analisis": "analysis", "#clips": "clips" }[location.hash] || "stats";
+  const prev = curView;
+  curView = v;
+  // La pastilla del menú lateral se desliza ya; la página sale y entra con una transición corta
+  $("#tabs").querySelectorAll("a[data-view]").forEach(a => a.classList.toggle("on", a.dataset.view === v));
+  $("#side").classList.toggle("an-open", v === "analysis");
+  $("#side").classList.toggle("clips-open", v === "clips");
+  $("#pageTitle").textContent = VIEW_TITLES[v];
+  document.title = `${VIEW_TITLES[v]} · CS2 FerniPlayer`;
+  const apply = () => {
+    Object.entries(VIEWS).forEach(([k, sel]) => { $(sel).hidden = k !== v; $(sel).classList.remove("view-out"); });
+    const fb = $("#filtersBar"), fbWas = fb.hidden;
+    fb.hidden = v === "news" || v === "replay";
+    if (window.Replay) Replay.visible(v === "replay");
+    document.body.dataset.view = v;
+    if (prev && prev !== v && !reduceMotion()) {
+      const enter = [$(VIEWS[v])];
+      if (fbWas && !fb.hidden) enter.push(fb);
+      enter.forEach(el => { el.classList.remove("view-in"); void el.offsetWidth; el.classList.add("view-in"); });
+    }
+    if (v === "news") loadNews();
+    else if (v === "extras") { if (extrasDirty) loadExtras(); }
+    else if (v === "analysis") { if (typeof loadAnalysis === "function" && analysisDirty) loadAnalysis(); }
+    else if (v === "clips") { if (typeof loadClips === "function" && clipsDirty) loadClips(); }
+    else renderChart();
+  };
+  clearTimeout(viewTimer);
+  if (prev && prev !== v && !reduceMotion()) {
+    $(VIEWS[prev]).classList.add("view-out");
+    if (!$("#filtersBar").hidden && (v === "news" || v === "replay")) $("#filtersBar").classList.add("view-out");
+    viewTimer = setTimeout(() => { $("#filtersBar").classList.remove("view-out"); apply(); }, 140);
+  } else apply();
+}
+addEventListener("hashchange", showView);
+
+// ---------- Pastilla deslizante estilo iOS en pestañas y selectores (.tabs y .seg) ----------
+// Una sola «pastilla» por grupo que se mueve hasta el botón activo. Si el grupo se vuelve a dibujar
+// (p. ej. al cambiar de rango), sale desde donde estaba antes para que el cambio también se anime.
+const pillLast = new Map();
+function pillKey(g) {
+  if (g.id) return g.id;
+  const host = g.closest("[id]");
+  return (host ? host.id : "doc") + ":" + [...(host || document).querySelectorAll(".seg, .tabs")].indexOf(g);
+}
+function syncPill(g, animate = true) {
+  const on = [...g.children].find(c => c.classList.contains("on") && !c.classList.contains("seg-pill"));
+  let pill = [...g.children].find(c => c.classList.contains("seg-pill"));
+  if (!on || !on.offsetWidth) { if (pill) pill.style.opacity = "0"; return; }
+  const key = pillKey(g), box = { x: on.offsetLeft, y: on.offsetTop, w: on.offsetWidth, h: on.offsetHeight };
+  if (!pill) {
+    pill = document.createElement("span");
+    pill.className = "seg-pill"; pill.setAttribute("aria-hidden", "true");
+    g.prepend(pill); g.classList.add("has-pill");
+    const last = pillLast.get(key);
+    pill.style.transition = "none";
+    const from = last || box;
+    pill.style.transform = `translate(${from.x}px, ${from.y}px)`; pill.style.width = from.w + "px"; pill.style.height = from.h + "px";
+    void pill.offsetWidth;
+    pill.style.transition = "";
+    if (!last) animate = false;
+  }
+  const t = `translate(${box.x}px, ${box.y}px)`;
+  if (pill.style.transform === t && pill.style.width === box.w + "px" && pill.style.opacity !== "0") { pillLast.set(key, box); return; }
+  if (!animate || reduceMotion()) pill.style.transition = "none";
+  pill.style.transform = t; pill.style.width = box.w + "px"; pill.style.height = box.h + "px"; pill.style.opacity = "1";
+  if (!animate || reduceMotion()) { void pill.offsetWidth; pill.style.transition = ""; }
+  pillLast.set(key, box);
+}
+let pillRaf = 0;
+function syncAllPills(animate = true) {
+  cancelAnimationFrame(pillRaf);
+  pillRaf = requestAnimationFrame(() => document.querySelectorAll(".seg, .tabs").forEach(g => syncPill(g, animate)));
+}
+new MutationObserver(muts => {
+  // Algo que estaba oculto aparece (pestaña, sección desplegada): colocar sin animar
+  if (muts.some(m => m.type === "attributes" && (m.attributeName === "hidden" || m.attributeName === "open"))) { syncAllPills(false); return; }
+  if (muts.some(m => m.type === "childList" ? [...m.addedNodes].some(n => n.nodeType === 1 && (n.matches?.(".seg, .tabs, .seg *, .tabs *") || n.querySelector?.(".seg, .tabs")))
+    : m.target.parentElement?.matches?.(".seg, .tabs"))) syncAllPills(true);
+}).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "hidden", "open"] });
+addEventListener("resize", () => syncAllPills(false));
+document.fonts?.ready.then(() => syncAllPills(false));
+
+// ---------- Secciones desplegables (<details>): abrir y cerrar animando la altura ----------
+const FOLD_MS = 320, FOLD_EASE = "cubic-bezier(.32, 1, .4, 1)";
+// Altura, relleno y margen del título se animan juntos en una sola animación (antes el relleno y el margen
+// iban por CSS y la altura final se medía a mitad de su transición: al terminar la sección daba un saltito).
+function animateDetails(d, open) {
+  if (d.open === open && !d._anim) return;
+  const sum = d.querySelector(":scope > summary");
+  const stop = () => { (d._anims || []).forEach(a => a.cancel()); d._anims = null; d._anim = null; };
+  if (reduceMotion() || !d.offsetParent || !sum) { stop(); d.classList.remove("is-closing"); d.style.overflow = ""; d.open = open; return; }
+  const box = () => { const cs = getComputedStyle(d); return { height: d.getBoundingClientRect().height + "px", paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom }; };
+  // Punto de partida = lo que se ve ahora (también si estaba a mitad de otra animación)
+  const from = box(), fromMb = getComputedStyle(sum).marginBottom;
+  stop();
+  d.classList.toggle("is-closing", !open);
+  let to;
+  if (open) { d.open = true; to = box(); }
+  else {  // altura cerrada calculada sin quitar el contenido (quitarlo y ponerlo reiniciaba su animación)
+    const cs = getComputedStyle(d), r = d.getBoundingClientRect(), sr = sum.getBoundingClientRect();
+    to = { height: (sr.bottom + parseFloat(getComputedStyle(sum).marginBottom) - r.top + parseFloat(cs.paddingBottom) + parseFloat(cs.borderBottomWidth)) + "px",
+      paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom };
+  }
+  const toMb = getComputedStyle(sum).marginBottom, opt = { duration: FOLD_MS, easing: FOLD_EASE };
+  d.style.overflow = "hidden";
+  const a = d.animate([from, to], opt);
+  d._anims = [a, sum.animate([{ marginBottom: fromMb }, { marginBottom: toMb }], opt)];
+  if (!open) [...d.children].forEach(c => c !== sum && d._anims.push(
+    c.animate([{ opacity: getComputedStyle(c).opacity, transform: "none" }, { opacity: 0, transform: "translateY(-4px)" }], { duration: 200, easing: "ease", fill: "forwards" })));
+  d._anim = a;
+  a.onfinish = () => {
+    if (!open) d.open = false;
+    d.classList.remove("is-closing");
+    d.style.overflow = "";
+    stop();
+    syncAllPills(false);
+  };
+}
+document.addEventListener("click", e => {
+  const s = e.target.closest("details > summary");
+  if (!s || e.target.closest("summary a, summary button, summary input, summary select, summary label")) return;
+  e.preventDefault();
+  const d = s.parentElement;
+  animateDetails(d, d._anim ? d.classList.contains("is-closing") : !d.open);
+});
+
+// ---------- Listas desplegables: el <select> de Windows no se puede animar, así que se dibuja uno propio ----------
+// El <select> original se queda (oculto) y sigue siendo el que guarda el valor y lanza «change».
+let ddOpen = null;
+function enhanceSelect(sel) {
+  if (sel._dd || sel.multiple || sel.size > 1 || sel.closest(".dd")) return;
+  sel._dd = true;
+  const wrap = document.createElement("span"); wrap.className = "dd";
+  sel.parentNode.insertBefore(wrap, sel); wrap.append(sel);
+  const btn = document.createElement("button");
+  btn.type = "button"; btn.className = "dd-btn";
+  btn.setAttribute("aria-haspopup", "listbox"); btn.setAttribute("aria-expanded", "false");
+  const lbl = sel.closest("label");
+  if (lbl) btn.setAttribute("aria-label", lbl.childNodes[0]?.textContent?.trim() || "Opciones");
+  wrap.append(btn);
+  sel.classList.add("dd-native"); sel.tabIndex = -1; sel.setAttribute("aria-hidden", "true");
+  sel._ddSync = () => {
+    const t = sel.selectedOptions[0]?.textContent ?? "";
+    if (btn.textContent !== t) { btn.textContent = t; btn.title = t; }
+    if (btn.disabled !== sel.disabled) btn.disabled = sel.disabled;
+  };
+  sel._ddSync();
+  sel.addEventListener("change", sel._ddSync);
+  btn.addEventListener("click", () => (ddOpen && ddOpen.sel === sel) ? closeDD() : openDD(sel, btn));
+  btn.addEventListener("keydown", e => {
+    if (["ArrowDown", "ArrowUp"].includes(e.key) && !ddOpen) { e.preventDefault(); openDD(sel, btn); }
+  });
+}
+function openDD(sel, btn) {
+  closeDD(true);
+  const opts = [...sel.options];
+  const pop = document.createElement("div");
+  pop.className = "dd-pop"; pop.setAttribute("role", "listbox"); pop.tabIndex = -1;
+  pop.innerHTML = opts.map((o, i) => `<div class="dd-opt" role="option" data-i="${i}" aria-selected="${o.selected}"${o.disabled ? ' aria-disabled="true"' : ""}>${esc(o.textContent)}</div>`).join("");
+  document.body.append(pop);
+  const r = btn.getBoundingClientRect();
+  pop.style.minWidth = r.width + "px"; pop.style.maxWidth = Math.max(r.width, 420) + "px";
+  const below = innerHeight - r.bottom, h = Math.min(pop.scrollHeight, 320);
+  const up = below < h + 12 && r.top > below;
+  pop.classList.toggle("up", up);
+  pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + "px";
+  pop.style.top = (up ? r.top - h - 6 : r.bottom + 6) + "px";
+  btn.setAttribute("aria-expanded", "true");
+  let active = Math.max(0, sel.selectedIndex);
+  const items = [...pop.children];
+  const setActive = i => {
+    active = Math.max(0, Math.min(items.length - 1, i));
+    items.forEach((el, j) => el.classList.toggle("active", j === active));
+    items[active]?.scrollIntoView({ block: "nearest" });
+  };
+  setActive(active);
+  const choose = i => {
+    const o = opts[i]; if (!o || o.disabled) return;
+    const changed = sel.selectedIndex !== i;
+    sel.selectedIndex = i;
+    closeDD();
+    btn.focus();
+    if (changed) sel.dispatchEvent(new Event("change", { bubbles: true }));
+    sel._ddSync();
+  };
+  pop.addEventListener("click", e => { const o = e.target.closest(".dd-opt"); if (o) choose(+o.dataset.i); });
+  pop.addEventListener("mousemove", e => { const o = e.target.closest(".dd-opt"); if (o && +o.dataset.i !== active) setActive(+o.dataset.i); });
+  const onKey = e => {
+    if (e.key === "ArrowDown") { e.preventDefault(); setActive(active + 1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setActive(active - 1); }
+    else if (e.key === "Home") { e.preventDefault(); setActive(0); }
+    else if (e.key === "End") { e.preventDefault(); setActive(items.length - 1); }
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(active); }
+    else if (e.key === "Escape" || e.key === "Tab") { closeDD(); if (e.key === "Escape") { e.preventDefault(); btn.focus(); } }
+  };
+  const onDoc = e => { if (!pop.contains(e.target) && e.target !== btn) closeDD(); };
+  const onScroll = e => { if (!pop.contains(e.target)) closeDD(); };
+  document.addEventListener("keydown", onKey, true);
+  setTimeout(() => document.addEventListener("mousedown", onDoc, true));
+  addEventListener("scroll", onScroll, true); addEventListener("resize", onScroll);
+  ddOpen = { sel, btn, pop, off: () => {
+    document.removeEventListener("keydown", onKey, true); document.removeEventListener("mousedown", onDoc, true);
+    removeEventListener("scroll", onScroll, true); removeEventListener("resize", onScroll);
+  } };
+}
+function closeDD(instant) {
+  if (!ddOpen) return;
+  const { btn, pop, off } = ddOpen;
+  ddOpen = null; off();
+  btn.setAttribute("aria-expanded", "false");
+  if (instant || reduceMotion()) { pop.remove(); return; }
+  pop.classList.add("closing");
+  setTimeout(() => pop.remove(), 150);
+}
+function enhanceAllSelects(root = document) { root.querySelectorAll("select").forEach(enhanceSelect); }
+enhanceAllSelects();
+new MutationObserver(muts => {
+  for (const m of muts) for (const n of m.addedNodes) {
+    if (n.nodeType !== 1) continue;
+    if (n.tagName === "SELECT") enhanceSelect(n); else if (n.querySelector?.("select")) enhanceAllSelects(n);
+  }
+}).observe(document.body, { subtree: true, childList: true });
+// El código también cambia el valor directamente (p. ej. al pulsar un mapa): el botón lo refleja
+setInterval(() => document.querySelectorAll("select.dd-native").forEach(s => s._ddSync?.()), 400);
+
+// ---------- Noticias ----------
+const SECTION_ES = {
+  maps: "Mapas", map: "Mapas", misc: "Varios", gameplay: "Jugabilidad", animation: "Animación", animations: "Animación",
+  audio: "Sonido", sound: "Sonido", ui: "Interfaz", "user interface": "Interfaz", hud: "HUD", weapons: "Armas",
+  items: "Objetos", inventory: "Inventario", premier: "Premier", competitive: "Competitivo", matchmaking: "Emparejamiento",
+  "map pool": "Mapas activos", "map scripting": "Scripts de mapas", graphics: "Gráficos", rendering: "Gráficos",
+  network: "Red", networking: "Red", "anti-cheat": "Antitrampas", "x-ray scanner": "Rayos X", economy: "Economía",
+  "game modes": "Modos de juego", "workshop tools": "Herramientas del Workshop", "workshop": "Workshop", "cs2 workshop": "Workshop",
+  stability: "Estabilidad", performance: "Rendimiento", general: "General", movement: "Movimiento", demos: "Demos",
+  "steam workshop": "Workshop", spectating: "Espectador", "spectator": "Espectador", input: "Controles", controls: "Controles",
+};
+const IMPORTANT = /gameplay|weapon|map|premier|competitive|matchmaking|economy|movement|anti-cheat|game mode|items|x-ray/i;
+const secName = s => SECTION_ES[(s || "").trim().toLowerCase()] || (s || "General").trim().replace(/\b\w/g, c => c.toUpperCase()).replace(/\B\w+/g, w => w.toLowerCase());
+const newsDate = ts => new Date(ts * 1000).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" });
+const ago = ts => {
+  const d = Math.round((Date.now() / 1000 - ts) / 86400);
+  return d <= 0 ? "hoy" : d === 1 ? "ayer" : d < 30 ? `hace ${d} días` : d < 60 ? "hace 1 mes" : `hace ${Math.round(d / 30)} meses`;
+};
+// Lee las notas (HTML ya saneado por el servidor) como [{sec, sub, text}]
+function patchItems(html) {
+  const div = document.createElement("div"); div.innerHTML = html;
+  const out = []; let sec = "General", sub = null;
+  div.childNodes.forEach(n => {
+    if (n.nodeName === "H4" || n.nodeName === "H3") { sec = n.textContent.trim(); sub = null; }
+    else if (n.nodeName === "P") { const t = n.textContent.trim(); if (t && t.length < 60) sub = t; }
+    else if (n.nodeName === "UL" || n.nodeName === "OL") n.querySelectorAll(":scope > li").forEach(li => {
+      const t = li.textContent.trim(); if (t) out.push({ sec, sub, text: t });
+    });
+  });
+  return out;
+}
+function patchHtml(items) {
+  const groups = [];
+  items.forEach(it => {
+    let g = groups.find(x => x.sec === it.sec);
+    if (!g) groups.push(g = { sec: it.sec, items: [] });
+    g.items.push(it);
+  });
+  groups.sort((a, b) => IMPORTANT.test(b.sec) - IMPORTANT.test(a.sec));
+  return groups.map(g => `<div class="patch-sec${IMPORTANT.test(g.sec) ? " imp" : ""}"><h4>${esc(secName(g.sec))} <small>${g.items.length}</small></h4><ul>` +
+    g.items.map((it, i) => `${it.sub && it.sub !== g.items[i - 1]?.sub ? `<li class="sub">${esc(it.sub)}</li>` : ""}<li>${esc(it.text)}</li>`).join("") + `</ul></div>`).join("");
+}
+
+function impGroups(items) {
+  const gs = [];
+  items.forEach(it => {
+    let g = gs.find(x => x.date === it.date && x.sec === it.sec && x.sub === it.sub);
+    if (!g) gs.push(g = { date: it.date, sec: it.sec, sub: it.sub, items: [] });
+    g.items.push(it.text);
+  });
+  return gs.slice(0, 8);
+}
+let newsLoaded = 0;
+async function loadNews() {
+  if (Date.now() - newsLoaded < 10 * 60 * 1000) return;
+  newsLoaded = Date.now();
+  loadMarketCap();
+  try { newsData = await api("/api/news"); } catch { newsLoaded = 0; $("#newsTop").innerHTML = `<div class="empty">No se pudieron cargar las noticias.</div>`; return; }
+  renderNews();
+}
+let newsData = null, newsOriginal = false;
+function renderNews() {
+  const d = newsData;
+  const tr = n => newsOriginal && n.html_en ? { ...n, title: n.title_en, html: n.html_en } : n;
+  const v = d.version || {}, all = (d.news || []).map(tr);
+  const translated = (d.news || []).some(n => n.lang === "es");
+  const updates = all.filter(n => n.update), other = all.filter(n => !n.update);
+  const last = updates[0];
+  const items = last ? patchItems(last.html) : [];
+  // Cambios importantes de las últimas actualizaciones (último mes)
+  const recentImp = updates.filter(u => Date.now() / 1000 - u.date < 31 * 86400)
+    .flatMap(u => patchItems(u.html).filter(it => IMPORTANT.test(it.sec)).map(it => ({ ...it, date: u.date })));
+  const vDate = v.date ? new Date(v.date) : null;
+  $("#newsTop").innerHTML = `
+    <div class="ver-head">
+      <div class="ver-main">
+        <div class="ver-label">Versión instalada de Counter-Strike 2</div>
+        <div class="ver-num">${esc(v.patch || "—")}</div>
+        <div class="ver-meta">${vDate && !isNaN(vDate) ? `Compilada el ${vDate.toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" })} · ` : ""}build ${esc(v.client || "?")}
+          ${v.up_to_date === true ? `<span class="pill ok">Al día</span>` : v.up_to_date === false ? `<span class="pill warn">Hay una actualización: abre Steam</span>` : ""}</div>
+      </div>
+      ${last ? `<div class="ver-last">
+        <div class="ver-label">Última actualización</div>
+        <div class="ver-title">${esc(last.title)}</div>
+        <div class="ver-meta">${newsDate(last.date)} · ${ago(last.date)} · ${items.length} cambios</div>
+        <div class="chips">${(last.sections || []).map(s => `<span class="chip${IMPORTANT.test(s.name) ? " imp" : ""}">${esc(secName(s.name))} ${s.n}</span>`).join("")}</div>
+      </div>` : ""}
+    </div>
+    ${last ? `<div class="news-cols">
+      <div><h3 class="news-h">Qué trae <a class="ext" href="${esc(last.url)}" target="_blank" rel="noopener">ver en Steam ↗</a></h3>
+        <div class="patch">${items.length ? patchHtml(items) : `<div class="patch-raw">${last.html}</div>`}</div></div>
+      <div><h3 class="news-h">Cambios importantes <small>último mes</small></h3>
+        ${recentImp.length ? `<div class="imp-list">${impGroups(recentImp).map(g => `<div class="imp-g"><div class="imp-h"><span class="chip imp">${esc(secName(g.sec))}${g.sub ? " · " + esc(g.sub) : ""}</span><small>${newsDate(g.date)}</small></div>` +
+          `<ul>${g.items.slice(0, 4).map(t => `<li>${esc(t)}</li>`).join("")}${g.items.length > 4 ? `<li class="more">y ${g.items.length - 4} más</li>` : ""}</ul></div>`).join("")}</div>`
+          : `<div class="empty">Sin cambios de jugabilidad, mapas o armas en el último mes.</div>`}
+      </div>
+    </div>
+    <p class="note">${translated
+      ? `Notas oficiales de Valve ${newsOriginal ? "en su idioma original (inglés)" : "traducidas al español en tu PC (traducción automática)"} · <a href="#" id="newsLang">${newsOriginal ? "ver en español" : "ver original en inglés"}</a>`
+      : "Notas oficiales de Valve (en inglés: no se pudo cargar el traductor)."}
+      · Se actualiza sola cada 6 horas${d.refreshed ? ` · última vez ${new Date(d.refreshed).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}</p>` : ""}
+    ${d.error ? `<div class="empty">${esc(d.error)}</div>` : ""}`;
+  $("#newsUpdates").innerHTML = updates.slice(1).map(u => {
+    const its = patchItems(u.html);
+    return `<details class="upd"><summary><b>${esc(u.title)}</b><span>${newsDate(u.date)} · ${its.length} cambios</span>` +
+      `<span class="chips">${(u.sections || []).map(s => `<span class="chip${IMPORTANT.test(s.name) ? " imp" : ""}">${esc(secName(s.name))} ${s.n}</span>`).join("")}</span></summary>` +
+      `<div class="patch">${its.length ? patchHtml(its) : `<div class="patch-raw">${u.html}</div>`}</div></details>`;
+  }).join("") || `<div class="empty">No hay más actualizaciones recientes.</div>`;
+  $("#newsOther").innerHTML = other.map(n => `<details class="news-card">
+      <summary>${n.image ? `<img src="${esc(n.image)}" alt="" loading="lazy">` : ""}<div><b>${esc(n.title)}</b><span>${newsDate(n.date)}</span></div></summary>
+      <div class="patch-raw">${n.html}</div><a class="ext" href="${esc(n.url)}" target="_blank" rel="noopener">Abrir en Steam ↗</a></details>`).join("")
+    || `<div class="empty">No hay otras noticias recientes.</div>`;
+  const lang = $("#newsLang");
+  if (lang) lang.onclick = e => { e.preventDefault(); newsOriginal = !newsOriginal; renderNews(); };
+}
+// Toda la pestaña se renueva cada 6 horas (el servidor también la recarga en segundo plano)
+setInterval(() => {
+  if (Date.now() - newsLoaded > 6 * 3600e3) { newsLoaded = 0; if (location.hash === "#noticias") loadNews(); }
+}, 10 * 60 * 1000);
+
+// ---------- Market cap ----------
+let capData = null, capRange = "30d", capSource = null, capLog = false;
+const CAP_RANGES = { "24h": 1, "7d": 7, "30d": 30, "90d": 90, "1a": 365, "5a": 1826, Todo: 1e5 };
+const bigEur = v => {
+  const a = Math.abs(v), s = v < 0 ? "-" : "";
+  const dot = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  if (a >= 1e9) return `${s}${(a / 1e9).toFixed(2).replace(".", ",")} mil M €`;
+  if (a >= 1e6) return `${s}${dot(Math.round(a / 1e6))} M €`;
+  return `${s}${dot(Math.round(a))} €`;
+};
+async function loadMarketCap(force) {
+  const q = new URLSearchParams(); if (force) q.set("force", "1"); if (capSource) q.set("source", capSource);
+  try { capData = await api("/api/marketcap?" + q); }
+  catch { $("#marketCap").innerHTML = `<div class="empty">No se pudo cargar el market cap.</div>`; return; }
+  capSource = capData.source;
+  renderMarketCap();
+}
+function capImportBox() {
+  const d = capData || {};
+  return `<details class="cap-import"${d.sources?.some(s => s.id === "pricempire") ? "" : " open"}>
+    <summary>${d.sources?.some(s => s.id === "pricempire") ? "Actualizar el historial de Pricempire" : "Importar el historial desde 2013 (CS:GO) de Pricempire"}</summary>
+    <ol>
+      <li>Abre <a href="${esc(d.import_url || "#")}" target="_blank" rel="noopener">este enlace de Pricempire</a> en tu navegador (verás un texto largo con datos).</li>
+      <li>Guárdalo con <b>Ctrl+S</b> (por ejemplo «pricempire.json»).</li>
+      <li><label class="btn primary">Importar el archivo<input id="capFile" type="file" accept=".json,.txt,application/json" hidden></label></li>
+    </ol>
+    <p class="note">Pricempire no deja que la app lo descargue sola (solo responde a navegadores), por eso se hace así. Puedes repetirlo cuando quieras para actualizarlo.</p>
+  </details>`;
+}
+function renderMarketCap() {
+  const el = $("#marketCap"), d = capData;
+  if (!d?.points?.length) { el.innerHTML = `<div class="empty">${esc(d?.error || "Sin datos del mercado.")}</div>`; return; }
+  const rate = d.eur_rate || 1, cur = d.eur_rate ? "€" : "$";
+  const money = v => d.eur_rate ? bigEur(v * rate) : "$" + (v / 1e9).toFixed(2) + "B";
+  const full = v => String(Math.round(v * rate)).replace(/\B(?=(\d{3})+(?!\d))/g, ".") + " " + cur;
+  const tile = (lbl, c) => c ? `<div class="cap-tile ${c.pct >= 0 ? "up" : "down"}"><span>${lbl}</span>` +
+    `<b>${c.pct >= 0 ? "▲ +" : "▼ "}${c.pct.toFixed(2).replace(".", ",")}%</b><small>${c.abs >= 0 ? "+" : ""}${money(c.abs)}</small></div>`
+    : `<div class="cap-tile"><span>${lbl}</span><b>—</b></div>`;
+  const ch = d.changes || {};
+  const fdate = s => new Date(s).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
+  const srcNote = d.source === "pricempire"
+    ? `Fuente: Pricempire (valor de todas las skins existentes, historial diario desde ${fdate(d.points[0].t)}). Importado ${d.fetched ? fdate(d.fetched) : ""}: para tener los últimos días, vuelve a importarlo.`
+    : `Fuente: cs2cap.com (valor de cada skin × unidades en circulación, 41 mercados). Se actualiza sola cada 6 horas · actualizado ${d.fetched ? new Date(d.fetched).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—"} · <a href="#" id="capRefresh">actualizar</a>`;
+  el.innerHTML = `
+    <div class="cap-head">
+      <div><div class="ver-label">Valor total del mercado · ${esc(d.source_name)}</div><div class="cap-val">${full(d.last.cap)}</div>
+        <div class="ver-meta">${d.eur_rate ? `$${(d.last.cap / 1e9).toFixed(3).replace(".", ",")} mil M · ` : ""}${d.last.vol ? `volumen 24h ${money(d.last.vol)} · ` : ""}máximo histórico ${money(d.ath.cap)} (${fdate(d.ath.t)})</div></div>
+      <div class="cap-tiles">${tile("Día", ch.day)}${tile("Semana", ch.week)}${tile("Mes", ch.month)}</div>
+    </div>
+    <div class="card-head">
+      <div class="seg" id="capSrc">${(d.sources || []).map(s => `<button data-s="${s.id}"${s.id === d.source ? ' class="on"' : ""} title="Desde ${fdate(s.from)}">${esc(s.name)} <small>${s.from.slice(0, 4)}–</small></button>`).join("")}</div>
+      <div class="seg" id="capSeg">${Object.keys(CAP_RANGES).map(k => `<button data-r="${k}"${k === capRange ? ' class="on"' : ""}>${k}</button>`).join("")}
+        <button id="capLog" class="${capLog ? "on" : ""}" title="Escala logarítmica: útil para ver años de crecimiento">log</button></div></div>
+    <div id="capChart" class="chart"></div>
+    <p class="note">${srcNote}${d.error ? ` · ${esc(d.error)}` : ""}. Las fuentes usan métodos distintos, por eso sus totales no coinciden.</p>
+    ${capImportBox()}`;
+  $("#capSeg").onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.id === "capLog") capLog = !capLog; else capRange = b.dataset.r;
+    renderMarketCap();
+  };
+  $("#capSrc").onclick = e => { const b = e.target.closest("button"); if (!b || b.dataset.s === capSource) return; capSource = b.dataset.s; loadMarketCap(); };
+  $("#capRefresh")?.addEventListener("click", e => { e.preventDefault(); loadMarketCap(true); });
+  $("#capFile").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const fd = new FormData(); fd.append("file", f);
+    const r = await fetch("/api/marketcap/import", { method: "POST", body: fd }).then(x => x.json()).catch(() => ({ message: "Error al subir" }));
+    toast(r.ok ? `Historial importado: ${r.points} días (${r.from} → ${r.to})` : r.message || "No se pudo importar", 7000);
+    if (r.ok) { capSource = "pricempire"; capRange = "Todo"; loadMarketCap(); }
+  };
+  drawCapChart(money);
+}
+function drawCapChart(money) {
+  const el = $("#capChart"), all = capData.points, rate = capData.eur_rate || 1;
+  const lastT = new Date(all[all.length - 1].t).getTime();
+  let pts = all.filter(p => new Date(p.t).getTime() >= lastT - CAP_RANGES[capRange] * 86400e3);
+  // Rangos largos: un punto por día (el último de cada día)
+  if (CAP_RANGES[capRange] > 7) { const by = new Map(); pts.forEach(p => by.set(p.t.slice(0, 10), p)); pts = [...by.values()]; }
+  // Varios años: un punto por semana (y siempre el último) para que el gráfico vaya fluido
+  const spanDays = pts.length > 1 ? (new Date(pts[pts.length - 1].t) - new Date(pts[0].t)) / 86400e3 : 0;
+  if (spanDays > 730) pts = pts.filter((p, i) => i % 7 === 0 || i === pts.length - 1);
+  if (pts.length < 2) { el.innerHTML = `<div class="empty">Pocos datos en este rango${capSource === "pricempire" && CAP_RANGES[capRange] <= 1 ? " (Pricempire guarda un dato por día)" : ""}.</div>`; return; }
+  const W = el.clientWidth || 800, H = el.clientHeight || 240, P = { l: 74, r: 12, t: 12, b: 26 };
+  const vals = pts.map(p => p.cap * rate);
+  const log = capLog;
+  const f = v => log ? Math.log10(Math.max(v, 1)) : v;
+  let lo = Math.min(...vals.map(f)), hi = Math.max(...vals.map(f)); const pad = (hi - lo) * 0.08 || Math.abs(hi) * 0.01; lo -= pad; hi += pad;
+  const t0 = new Date(pts[0].t).getTime(), t1 = new Date(pts[pts.length - 1].t).getTime();
+  const x = t => P.l + ((new Date(t).getTime() - t0) / (t1 - t0)) * (W - P.l - P.r);
+  const y = v => P.t + (1 - (f(v) - lo) / (hi - lo)) * (H - P.t - P.b);
+  const up = vals[vals.length - 1] >= vals[0];
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Market cap de las skins de CS2">
+    <defs><linearGradient id="capFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--neon)" stop-opacity=".35"/><stop offset="1" stop-color="var(--neon)" stop-opacity="0"/></linearGradient></defs>`;
+  let ticks;
+  if (log) {  // 1, 2, 5 × potencias de 10 dentro del rango
+    ticks = [];
+    for (let e = Math.floor(lo); e <= Math.ceil(hi); e++) for (const m of [1, 2, 5]) { const v = m * 10 ** e; if (Math.log10(v) >= lo && Math.log10(v) <= hi) ticks.push(v); }
+    if (ticks.length > 7) ticks = ticks.filter(v => /^1/.test(String(v)));
+  } else ticks = niceTicks(lo, hi, 4);
+  for (const t of ticks) s += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/>` +
+    `<text x="${P.l - 8}" y="${y(t) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${bigEur(t).replace(" €", "")}</text>`;
+  const short = CAP_RANGES[capRange] <= 1, n = 6;
+  const dOpts = spanDays > 1100 ? { year: "numeric" } : spanDays > 90 ? { month: "short", year: "2-digit" } : { day: "2-digit", month: "short" };
+  for (let k = 0; k <= n; k++) {
+    const i = Math.round(k * (pts.length - 1) / n), dt = new Date(pts[i].t);
+    s += `<text x="${x(pts[i].t)}" y="${H - 6}" text-anchor="${k === 0 ? "start" : k === n ? "end" : "middle"}" font-size="11" fill="var(--muted)">${short ? dt.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }) : dt.toLocaleDateString("es-ES", dOpts)}</text>`;
+  }
+  const path = pts.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(vals[i]).toFixed(1)}`).join("");
+  s += `<path d="${path}L${x(pts[pts.length - 1].t)},${H - P.b}L${P.l},${H - P.b}Z" fill="url(#capFill)"/>`;
+  s += `<path d="${path}" fill="none" class="neon-line" stroke="var(--neon)" stroke-width="2" stroke-linejoin="round"/>`;
+  s += `<circle id="capDot" r="4" fill="var(--neon)" stroke="var(--surface)" stroke-width="2" visibility="hidden"/>`;
+  s += `<line id="capXh" y1="${P.t}" y2="${H - P.b}" stroke="var(--muted)" visibility="hidden"/>`;
+  s += `<rect x="${P.l}" y="0" width="${W - P.l - P.r}" height="${H}" fill="transparent" id="capHit"/></svg>`;
+  el.innerHTML = s;
+  el.dataset.trend = up ? "up" : "down";
+  const svg = el.querySelector("svg"), tip = $("#tip"), hit = el.querySelector("#capHit");
+  hit.addEventListener("mousemove", e => {
+    const r = svg.getBoundingClientRect(), mx = (e.clientX - r.left) * (W / r.width);
+    const tm = t0 + ((mx - P.l) / (W - P.l - P.r)) * (t1 - t0);
+    let i = 0; while (i < pts.length - 1 && new Date(pts[i + 1].t).getTime() <= tm) i++;
+    if (i < pts.length - 1 && tm - new Date(pts[i].t).getTime() > new Date(pts[i + 1].t).getTime() - tm) i++;
+    const p = pts[i], cx = x(p.t), cy = y(vals[i]);
+    el.querySelector("#capDot").setAttribute("cx", cx); el.querySelector("#capDot").setAttribute("cy", cy); el.querySelector("#capDot").setAttribute("visibility", "visible");
+    const xh = el.querySelector("#capXh"); xh.setAttribute("x1", cx); xh.setAttribute("x2", cx); xh.setAttribute("visibility", "visible");
+    const diff = 100 * (vals[i] - vals[0]) / vals[0];
+    tip.hidden = false;
+    tip.innerHTML = `<b>${String(Math.round(vals[i])).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} ${capData.eur_rate ? "€" : "$"}</b><br>` +
+      `${new Date(p.t).toLocaleString("es-ES", { day: "numeric", month: "short", year: "numeric", ...(short || CAP_RANGES[capRange] <= 7 ? { hour: "2-digit", minute: "2-digit" } : {}) })}<br>` +
+      `<span class="${diff >= 0 ? "pos" : "neg"}">${diff >= 0 ? "+" : ""}${diff.toFixed(2).replace(".", ",")}%</span> desde el inicio del rango${p.vol ? ` · vol. ${money(p.vol)}` : ""}`;
+    tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px";
+    tip.style.top = (e.clientY - tip.offsetHeight - 10) + "px";
+  });
+  hit.addEventListener("mouseleave", () => { tip.hidden = true; ["#capDot", "#capXh"].forEach(q => el.querySelector(q).setAttribute("visibility", "hidden")); });
+}
+addEventListener("resize", () => { if (location.hash === "#noticias" && capData) { clearTimeout(drawCapChart._t); drawCapChart._t = setTimeout(renderMarketCap, 150); } });
+
+showView();
+refresh(); pollLive(); pollStatus(); pollProcessing();
+setInterval(pollProcessing, 3000);
+setInterval(pollLive, 2000);
+setInterval(pollStatus, 4000);

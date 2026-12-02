@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CS2 FerniPlayer</title>
+<link rel="stylesheet" href="/static/style.css">
+<script>
+// Apariencia (Configuración → Apariencia): color, tamaño de letra, tema, modo compacto, brillo neón y animaciones.
+// Se aplica aquí, antes de pintar, para que no parpadee el morado por defecto.
+window.cs2Look = (() => {
+  const KEY = "cs2fp.look", DEF = { h: 272, s: 100, fs: 14, theme: "auto", compact: false, glow: 100, motion: false };
+  const hsl = (h, s, l) => { s /= 100; l /= 100; const k = n => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
+    return [0, 8, 4].map(n => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))))).join(" "); };
+  const get = () => { try { return Object.assign({}, DEF, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch { return { ...DEF }; } };
+  const isDefColor = o => o.h === DEF.h && o.s === DEF.s;
+  function apply(o) {
+    let st = document.getElementById("lookVars");
+    if (!st) { st = document.createElement("style"); st.id = "lookVars"; document.head.appendChild(st); }
+    const root = document.documentElement;
+    if (o.theme === "dark" || o.theme === "light") root.dataset.theme = o.theme; else delete root.dataset.theme;
+    root.classList.toggle("compact", !!o.compact);
+    root.classList.toggle("rm", !!o.motion);   // reducir animaciones
+    const fs = `--fs: ${(o.fs / 14).toFixed(4)}; --nk: ${(Math.max(0, Math.min(200, +o.glow || 0)) / 100).toFixed(2)};`;
+    const light = `--acc-rgb: ${hsl(o.h, o.s * .76, 50)}; --acc2-rgb: ${hsl(o.h, o.s * .72, 42)}; --neon-rgb: ${hsl(o.h, o.s * .76, 50)};`;
+    st.textContent = isDefColor(o) ? `:root { ${fs} }` :
+      `:root { ${fs} --acc-rgb: ${hsl(o.h, o.s, 68)}; --acc2-rgb: ${hsl(o.h, o.s * .76, 53)}; --neon-rgb: ${hsl(o.h, o.s, 75)}; }
+       @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { ${light} } }
+       :root[data-theme="light"] { ${light} }`;
+    window.dispatchEvent(new Event("cs2fp:theme"));
+  }
+  function save(o) { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch { } apply(o); }
+  apply(get());
+  return { DEF, get, save, apply, hsl };
+})();
+</script>
+</head>
+<body>
+<!-- Menú lateral vertical (antes eran pestañas arriba a la izquierda) -->
+<aside class="side" id="side">
+  <a class="brand side-brand" href="#" aria-label="CS2 FerniPlayer: ir a Estadísticas"><span class="cs">CS2</span> <span class="neon">FerniPlayer</span></a>
+  <nav class="tabs side-tabs" id="tabs" aria-label="Secciones de la app">
+    <a href="#" data-view="stats" class="on" title="Estadísticas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Estadísticas</span></a>
+    <a href="#extras" data-view="extras" title="Extras"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6-4.5-4.2 6.1-.7z"/></svg><span>Extras</span></a>
+    <a href="#analisis" data-view="analysis" title="Análisis"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20.5 20.5-4.9-4.9M8 11.5l2 2 3.5-4"/></svg><span>Análisis</span></a>
+    <div class="side-sub" id="sideSub" aria-label="Apartados de Análisis">
+      <a href="#analisis" data-sub="an-post">Post-partida</a>
+      <a href="#analisis" data-sub="an-momentos">Mejores momentos</a>
+      <a href="#analisis" data-sub="an-granadas">Granadas</a>
+    </div>
+    <a href="#replay" data-view="replay" title="Replay"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9 5 3-5 3z"/></svg><span>Replay</span></a>
+    <a href="#clips" data-view="clips" title="Clips"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="13" height="11" rx="2.5"/><path d="m16 10.5 5-3v10l-5-3M3 4.5h13"/></svg><span>Clips</span></a>
+    <div class="side-sub" id="sideSubClips" aria-label="Apartados de Clips">
+      <a href="#clips" data-sub="clips-2d">2D</a>
+      <a href="#clips" data-sub="clips-3d">3D</a>
+    </div>
+    <a href="#noticias" data-view="news" title="Noticias"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7.5 9h6M7.5 12.5h6M7.5 16h3.5"/></svg><span>Noticias</span></a>
+  </nav>
+  <div class="side-foot">
+    <button id="btnPalette" class="side-btn" title="Buscar en la app (Ctrl+K)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20.5 20.5-4.9-4.9"/></svg><span>Buscar</span><kbd>Ctrl K</kbd></button>
+    <button id="btnSettings" class="side-btn" title="Configuración"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Configuración</span></button>
+  </div>
+</aside>
+<header class="top">
+  <div class="top-left">
+    <h1 class="page-title" id="pageTitle">Estadísticas</h1>
+  </div>
+  <div class="top-center">
+    <div id="premier" class="premier" hidden></div>
+    <div class="status">
+      <span id="gsiDot" class="dot"></span><span id="gsiTxt">GSI</span>
+      <span class="sep">·</span><span id="scanTxt">Demos</span>
+    </div>
+  </div>
+  <div class="top-right">
+  <div id="procBar" class="proc" hidden role="status" aria-live="polite"></div>
+  <div class="actions">
+    <button id="btnScan" class="btn">Buscar demos nuevas</button>
+    <label class="btn primary">Importar .dem<input id="fileIn" type="file" accept=".dem" hidden></label>
+    <label class="btn" title="Página de tu perfil de csstats.gg guardada con Ctrl+S">Importar csstats<input id="csIn" type="file" accept=".html,.htm" hidden></label>
+    <button id="btnToggleAll" class="btn ghost" title="Plegar o desplegar todas las secciones">Plegar todo</button>
+  </div>
+  </div>
+</header>
+
+<main id="viewNews" hidden>
+  <section id="newsTop" class="card news-top"><div class="empty">Cargando la versión de CS2…</div></section>
+
+  <details class="card fold" data-key="n-market" open>
+    <summary><h2>Market cap de las skins de CS2 <small class="tag">desde 2013 · en euros</small></h2></summary>
+    <div id="marketCap"><div class="empty">Cargando el mercado…</div></div>
+  </details>
+
+  <details class="card fold" data-key="n-updates" open>
+    <summary><h2>Actualizaciones anteriores <small class="tag">notas de parche de Valve</small></h2></summary>
+    <div id="newsUpdates"></div>
+  </details>
+
+  <details class="card fold" data-key="n-news" open>
+    <summary><h2>Noticias de Valve</h2></summary>
+    <div id="newsOther" class="news-grid"></div>
+  </details>
+</main>
+
+<!-- Filtros comunes a Estadísticas y Extras -->
+<div id="filtersBar" class="filters-bar">
+  <div class="filters">
+    <label>Modo <select id="fMode"><option value="">Todos</option></select></label>
+    <label>Mapa <select id="fMap"><option value="">Todos</option></select></label>
+    <label>Partidas <select id="fLast">
+      <option value="">Todas</option><option value="10">Últimas 10</option>
+      <option value="20">Últimas 20</option><option value="50">Últimas 50</option>
+    </select></label>
+  </div>
+</div>
+
+<main id="viewExtras" hidden>
+  <details class="card fold" data-key="sesiones" open>
+    <summary><h2>Sesiones <small class="tag">cansancio, horas, días y rachas</small></h2></summary>
+    <div id="sessions"><div class="empty">Calculando tus sesiones…</div></div>
+  </details>
+
+  <details class="card fold" data-key="duelos" open>
+    <summary><h2>Duelos, tradeos y clutches <small class="tag" id="duelsTag">tus demos</small></h2></summary>
+    <div id="duels"><div class="empty">Analizando tus duelos…</div></div>
+  </details>
+
+  <details class="card fold" data-key="economia" open>
+    <summary><h2>Economía por ronda <small class="tag" id="econTag">tus demos</small></h2></summary>
+    <div id="economy"><div class="empty">Analizando tus compras…</div></div>
+  </details>
+
+  <details class="card fold" data-key="zonas" open>
+    <summary><h2>Zonas débiles por mapa <small class="tag" id="zonesTag">tus demos</small></h2></summary>
+    <div id="zones"><div class="empty">Buscando tus zonas…</div></div>
+  </details>
+
+  <details class="card fold" data-key="objetivos" open>
+    <summary><h2>Objetivos y tendencias</h2></summary>
+    <div id="goals"><div class="empty">Cargando tus objetivos…</div></div>
+    <h3 class="sess-h">Evolución de tu puntería <small>partida a partida, de tus demos</small></h3>
+    <div id="aimTrend"></div>
+  </details>
+
+  <details class="card fold" data-key="utilidades" open>
+    <summary><h2>Utilidades <small class="tag">avisos, copias de seguridad y alertas de precio</small></h2></summary>
+    <div id="utils"><div class="empty">Cargando…</div></div>
+  </details>
+</main>
+
+<main id="viewAnalysis" hidden>
+  <details class="card fold" data-key="an-post" id="an-post" open>
+    <summary><h2>Análisis post-partida <small class="tag" id="anPostTag">tus demos</small></h2></summary>
+    <div id="anPost"><div class="empty">Preparando el informe…</div></div>
+  </details>
+
+  <details class="card fold" data-key="an-momentos" id="an-momentos" open>
+    <summary><h2>Mejores momentos <small class="tag" id="anMomTag">tus demos</small></h2></summary>
+    <div id="anMoments"><div class="empty">Buscando tus mejores rondas…</div></div>
+  </details>
+
+  <details class="card fold" data-key="an-granadas" id="an-granadas" open>
+    <summary><h2>Análisis de granadas <small class="tag" id="anGrenTag">tus demos</small></h2></summary>
+    <div id="anGren"><div class="empty">Contando tus granadas…</div></div>
+  </details>
+</main>
+
+<main id="viewClips" hidden>
+  <details class="card fold" data-key="clips-2d" id="clips-2d" open>
+    <summary><h2>Clips 2D <small class="tag" id="clipsTag">tus mejores momentos en vídeo</small></h2></summary>
+    <div id="clipStudio" class="clip-studio" hidden></div>
+    <div id="clips2d"><div class="empty">Buscando tus mejores momentos…</div></div>
+  </details>
+
+  <details class="card fold" data-key="clips-3d" id="clips-3d" open>
+    <summary><h2>Clips 3D <small class="tag">con CS2 y OBS · próximamente</small></h2></summary>
+    <div class="clip3d">
+      <p>Aquí podrás grabar tus jugadas tal como se ven en el juego: la app abrirá la demo en CS2 en el instante de la jugada, pondrá la cámara en tu jugador y OBS grabará el vídeo.</p>
+      <ul>
+        <li>Necesitará OBS Studio instalado, con su conexión para programas (WebSocket) activada.</li>
+        <li>Se hará con CS2 cerrado o sin jugar: solo reproduce demos y no toca la memoria del juego.</li>
+        <li>Es más lento que el 2D: cada jugada se graba en tiempo real dentro del juego.</li>
+      </ul>
+      <p class="muted">Primero probamos los clips 2D; si te gustan, seguimos con esta parte.</p>
+    </div>
+  </details>
+</main>
+
+<main id="viewReplay" hidden>
+  <section class="card rp-card">
+    <div class="rp-top">
+      <label class="rp-pick">Partida <select id="rpMatch"></select></label>
+      <div id="rpRounds" class="rp-rounds"></div>
+    </div>
+    <div id="rpMsg" class="empty" hidden></div>
+    <div id="rpStage" class="rp-stage" hidden>
+      <aside id="rpTeamA" class="rp-team"></aside>
+      <div class="rp-mapwrap">
+        <div class="rp-hud">
+          <span id="rpScore" class="rp-score"></span>
+          <span id="rpClock" class="rp-clock">0:00</span>
+          <span id="rpBomb" class="rp-bombtimer" style="visibility:hidden"></span>
+        </div>
+        <canvas id="rpCanvas" width="1024" height="1024" aria-label="Repetición 2D de la ronda" tabindex="0"></canvas>
+        <div id="rpFeed" class="rp-feed" aria-live="polite"></div>
+        <div id="rpLayer" class="seg rp-layer" hidden></div>
+        <div class="rp-zoom">
+          <button id="rpZoomIn" title="Acercar (rueda)">+</button><button id="rpZoomOut" title="Alejar">−</button>
+          <button id="rpZoomReset" title="Ver todo el mapa (doble clic)">⤢</button>
+        </div>
+        <div id="rpEnd" class="rp-endbanner" hidden></div>
+      </div>
+      <aside id="rpTeamB" class="rp-team"></aside>
+    </div>
+    <div id="rpControls" class="rp-controls" hidden>
+      <div id="rpTimeline" class="rp-timeline" title="Arrastra para moverte por la ronda">
+        <div class="rp-tl-freeze"></div><div class="rp-tl-fill"></div><div class="rp-tl-marks"></div><div class="rp-tl-head"></div>
+      </div>
+      <div class="rp-bar">
+        <button id="rpPrev" class="btn ghost" title="Ronda anterior (P)">⏮</button>
+        <button id="rpBack" class="btn ghost" title="−5 s (←)">⏪</button>
+        <button id="rpPlay" class="btn primary rp-play" title="Reproducir / pausa (espacio)">▶</button>
+        <button id="rpFwd" class="btn ghost" title="+5 s (→)">⏩</button>
+        <button id="rpNext" class="btn ghost" title="Ronda siguiente (N)">⏭</button>
+        <span id="rpTime" class="rp-time">0:00 / 0:00</span>
+        <div id="rpSpeed" class="seg rp-speed" title="Velocidad (↑ ↓)"></div>
+        <div class="rp-toggles" id="rpToggles"></div>
+      </div>
+      <p class="aim-note rp-help">Espacio: pausa · ← →: 5 s (Mayús: 1 s) · ↑ ↓: velocidad · N / P: ronda · rueda: zoom · arrastra: mover · clic en un jugador: seguirlo · doble clic: ver todo</p>
+    </div>
+  </section>
+</main>
+
+<main id="viewStats">
+  <section id="live" class="card live" hidden></section>
+  <div id="tiltBanner" class="tilt-banner" hidden role="status"></div>
+
+  <details class="card fold" data-key="resumen" open>
+    <summary><h2>Resumen</h2><button class="btn ghost sm" id="btnCardSeason" title="Descargar una imagen con tu resumen para compartirla">Tarjeta PNG</button></summary>
+    <div class="summary-row">
+      <section id="kpis" class="kpis"></section>
+      <aside id="moneyBox" class="money-box" title="Dinero del juego en tus partidas registradas en vivo"></aside>
+    </div>
+  </details>
+
+  <details class="card fold" data-key="grafico" open>
+    <summary><h2 id="chartTitle">Rating por partida</h2></summary>
+    <div class="card-head">
+      <div id="chartLegend" class="legend"></div>
+      <div class="seg" id="metricSeg">
+        <button data-m="rating" class="on">Rating</button>
+        <button data-m="adr">ADR</button>
+        <button data-m="kd">K/D</button>
+        <button data-m="premier_new">Premier</button>
+      </div>
+    </div>
+    <div id="chart" class="chart"></div>
+  </details>
+
+  <details class="card fold" data-key="prevision" open>
+    <summary><h2>Previsión de Premier <small class="tag">según tu tendencia reciente</small></h2></summary>
+    <div id="forecast"><div class="empty">Calculando…</div></div>
+  </details>
+
+  <details class="card fold" data-key="calor" open>
+    <summary><h2>Mapas de calor y puntería <small class="tag">elige una partida</small></h2></summary>
+    <div id="heatAll"></div>
+  </details>
+
+  <div class="grid2">
+    <details class="card fold" data-key="mapas" open>
+      <summary><h2>Mapas</h2></summary>
+      <div id="maps"></div>
+    </details>
+    <details class="card fold" data-key="armas" open>
+      <summary><h2>Bajas por Arma <small class="tag">tus demos</small></h2></summary>
+      <div id="weapons"></div>
+    </details>
+  </div>
+
+  <details class="card fold" data-key="vetos" open>
+    <summary><h2>Mapas y vetos <small class="tag" id="vetoTag">qué elegir y qué banear</small></h2></summary>
+    <div id="veto"><div class="empty">Calculando…</div></div>
+  </details>
+
+  <details class="card fold" data-key="comparar" open>
+    <summary><h2>Comparar periodos <small class="tag">o dos partidas</small></h2></summary>
+    <div id="compare"></div>
+  </details>
+
+  <details class="card fold" data-key="companeros" open>
+    <summary><h2>Compañeros frecuentes <small class="tag" id="matesTag">partidas con demo</small></h2></summary>
+    <div id="mates"><div class="empty">Calculando…</div></div>
+  </details>
+
+  <details id="csProfileWrap" class="card fold" data-key="csstats" open hidden>
+    <summary><h2>Perfil csstats.gg <small class="tag" id="csDate"></small></h2></summary>
+    <div id="csProfile"></div>
+  </details>
+
+  <details class="card fold" data-key="partidas" open>
+    <summary><h2>Partidas <small class="tag" id="matchCount"></small></h2></summary>
+    <div id="matches" class="table-wrap"></div>
+  </details>
+
+  <details class="card fold" data-key="inventario" open>
+    <summary><h2>Inventario de Steam <small class="tag">precios de CSFloat</small></h2></summary>
+    <div id="inventory"></div>
+  </details>
+</main>
+
+<dialog id="detail"><div id="detailBody"></div></dialog>
+<dialog id="settings"><div id="settingsBody"></div></dialog>
+<dialog id="palette" aria-label="Buscar en la app">
+  <div class="pal-box">
+    <div class="pal-in"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20.5 20.5-4.9-4.9"/></svg>
+      <input id="palInput" type="text" autocomplete="off" spellcheck="false" placeholder="Busca una sección, una partida («replay mirage») o una acción…" aria-label="Buscar" role="combobox" aria-controls="palList" aria-expanded="true"><kbd>Esc</kbd></div>
+    <div id="palList" class="pal-list" role="listbox"></div>
+    <div class="pal-foot"><span><kbd>↑</kbd><kbd>↓</kbd> moverte</span><span><kbd>Enter</kbd> abrir</span><span><kbd>Esc</kbd> cerrar</span></div>
+  </div>
+</dialog>
+<div id="toast" class="toast" hidden></div>
+<div id="tip" class="tip" hidden></div>
+
+<script src="/static/app.js"></script>
+<script src="/static/analysis.js"></script>
+<script src="/static/clips.js"></script>
+<script src="/static/replay.js"></script>
+</body>
+</html>

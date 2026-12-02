@@ -1,0 +1,31 @@
+# Datos personales: base de datos (con la clave Web API y el código de Steam), token GSI, réplicas, copias
+data/
+demos/
+
+# Entorno de Python y cachés
+.venv/
+__pycache__/
+*.pyc
+
+# Páginas de csstats.gg guardadas (llevan un token de sesión) y datos descargados
+csstats/
+cs2stats/Player statistics*
+Datos Extra MARKETCAP/
+
+# Binarios de terceros
+Source2Viewer.exe
+
+# Claves y configuración local
+*.key
+*.pem
+.env
+.claude/settings.local.json
+
+# Tauri / Rust (fases siguientes)
+src-tauri/target/
+src-tauri/gen/
+
+# Sistema
+Thumbs.db
+desktop.ini
+*.log
