@@ -4,6 +4,8 @@
 // registrando el GSI de tus partidas. Nada de esto toca CS2.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod clipenc;
+
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -53,9 +55,9 @@ fn find_root() -> Option<PathBuf> {
 
 /// Deja anotado dónde está este .exe (data\desktop_app.json): el vigilante lo lee para abrir la app
 /// de escritorio en vez de la página en Chrome.
-fn register_exe(root: &Path) {
+fn register_exe(root: &Path, clip_ws_port: Option<u16>) {
     if let Ok(exe) = std::env::current_exe() {
-        let info = serde_json::json!({ "exe": exe, "version": env!("CARGO_PKG_VERSION") });
+        let info = serde_json::json!({ "exe": exe, "version": env!("CARGO_PKG_VERSION"), "clip_ws_port": clip_ws_port });
         let _ = std::fs::write(root.join("data").join("desktop_app.json"), info.to_string());
     }
 }
@@ -205,7 +207,9 @@ fn main() {
         .setup(move |app| {
             let handle = app.handle().clone();
             if let Some(root) = find_root() {
-                register_exe(&root);
+                // Codificador de clips en Rust (fase 5): la página lo encuentra a través del servidor
+                let clip_port = clipenc::start(root.clone(), port());
+                register_exe(&root, clip_port);
             }
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("CS2 FerniPlayer")

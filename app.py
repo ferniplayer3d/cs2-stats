@@ -700,7 +700,58 @@ def inventory_refresh():
 @app.get("/api/clip-enc/caps")
 def clip_enc_caps():
     from cs2stats import clipenc
-    return jsonify(clipenc.caps(refresh=request.args.get("refresh") == "1"))
+    return jsonify(dict(clipenc.caps(refresh=request.args.get("refresh") == "1"),
+                        desktop_ws=clipenc.desktop_encoder(), dir=str(clipenc.clips_dir())))
+
+
+# Carpeta de los clips: los vídeos se guardan ahí directamente (no se descargan)
+@app.get("/api/clips/dir")
+def clips_dir_get():
+    from cs2stats import clipenc
+    return jsonify(dir=str(clipenc.clips_dir()), default=str(clipenc.default_dir()))
+
+
+@app.post("/api/clips/dir/choose")
+def clips_dir_choose():
+    from cs2stats import clipenc
+    import subprocess
+    try:
+        d = clipenc.choose_dir()
+    except (OSError, subprocess.SubprocessError) as e:
+        return jsonify(ok=False, message=f"No se pudo abrir el selector: {e}"), 500
+    return jsonify(ok=bool(d), dir=str(d or clipenc.clips_dir()))
+
+
+@app.post("/api/clips/dir/reset")
+def clips_dir_reset():
+    from cs2stats import clipenc
+    return jsonify(ok=True, dir=str(clipenc.set_clips_dir(None)))
+
+
+@app.post("/api/clips/reveal")
+def clips_reveal():
+    from cs2stats import clipenc
+    clipenc.reveal((request.get_json(silent=True) or {}).get("name"))
+    return jsonify(ok=True)
+
+
+@app.get("/api/clips/file")
+def clips_file():
+    from flask import send_file
+    from cs2stats import clipenc
+    p = clipenc.clip_file(request.args.get("name", ""))
+    if not p:
+        abort(404)
+    return send_file(p, mimetype="video/webm" if p.suffix.lower() == ".webm" else "video/mp4", conditional=True, max_age=0)
+
+
+@app.post("/api/clips/save")
+def clips_save():
+    from cs2stats import clipenc
+    try:
+        return jsonify(clipenc.save_upload(request.args.get("name"), request.stream, request.content_length or 0))
+    except OSError as e:
+        return jsonify(ok=False, message=str(e)), 500
 
 
 @app.post("/api/clip-enc/start")
@@ -728,18 +779,6 @@ def clip_enc_cancel(job_id):
     from cs2stats import clipenc
     clipenc.cancel(job_id)
     return jsonify(ok=True)
-
-
-@app.get("/api/clip-enc/<job_id>/file")
-def clip_enc_file(job_id):
-    from flask import send_file
-    from cs2stats import clipenc
-    p = clipenc.file_path(job_id)
-    if not p:
-        abort(404)
-    name = request.args.get("dl")
-    return send_file(p, mimetype="video/mp4", conditional=True, max_age=0,
-                     as_attachment=bool(name), download_name=secure_filename(name or p.name) or p.name)
 
 
 # Opciones de la interfaz (claves «cs2fp.*» del localStorage: apariencia, clips, replay…). Se guardan

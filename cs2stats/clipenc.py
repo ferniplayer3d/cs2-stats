@@ -25,13 +25,14 @@ from urllib.parse import urlparse
 
 import numpy as np
 
+from . import db
 from .config import DATA_DIR
 
-CLIPS_DIR = DATA_DIR / "clips"
+LOG_DIR = DATA_DIR / "clips"   # registros de ffmpeg (los vídeos van a la carpeta que elijas)
+DIR_FILE = DATA_DIR / "clips_dir.txt"   # la carpeta elegida, también para el codificador en Rust de la app
 NO_WINDOW = 0x08000000
 FPS = 60
-KEEP_FILES = 4                 # vídeos terminados que se guardan para verlos o descargarlos
-MAX_AGE = 24 * 3600            # y como mucho un día
+MAX_AGE = 24 * 3600            # los registros de ffmpeg se borran al día
 CODECS = {"h264": "h264_nvenc", "hevc": "hevc_nvenc", "av1": "av1_nvenc"}
 HAS_444 = {"h264", "hevc"}     # AV1 por NVENC (RTX 40) solo hace 4:2:0
 
@@ -92,30 +93,144 @@ def caps(refresh=False):
         return out
 
 
+# ---------------------------------------------------------------- carpeta de los clips
+def default_dir():
+    """Vídeos\\CS2 FerniPlayer (la carpeta Vídeos de Windows, aunque la hayas movido)."""
+    videos = None
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+            videos = os.path.expandvars(winreg.QueryValueEx(k, "My Video")[0])
+    except OSError:
+        pass
+    return Path(videos or Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Videos") / "CS2 FerniPlayer"
+
+
+def clips_dir():
+    d = Path(db.get_setting("clips_dir") or default_dir())
+    try:
+        if not DIR_FILE.is_file() or DIR_FILE.read_text(encoding="utf-8") != str(d):
+            DIR_FILE.write_text(str(d), encoding="utf-8")
+    except OSError:
+        pass
+    return d
+
+
+def set_clips_dir(path):
+    if path is None:
+        db.ex("DELETE FROM settings WHERE key='clips_dir'")
+    else:
+        p = Path(path)
+        p.mkdir(parents=True, exist_ok=True)
+        db.set_setting("clips_dir", str(p))
+    return clips_dir()
+
+
+def choose_dir():
+    """Diálogo de Windows para elegir carpeta (encima de todo). None si se cancela."""
+    cur = clips_dir()
+    ps = ("Add-Type -AssemblyName System.Windows.Forms;"
+          "$o=New-Object System.Windows.Forms.Form -Property @{TopMost=$true;ShowInTaskbar=$false};"
+          "$d=New-Object System.Windows.Forms.FolderBrowserDialog;"
+          "$d.Description='Carpeta donde se guardan los clips de CS2 FerniPlayer';"
+          "$d.ShowNewFolderButton=$true;$d.SelectedPath=$env:CS2FP_DIR;"
+          "if($d.ShowDialog($o) -eq 'OK'){[Console]::OutputEncoding=[Text.Encoding]::UTF8;$d.SelectedPath}")
+    env = dict(os.environ, CS2FP_DIR=str(cur if cur.exists() else cur.parent))
+    r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, timeout=600,
+                       env=env, creationflags=NO_WINDOW)
+    out = r.stdout.decode("utf-8", "replace").strip()
+    return set_clips_dir(out) if out else None
+
+
+VIDEO_EXT = (".mp4", ".webm")
+
+
+def safe_name(name):
+    """Nombre de archivo seguro (sin carpetas ni caracteres prohibidos), .mp4 (o .webm si lo era)."""
+    p = Path(str(name or "clip"))
+    ext = p.suffix.lower() if p.suffix.lower() in VIDEO_EXT else ".mp4"
+    stem = p.stem if p.suffix.lower() in VIDEO_EXT else p.name
+    stem = "".join(c for c in stem if c.isalnum() or c in " ._-()").strip(" .")[:100] or "clip"
+    return stem + ext
+
+
+def unique_path(folder, name):
+    base = Path(safe_name(name))
+    p = Path(folder) / base
+    i = 2
+    while p.exists():
+        p = p.with_name(f"{base.stem} ({i}){base.suffix}")
+        i += 1
+    return p
+
+
+def clip_file(name):
+    """Un vídeo de la carpeta de clips (para la vista previa); None si no está ahí."""
+    d = clips_dir()
+    p = d / Path(str(name)).name
+    return p if p.suffix.lower() in VIDEO_EXT and p.is_file() else None
+
+
+def reveal(name=None):
+    """Abre la carpeta en el Explorador (con el vídeo seleccionado si se indica)."""
+    d = clips_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    f = clip_file(name) if name else None
+    subprocess.Popen(["explorer", f"/select,{f}"] if f else ["explorer", str(d)])
+
+
+def save_upload(name, stream, length):
+    """Guarda en la carpeta un vídeo hecho en el navegador (modo de reserva, sin NVENC)."""
+    d = clips_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    p = unique_path(d, name)
+    left = length
+    with open(p, "wb") as f:
+        while left > 0:
+            c = stream.read(min(left, 4 << 20))
+            if not c:
+                break
+            f.write(c)
+            left -= len(c)
+    if left:
+        p.unlink(missing_ok=True)
+        raise IOError("El vídeo llegó incompleto")
+    return {"name": p.name, "path": str(p), "size": p.stat().st_size}
+
+
+def desktop_encoder():
+    """Puerto del codificador en Rust de la app de escritorio, si está abierta (más rápido que el de Python)."""
+    import json
+    try:
+        port = int(json.loads((DATA_DIR / "desktop_app.json").read_text(encoding="utf-8")).get("clip_ws_port") or 0)
+    except (OSError, ValueError, TypeError):
+        return None
+    if not port:
+        return None
+    with socket.socket() as s:
+        s.settimeout(0.3)
+        return port if s.connect_ex(("127.0.0.1", port)) == 0 else None
+
+
 def _cleanup():
-    CLIPS_DIR.mkdir(parents=True, exist_ok=True)
-    with _jobs_lock:
-        busy = {j.path.name for j in _jobs.values() if not j.done}
-    files = sorted(CLIPS_DIR.glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
     now = time.time()
-    for i, p in enumerate(files):
-        if p.name in busy:
-            continue
-        if i >= KEEP_FILES or now - p.stat().st_mtime > MAX_AGE:
-            for q in (p, p.with_suffix(".log")):
-                try:
-                    q.unlink(missing_ok=True)
-                except OSError:
-                    pass
+    for p in LOG_DIR.glob("*.log"):
+        try:
+            if now - p.stat().st_mtime > MAX_AGE:
+                p.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 class Job:
-    def __init__(self, w, h, args, path, gop):
-        self.id = path.stem
+    def __init__(self, w, h, args, path, gop, job_id, log):
+        self.id = job_id
         self.w, self.h, self.gop = w, h, gop
         self.frame_bytes = w * h * 4
         self.path = path
-        self.log = path.with_suffix(".log")
+        self.log = log
         self.frames = 0
         self.done = False
         self.error = None
@@ -217,7 +332,8 @@ class Job:
             self._logf.close()
         if rc != 0 or not self.path.is_file():
             raise RuntimeError(f"ffmpeg terminó con error ({rc}): {self.log_tail()}")
-        return {"id": self.id, "size": self.path.stat().st_size, "frames": self.frames,
+        return {"id": self.id, "name": self.path.name, "path": str(self.path), "size": self.path.stat().st_size,
+                "frames": self.frames,
                 "keys": -(-self.frames // self.gop), "seconds": round(time.time() - self.t0, 1),
                 "ffmpeg_wait": round(self.write_s, 1)}
 
@@ -254,7 +370,10 @@ def start(o):
     for j in list(_jobs.values()):     # solo un vídeo a la vez: si había otro a medias, se cancela
         if not j.done:
             j.cancel()
-    path = CLIPS_DIR / f"clip-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}.mp4"
+    folder = clips_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    path = unique_path(folder, o.get("name"))
+    job_id = uuid.uuid4().hex
     args = [ff, "-hide_banner", "-loglevel", "error", "-y",
             "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{w}x{h}", "-framerate", str(FPS), "-i", "pipe:0",
             # RGB → YUV en el procesador con la matriz BT.709 y rango de vídeo (lo que esperan VLC y los reproductores)
@@ -280,10 +399,10 @@ def start(o):
     args += ["-g", str(gop), "-forced-idr", "1", "-force_key_frames", f"expr:eq(mod(n,{gop}),0)",
              "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
              "-movflags", "+faststart", str(path)]
-    job = Job(w, h, args, path, gop)
+    job = Job(w, h, args, path, gop, job_id, LOG_DIR / f"{job_id}.log")
     with _jobs_lock:
         _jobs[job.id] = job
-    return {"id": job.id, "codec": codec, "chroma": chroma[3:6], "gop": gop, "ws_port": ws_port()}
+    return {"id": job.id, "name": path.name, "codec": codec, "chroma": chroma[3:6], "gop": gop, "ws_port": ws_port()}
 
 
 # ---------------------------------------------------------------- WebSocket para recibir los fotogramas
@@ -392,7 +511,3 @@ def cancel(job_id):
         with _jobs_lock:
             _jobs.pop(job_id, None)
 
-
-def file_path(job_id):
-    p = CLIPS_DIR / f"{Path(job_id).name}.mp4"
-    return p if p.is_file() and p.parent == CLIPS_DIR else None

@@ -381,46 +381,71 @@ async function renderClips(moments, { canvas, onProgress, onStatus, isCancelled 
   return recordRealtime(canvas, drawNext, { total, bps, onProgress, isCancelled });
 }
 
-// Tarjeta gráfica por ffmpeg (NVENC): cada fotograma (RGBA) va al servidor local por un WebSocket (≈ 3 veces más
-// rápido que fetch en Chromium) y de ahí a ffmpeg. Hay unos pocos en camino a la vez para que dibujar y codificar
-// se solapen; el servidor confirma cada uno («ok»).
+// Tarjeta gráfica por ffmpeg (NVENC): cada fotograma (RGBA) va por un WebSocket local (≈ 3 veces más rápido que
+// fetch en Chromium) a ffmpeg, que guarda el vídeo directamente en tu carpeta de clips. Dos codificadores:
+//  · el de la app de escritorio, en Rust (si está abierta, también desde Chrome): config, fotogramas y «fin» por el WebSocket
+//  · el del servidor, en Python (reserva): se pone en marcha y se cierra por HTTP
+// Hay unos pocos fotogramas en camino a la vez para que dibujar y codificar se solapen; cada uno se confirma («ok»).
 async function nativeEncode({ canvas, g, drawNext, pick, totalFrames, onProgress, onStatus, isCancelled }) {
   const W = canvas.width, H = canvas.height, DEPTH = 4;
   const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
-  const r = await post("/api/clip-enc/start", { width: W, height: H, codec: pick.enc.native, chroma: clipOpts.chroma,
-    rc: pick.qp != null ? "qp" : "bitrate", qp: pick.qp, mbps: pick.mbps, gop: clipOpts.gop === "0" ? 0 : (+clipOpts.gop || 1) });
-  const job = await r.json().catch(() => ({}));
-  if (!r.ok || !job.id) throw new Error(job.message || "No se pudo poner en marcha ffmpeg");
-  const cancel = () => post(`/api/clip-enc/${job.id}/cancel`).catch(() => { });
-  let n = 0, acked = 0, err = null, waiters = [];
-  const wake = () => { waiters = waiters.filter(w => (acked >= w.k || err) ? (w.r(), false) : true); };
-  const until = k => acked >= k || err ? Promise.resolve() : new Promise(r => waiters.push({ k, r }));
-  const ws = new WebSocket(`ws://127.0.0.1:${job.ws_port}/${job.id}`);
+  const cfg = { name: window.__clipName, width: W, height: H, codec: pick.enc.native, chroma: clipOpts.chroma,
+    rc: pick.qp != null ? "qp" : "bitrate", qp: pick.qp, mbps: pick.mbps, gop: clipOpts.gop === "0" ? 0 : (+clipOpts.gop || 1) };
+  const caps = await fetch("/api/clip-enc/caps").then(r => r.json()).catch(() => ({}));
+  const rust = !!caps.desktop_ws;
+  let job = null;
+  if (!rust) {
+    const r = await post("/api/clip-enc/start", cfg);
+    job = await r.json().catch(() => ({}));
+    if (!r.ok || !job.id) throw new Error(job.message || "No se pudo poner en marcha ffmpeg");
+  }
+  const cancelPy = () => job && post(`/api/clip-enc/${job.id}/cancel`).catch(() => { });
+  let n = 0, acked = 0, err = null, waiters = [], info = null, done = null, ending = false;
+  const wake = () => { waiters = waiters.filter(w => (w.p() || err) ? (w.r(), false) : true); };
+  const until = p => p() || err ? Promise.resolve() : new Promise(r => waiters.push({ p, r }));
+  const ws = new WebSocket(rust ? `ws://127.0.0.1:${caps.desktop_ws}/clip` : `ws://127.0.0.1:${job.ws_port}/${job.id}`);
   ws.binaryType = "arraybuffer";
-  ws.onmessage = e => { if (e.data === "ok") acked++; else err = err || new Error(String(e.data).replace(/^err:/, "")); wake(); };
-  ws.onclose = () => { if (acked < n) err = err || new Error("Se cortó la conexión con el codificador"); wake(); };
+  ws.onmessage = e => {
+    const t = String(e.data);
+    if (t === "ok") acked++;
+    else if (t.startsWith("{")) { const j = JSON.parse(t); if (j.ready) info = j; if (j.done) done = j; }
+    else err = err || new Error(t.replace(/^err:/, ""));
+    wake();
+  };
+  ws.onclose = () => { if (!ending && !done) err = err || new Error("Se cortó la conexión con el codificador"); wake(); };
   try {
     await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error("No se pudo conectar con el codificador")); });
     ws.onerror = null;
+    if (rust) { ws.send(JSON.stringify(cfg)); await until(() => info); if (err) throw err; }
     while (drawNext()) {
-      if (isCancelled()) { ws.close(); await cancel(); return null; }
+      if (isCancelled()) { ending = true; ws.close(); await cancelPy(); return null; }   // Rust borra solo el archivo a medias
       if (err) throw err;
       ws.send(g.getImageData(0, 0, W, H).data);
       n++;
-      await until(n - DEPTH);
+      await until(() => acked >= n - DEPTH);
       if (n % 3 === 0) onProgress(Math.min(0.99, n / totalFrames));
     }
-    await until(n);
+    await until(() => acked >= n);
     if (err) throw err;
-    ws.close();
     onStatus("Cerrando el vídeo…");
-    const f = await post(`/api/clip-enc/${job.id}/finish`), d = await f.json().catch(() => ({}));
-    if (!f.ok) throw new Error(d.message || "ffmpeg no pudo terminar el vídeo");
+    let d;
+    if (rust) {
+      ws.send("fin");
+      await until(() => done);
+      if (err) throw err;
+      d = done; ending = true; ws.close();
+    } else {
+      ending = true; ws.close();
+      const f = await post(`/api/clip-enc/${job.id}/finish`);
+      d = await f.json().catch(() => ({}));
+      if (!f.ok) throw new Error(d.message || "ffmpeg no pudo terminar el vídeo");
+    }
     onProgress(1);
-    const chroma = job.chroma === "444" ? "4:4:4" : "4:2:0";
-    return { url: `/api/clip-enc/${job.id}/file`, size: d.size, ext: "mp4", seconds: Math.round(n / 60), frames: n,
+    const chroma = (rust ? info.chroma : job.chroma) === "444" ? "4:4:4" : "4:2:0";
+    return { url: `/api/clips/file?name=${encodeURIComponent(d.name)}`, savedName: d.name, savedPath: d.path, size: d.size, ext: "mp4",
+      seconds: Math.round(n / 60), frames: n, encSeconds: d.seconds, encoder: rust ? "rust" : "python",
       enc: `${pick.enc.label} · ${chroma}`, qp: pick.qp, mbps: pick.qp == null ? pick.mbps : null, keys: d.keys, chroma };
-  } catch (e) { try { ws.close(); } catch { } cancel(); throw e; }
+  } catch (e) { ending = true; try { ws.close(); } catch { } cancelPy(); throw e; }
 }
 
 // avcC: [1, perfil, compat, nivel, …, nº de SPS, (tamaño, SPS)…]; en cada SPS el nivel es el 4.º byte (tras la cabecera NAL)
@@ -639,6 +664,10 @@ function renderClipsUI() {
         <input type="range" id="coRate"><small class="muted" id="coRateHint"></small></label>
       <label class="clip-o"><span>Puntos de salto</span>${seg("coGop", "gop", [["1", "Cada 1 s"], ["0.5", "Cada 0,5 s"], ["0", "Todos (editar)"]])}
         <small class="muted" id="coGopHint"></small></label>
+      <div class="clip-o clip-dir"><span>Carpeta de los clips</span>
+        <code id="coDir" title="Los vídeos se guardan aquí directamente">…</code>
+        <small><button type="button" class="linkbtn" id="coDirPick">Cambiar…</button> · <button type="button" class="linkbtn" id="coDirOpen">Abrir</button>
+          · <button type="button" class="linkbtn" id="coDirReset">Por defecto</button></small></div>
     </div>
     <div class="clip-bar">
       <div><b>${sel.length}</b> ${sel.length === 1 ? "jugada elegida" : "jugadas elegidas"} <span class="muted">· ${d.items.length} disponibles</span></div>
@@ -663,6 +692,18 @@ function renderClipsUI() {
   ["coFmt", "coQ", "coRc", "coGop", "coChroma"].forEach(id => $("#" + id).addEventListener("click", () => setTimeout(syncEncUI, 0)));
   $("#coEnc").onchange = e => { clipOpts.enc = e.target.value; saveClipOpts(); syncEncUI(); };
   $("#coDiag").onclick = e => { e.preventDefault(); runEncoderDiag(); };
+  // Carpeta de los clips (el selector es el de Windows; puede quedar detrás de esta ventana un instante)
+  const showDir = d => { const el = $("#coDir"); if (el && d) el.textContent = d; };
+  const dirPost = u => fetch(u, { method: "POST" }).then(r => r.json());
+  fetch("/api/clips/dir").then(r => r.json()).then(d => showDir(d.dir)).catch(() => { });
+  $("#coDirPick").onclick = async () => {
+    const b = $("#coDirPick"); b.disabled = true; b.textContent = "Elige la carpeta en la ventana de Windows…";
+    try { const d = await dirPost("/api/clips/dir/choose"); showDir(d.dir); if (d.ok) toast("Los clips se guardarán en " + d.dir, 4000); }
+    catch { toast("No se pudo abrir el selector de carpetas"); }
+    b.disabled = false; b.textContent = "Cambiar…";
+  };
+  $("#coDirOpen").onclick = () => fetch("/api/clips/reveal", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  $("#coDirReset").onclick = async () => { const d = await dirPost("/api/clips/dir/reset"); showDir(d.dir); toast("Carpeta por defecto: " + d.dir, 4000); };
   $("#coRate").oninput = e => {
     if (clipOpts.rc === "qp") clipOpts.qp = +e.target.value; else clipOpts.mbps = +e.target.value;
     saveClipOpts(); syncEncUI(true);
@@ -798,6 +839,9 @@ async function startClipJob(moments) {
   studio.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "nearest" });
   const job = clipJob = { cancelled: false };
   $("#csCancel").onclick = () => { job.cancelled = true; };
+  const m0 = moments[0];   // nombre del archivo en la carpeta de clips
+  window.__clipName = moments.length > 1 ? `cs2-mejores-momentos-${isoDay(new Date())}`
+    : `cs2-${MAPS(m0.map).toLowerCase()}-ronda${m0.round}-${MOM_LABEL(m0).toLowerCase().replace(/\s+/g, "")}`;
   let res;
   try {
     res = await renderClips(moments, {
@@ -811,23 +855,28 @@ async function startClipJob(moments) {
   }
   clipJob = null;
   if (!res) { studio.innerHTML = `<div class="cs-status">Grabación cancelada.</div>`; setTimeout(() => { studio.hidden = true; }, 1500); return; }
-  if (clipLastUrl) { URL.revokeObjectURL(clipLastUrl); clipLastUrl = null; }
-  const url = res.url || (clipLastUrl = URL.createObjectURL(res.blob));   // NVENC: el vídeo ya está en el servidor
-  const h0 = moments[0], name = moments.length > 1
-    ? `cs2-mejores-momentos-${isoDay(new Date())}.${res.ext}`
-    : `cs2-${MAPS(h0.map).toLowerCase()}-ronda${h0.round}-${MOM_LABEL(h0).toLowerCase().replace(/\s+/g, "")}.${res.ext}`;
-  const dlHref = res.url ? `${res.url}?dl=${encodeURIComponent(name)}` : url;
-  const mb = ((res.size ?? res.blob.size) / 1048576).toFixed(1).replace(".", ",");
+  if (!res.savedName && res.blob) {   // modo de reserva (vídeo hecho en el navegador): también a la carpeta
+    $("#csStatus").textContent = "Guardando en tu carpeta de clips…";
+    try {
+      const r = await fetch(`/api/clips/save?name=${encodeURIComponent(window.__clipName + "." + res.ext)}`, { method: "POST", body: res.blob });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.message || r.status);
+      Object.assign(res, { savedName: d.name, savedPath: d.path, size: d.size, url: `/api/clips/file?name=${encodeURIComponent(d.name)}` });
+    } catch (e) { $("#csStatus").textContent = "No se pudo guardar el vídeo en la carpeta: " + (e.message || e); return; }
+  }
+  const mb = (res.size / 1048576).toFixed(1).replace(".", ",");
   studio.innerHTML = `
     <div class="cs-head"><h3>¡Listo! <small class="muted">${res.seconds} s · ${mb} MB · ${res.ext.toUpperCase()}${res.enc ? ` · ${esc(res.enc)} · ${res.qp != null ? `QP ${res.qp}` : `${res.mbps} Mbps`} · ${res.keys} puntos de salto` : ""}</small></h3>
       <button class="btn ghost" id="csClose">Cerrar</button></div>
-    <div class="cs-stage ${clipOpts.fmt === "9:16" ? "v" : "h"}"><video src="${url}" controls autoplay muted playsinline></video></div>
-    <p class="aim-note" id="csNoPrev" hidden>Este vídeo no se puede ver aquí (p. ej. H.265 con color 4:4:4 en la app de escritorio), pero VLC sí. Descárgalo y ábrelo con VLC.</p>
-    <div class="cs-done"><a class="btn primary" href="${dlHref}" download="${esc(name)}">⬇ Descargar ${esc(name)}</a>
+    <div class="cs-stage ${clipOpts.fmt === "9:16" ? "v" : "h"}"><video src="${res.url}" controls autoplay muted playsinline></video></div>
+    <p class="aim-note" id="csNoPrev" hidden>Este vídeo no se puede ver aquí (p. ej. H.265 con color 4:4:4 en la app de escritorio), pero VLC sí: ábrelo desde la carpeta.</p>
+    <div class="cs-done"><button class="btn primary" id="csReveal">📂 Mostrar en la carpeta</button>
+      <span class="muted">Guardado en ${esc(res.savedPath)}</span>
       ${res.ext === "webm" ? `<span class="aim-note" style="margin:0">Tu navegador solo graba WebM: se ve en Chrome, VLC y Discord; para WhatsApp o Instagram conviértelo a MP4.</span>` : ""}</div>`;
   $("#csClose").onclick = () => { studio.hidden = true; };
+  $("#csReveal").onclick = () => fetch("/api/clips/reveal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: res.savedName }) });
   studio.querySelector("video").onerror = e => { e.target.closest(".cs-stage").hidden = true; $("#csNoPrev").hidden = false; };
-  toast("Vídeo listo: pulsa «Descargar»", 5000);
+  toast(`Vídeo guardado: ${res.savedName}`, 5000);
 }
 
 // ---------------------------------------------------------------- arranque

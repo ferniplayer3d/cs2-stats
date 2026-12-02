@@ -1038,6 +1038,9 @@ svg .ax { fill: var(--muted); font-size: calc(11px * var(--fs)); }
 .clip-enc select { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; min-width: 250px; }
 .clip-enc small { max-width: 300px; line-height: 1.35; }
 .clip-rate { min-width: 240px; }
+.clip-dir { min-width: 260px; max-width: 100%; }
+.clip-dir code { color: var(--text); background: rgb(var(--acc-rgb) / .08); border-radius: 6px; padding: 4px 8px;
+  overflow-wrap: anywhere; font-size: calc(12px * var(--fs)); }
 .clip-rate span { color: var(--text); font-weight: 600; }
 .clip-rate input { accent-color: var(--accent); width: 100%; cursor: pointer; }
 .seg button:disabled { opacity: .4; cursor: default; }
