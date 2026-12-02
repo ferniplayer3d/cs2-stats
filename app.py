@@ -695,6 +695,43 @@ def inventory_refresh():
     return jsonify(ok=True)
 
 
+# Opciones de la interfaz (claves «cs2fp.*» del localStorage: apariencia, clips, replay…). Se guardan
+# también aquí para que valgan igual en Chrome y en la app de escritorio (WebView2 tiene su propio almacén).
+UI_PREFIX, UI_MAX = "cs2fp.", 100_000
+_ui_lock = threading.Lock()
+
+
+def _ui_prefs():
+    try:
+        d = json.loads(db.get_setting("ui_prefs") or "{}")
+        return d if isinstance(d, dict) else {}
+    except ValueError:
+        return {}
+
+
+@app.get("/api/ui-prefs")
+def ui_prefs_get():
+    return jsonify(_ui_prefs())
+
+
+@app.post("/api/ui-prefs")
+def ui_prefs_set():
+    d = request.get_json(silent=True)
+    if not isinstance(d, dict):
+        return jsonify(ok=False, message="Formato no válido"), 400
+    with _ui_lock:
+        prefs = _ui_prefs()
+        for k, v in d.items():
+            if not (isinstance(k, str) and k.startswith(UI_PREFIX) and len(k) <= 64):
+                continue
+            if v is None:
+                prefs.pop(k, None)
+            elif isinstance(v, str) and len(v) <= UI_MAX:
+                prefs[k] = v
+        db.set_setting("ui_prefs", json.dumps(prefs, ensure_ascii=False))
+    return jsonify(ok=True)
+
+
 @app.get("/api/csstats-profile")
 def csstats_profile():
     raw = db.get_setting("csstats_profile")
