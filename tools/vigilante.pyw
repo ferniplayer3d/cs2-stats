@@ -2,7 +2,8 @@
 
 Se ejecuta sin ventana al iniciar Windows (acceso directo en la carpeta Inicio, que la app crea o
 quita desde Configuración). Cada pocos segundos mira si cs2.exe está abierto y, si la app no está
-funcionando (puerto 3030 libre), la lanza minimizada y sin abrir el navegador para no tapar el juego.
+funcionando (puerto 3030 libre), la lanza sin tapar el juego: la app de escritorio, oculta en la
+bandeja, si está instalada (data\\desktop_app.json); si no, iniciar.bat minimizado y sin navegador.
 La app sigue abierta al cerrar CS2 (así puede descargar la demo de la partida).
 
 Para pararlo: desactívalo en Configuración (crea data\\vigilante.off y el vigilante se cierra solo).
@@ -65,15 +66,34 @@ def browser_mode():
     return m if m in ("close", "open", "never") else "close"
 
 
+def desktop_exe():
+    """La app de escritorio (Tauri) anota su ruta en data\\desktop_app.json cada vez que arranca."""
+    try:
+        exe = Path(json.loads((DATA / "desktop_app.json").read_text(encoding="utf-8"))["exe"])
+        return exe if exe.is_file() else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def launch_desktop(exe, hidden):
+    # Proceso independiente: la app sigue abierta aunque el vigilante se reinicie
+    from cs2stats.autostart import spawn_detached
+    spawn_detached([str(exe)] + (["--oculta"] if hidden else []), exe.parent)
+
+
 def open_page():
+    exe = desktop_exe()
+    if exe:
+        launch_desktop(exe, hidden=False)  # si ya está en la bandeja, solo se muestra (instancia única)
+        return
     from cs2stats.browser import open_url
     open_url(URL)  # en Chrome si está instalado
 
 
 TOAST = {
-    "close": "Registrando tu partida en segundo plano. Al cerrar CS2 se abrirán tus estadísticas en Chrome.",
+    "close": "Registrando tu partida en segundo plano. Al cerrar CS2 se abrirán tus estadísticas.",
     "open": "Registrando tu partida. Abriendo tus estadísticas…",
-    "never": "Registrando tu partida en segundo plano. Ábrela cuando quieras en 127.0.0.1:3030.",
+    "never": "Registrando tu partida en segundo plano. Ábrela cuando quieras desde la bandeja de Windows.",
 }
 
 
@@ -86,6 +106,11 @@ def notify_started(mode):
 
 
 def start_app(open_browser=False):
+    """open_browser: mostrar la app (o la página) al arrancar."""
+    exe = desktop_exe()
+    if exe:  # app de escritorio: arranca el servidor ella misma; oculta en la bandeja salvo que toque abrirla
+        launch_desktop(exe, hidden=not open_browser)
+        return
     env = dict(os.environ)
     if open_browser:
         env.pop("CS2STATS_NO_BROWSER", None)  # la propia app abre la página al arrancar

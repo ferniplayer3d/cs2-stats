@@ -997,10 +997,10 @@ async function openSettings() {
       ${P("inicio")}
       <div class="item"><b>Arrancar con CS2</b>
         <label class="switch"><input type="checkbox" id="asOn" ${as.enabled ? "checked" : ""}> Abrir CS2 FerniPlayer automáticamente al arrancar CS2</label>
-        <div style="font-size:calc(12px * var(--fs));margin-top:4px;color:var(--muted)">${as.enabled ? (as.running ? "Vigilando: en cuanto abras CS2 se pone en marcha (minimizada en la barra de tareas)." : "Activado: empezará a vigilar al iniciar Windows.") : "Desactivado: tendrás que abrirla con iniciar.bat."}</div>
-        <div class="as-browser${as.enabled ? "" : " off"}" role="radiogroup" aria-label="Abrir la página">
-          <span>Abrir la página</span>
-          ${[["close", "Al cerrar CS2", "Ves tus estadísticas justo al terminar de jugar"], ["open", "Al abrir CS2", "Puede ponerse delante del juego un momento"], ["never", "Nunca", "La abres tú en 127.0.0.1:3030"]]
+        <div style="font-size:calc(12px * var(--fs));margin-top:4px;color:var(--muted)">${as.enabled ? (as.running ? "Vigilando: en cuanto abras CS2 se pone en marcha (en la bandeja de Windows, sin tapar el juego)." : "Activado: empezará a vigilar al iniciar Windows.") : "Desactivado: tendrás que abrirla tú (app de escritorio o iniciar.bat)."}</div>
+        <div class="as-browser${as.enabled ? "" : " off"}" role="radiogroup" aria-label="Mostrar la app">
+          <span>Mostrar la app</span>
+          ${[["close", "Al cerrar CS2", "Ves tus estadísticas justo al terminar de jugar"], ["open", "Al abrir CS2", "Puede ponerse delante del juego un momento"], ["never", "Nunca", "La abres tú desde la bandeja o el menú Inicio"]]
             .map(([v, l, h]) => `<label title="${h}"><input type="radio" name="asBrowser" value="${v}"${as.browser === v ? " checked" : ""}${as.enabled ? "" : " disabled"}> ${l}</label>`).join("")}
         </div>
         <p class="aim-note">Un pequeño programa sin ventana se inicia con Windows y comprueba cada 5 segundos si CS2 está abierto. Así nunca se te olvida abrir la app y se registran tus partidas en vivo. Al cerrar CS2 la app sigue abierta para descargar la demo.</p>
@@ -1317,7 +1317,7 @@ async function loadUtils() {
       <div class="util"><h3 class="sess-h">Avisos de Windows</h3>
         <label class="switch"><input type="checkbox" id="uNotify"${u.notify ? " checked" : ""}> Avisarme cuando una partida esté procesada y cuando salte una alerta de precio</label>
         <div style="margin-top:8px"><button class="btn" id="uTest">Probar aviso</button></div>
-        <p class="aim-note">Sale en la esquina de Windows aunque no tengas la app abierta en el navegador (la ventana de iniciar.bat sí tiene que estar abierta).</p>
+        <p class="aim-note">Sale en la esquina de Windows aunque no tengas la ventana abierta (la app tiene que estar funcionando: en la bandeja o con iniciar.bat).</p>
       </div>
       <div class="util"><h3 class="sess-h">Copias de seguridad <small>${u.last_backup ? "última: " + date(u.last_backup) : "ninguna todavía"}</small></h3>
         <button class="btn primary" id="uBackup">Hacer copia ahora</button>

@@ -15,6 +15,15 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "shortDescription": "Tus estadísticas de CS2 en tu PC",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["Spanish"],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

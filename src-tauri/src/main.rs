@@ -30,18 +30,34 @@ fn server_up(port: u16) -> bool {
     TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(300)).is_ok()
 }
 
-/// Carpeta de la app (la que tiene app.py): CS2STATS_ROOT o la primera carpeta por encima del .exe.
+fn is_root(d: &Path) -> bool {
+    d.join("app.py").is_file() && d.join("cs2stats").is_dir()
+}
+
+/// Carpeta de la app (la que tiene app.py y el .venv): CS2STATS_ROOT, una carpeta por encima del .exe
+/// (al compilar) o, en la versión instalada, la carpeta del proyecto donde se compiló el instalador.
 fn find_root() -> Option<PathBuf> {
     if let Ok(r) = std::env::var("CS2STATS_ROOT") {
         let p = PathBuf::from(r);
-        if p.join("app.py").is_file() {
+        if is_root(&p) {
             return Some(p);
         }
     }
     let exe = std::env::current_exe().ok()?;
-    exe.ancestors()
-        .find(|d| d.join("app.py").is_file() && d.join("cs2stats").is_dir())
-        .map(Path::to_path_buf)
+    if let Some(d) = exe.ancestors().find(|d| is_root(d)) {
+        return Some(d.to_path_buf());
+    }
+    let built = Path::new(env!("CARGO_MANIFEST_DIR")).parent()?;
+    is_root(built).then(|| built.to_path_buf())
+}
+
+/// Deja anotado dónde está este .exe (data\desktop_app.json): el vigilante lo lee para abrir la app
+/// de escritorio en vez de la página en Chrome.
+fn register_exe(root: &Path) {
+    if let Ok(exe) = std::env::current_exe() {
+        let info = serde_json::json!({ "exe": exe, "version": env!("CARGO_PKG_VERSION") });
+        let _ = std::fs::write(root.join("data").join("desktop_app.json"), info.to_string());
+    }
 }
 
 fn spawn_server(root: &Path, port: u16) -> Result<Child, String> {
@@ -170,16 +186,30 @@ fn start_server(app: AppHandle) {
     });
 }
 
+/// «--oculta»: arranca solo en la bandeja (lo usa el vigilante al abrir CS2, para no tapar el juego)
+fn hidden_arg<S: AsRef<str>>(args: &[S]) -> bool {
+    args.iter().any(|a| a.as_ref() == "--oculta")
+}
+
 fn main() {
+    let start_hidden = hidden_arg(&std::env::args().collect::<Vec<_>>());
     tauri::Builder::default()
-        // Una sola instancia: abrirla otra vez trae al frente la que ya está
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        // Una sola instancia: abrirla otra vez trae al frente la que ya está (salvo que la pidan oculta)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !hidden_arg(&args) {
+                show_main(app)
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .manage(Server(Mutex::new(None)))
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
+            if let Some(root) = find_root() {
+                register_exe(&root);
+            }
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("CS2 FerniPlayer")
+                .visible(!start_hidden)
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(960.0, 600.0)
                 .center()
