@@ -6,7 +6,7 @@
 // =====================================================================
 const CLIP_KEY = "cs2fp.clipOpts";
 const clipOpts = Object.assign({ fmt: "16:9", q: "2160", cam: "follow", slow: true, title: true, names: true, n: 5,
-  enc: "auto", rc: "qp", qp: 16, mbps: 0, gop: "1" },
+  enc: "auto", rc: "qp", qp: 16, mbps: 0, gop: "1", chroma: "444" },
   (() => { try { return JSON.parse(localStorage.getItem(CLIP_KEY) || "{}"); } catch { return {}; } })());
 const saveClipOpts = () => { try { localStorage.setItem(CLIP_KEY, JSON.stringify(clipOpts)); } catch { } };
 let clipData = null, clipSel = new Set(), clipJob = null, clipLastUrl = null;
@@ -326,8 +326,14 @@ async function renderClips(moments, { canvas, onProgress, onStatus, isCancelled 
   onStatus(`Creando ${segs.length > 1 ? `el montaje de ${segs.length} jugadas` : "el clip"}… (${Math.round(total)} s de vídeo)`);
   const totalFrames = Math.ceil(total * FPS);
 
+  const pick = await pickEncoder(canvas.width, canvas.height, FPS);
+  if (pick && pick.native) {
+    if (pick.note) toast(pick.note, 7000);
+    const chroma = pick.enc.native !== "av1" && clipOpts.chroma === "444" ? "4:4:4" : "4:2:0";
+    onStatus(`Creando ${segs.length > 1 ? `el montaje de ${segs.length} jugadas` : "el clip"} con ${pick.enc.label}, color ${chroma}, ${pick.qp != null ? `calidad constante QP ${pick.qp}` : `${pick.mbps} Mbps`}… (${Math.round(total)} s de vídeo)`);
+    return nativeEncode({ canvas, g, drawNext, pick, totalFrames, onProgress, onStatus, isCancelled });
+  }
   if (typeof VideoEncoder === "function") {
-    const pick = await pickEncoder(canvas.width, canvas.height, FPS);
     if (pick) {
       const { cfg, qp, fam } = pick;
       if (pick.note) toast(pick.note, 7000);
@@ -375,6 +381,48 @@ async function renderClips(moments, { canvas, onProgress, onStatus, isCancelled 
   return recordRealtime(canvas, drawNext, { total, bps, onProgress, isCancelled });
 }
 
+// Tarjeta gráfica por ffmpeg (NVENC): cada fotograma (RGBA) va al servidor local por un WebSocket (≈ 3 veces más
+// rápido que fetch en Chromium) y de ahí a ffmpeg. Hay unos pocos en camino a la vez para que dibujar y codificar
+// se solapen; el servidor confirma cada uno («ok»).
+async function nativeEncode({ canvas, g, drawNext, pick, totalFrames, onProgress, onStatus, isCancelled }) {
+  const W = canvas.width, H = canvas.height, DEPTH = 4;
+  const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  const r = await post("/api/clip-enc/start", { width: W, height: H, codec: pick.enc.native, chroma: clipOpts.chroma,
+    rc: pick.qp != null ? "qp" : "bitrate", qp: pick.qp, mbps: pick.mbps, gop: clipOpts.gop === "0" ? 0 : (+clipOpts.gop || 1) });
+  const job = await r.json().catch(() => ({}));
+  if (!r.ok || !job.id) throw new Error(job.message || "No se pudo poner en marcha ffmpeg");
+  const cancel = () => post(`/api/clip-enc/${job.id}/cancel`).catch(() => { });
+  let n = 0, acked = 0, err = null, waiters = [];
+  const wake = () => { waiters = waiters.filter(w => (acked >= w.k || err) ? (w.r(), false) : true); };
+  const until = k => acked >= k || err ? Promise.resolve() : new Promise(r => waiters.push({ k, r }));
+  const ws = new WebSocket(`ws://127.0.0.1:${job.ws_port}/${job.id}`);
+  ws.binaryType = "arraybuffer";
+  ws.onmessage = e => { if (e.data === "ok") acked++; else err = err || new Error(String(e.data).replace(/^err:/, "")); wake(); };
+  ws.onclose = () => { if (acked < n) err = err || new Error("Se cortó la conexión con el codificador"); wake(); };
+  try {
+    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error("No se pudo conectar con el codificador")); });
+    ws.onerror = null;
+    while (drawNext()) {
+      if (isCancelled()) { ws.close(); await cancel(); return null; }
+      if (err) throw err;
+      ws.send(g.getImageData(0, 0, W, H).data);
+      n++;
+      await until(n - DEPTH);
+      if (n % 3 === 0) onProgress(Math.min(0.99, n / totalFrames));
+    }
+    await until(n);
+    if (err) throw err;
+    ws.close();
+    onStatus("Cerrando el vídeo…");
+    const f = await post(`/api/clip-enc/${job.id}/finish`), d = await f.json().catch(() => ({}));
+    if (!f.ok) throw new Error(d.message || "ffmpeg no pudo terminar el vídeo");
+    onProgress(1);
+    const chroma = job.chroma === "444" ? "4:4:4" : "4:2:0";
+    return { url: `/api/clip-enc/${job.id}/file`, size: d.size, ext: "mp4", seconds: Math.round(n / 60), frames: n,
+      enc: `${pick.enc.label} · ${chroma}`, qp: pick.qp, mbps: pick.qp == null ? pick.mbps : null, keys: d.keys, chroma };
+  } catch (e) { try { ws.close(); } catch { } cancel(); throw e; }
+}
+
 // avcC: [1, perfil, compat, nivel, …, nº de SPS, (tamaño, SPS)…]; en cada SPS el nivel es el 4.º byte (tras la cabecera NAL)
 function patchAvcLevel(avcC, level) {
   if (avcC[3] < level) avcC[3] = level;
@@ -390,7 +438,11 @@ function patchAvcLevel(avcC, level) {
 function yieldTask() { return new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); }); }
 
 // ---------------------------------------------------------------- codificadores que se pueden elegir
+// «native»: NVENC por ffmpeg en el servidor (funciona aunque el navegador no deje usar la tarjeta). Los demás: WebCodecs.
 const ENCODERS = [
+  { id: "nv-h264", fam: "avc", native: "h264", label: "H.264 · NVENC", note: "tarjeta gráfica por ffmpeg: rápido, 4K a 60 fps y color completo; se reproduce en todas partes (en 4:2:0)" },
+  { id: "nv-hevc", fam: "hevc", native: "hevc", label: "H.265 · NVENC", note: "menos peso por la misma calidad; VLC sí, algunos PC necesitan la extensión HEVC" },
+  { id: "nv-av1", fam: "av1", native: "av1", label: "AV1 · NVENC", note: "el que menos pesa; VLC y Chrome sí, programas antiguos no. Solo color 4:2:0" },
   { id: "h264-hw", fam: "avc", hw: "prefer-hardware", label: "H.264 · tarjeta gráfica", note: "rápido y se reproduce en todas partes" },
   { id: "h264-sw", fam: "avc", hw: "prefer-software", label: "H.264 · procesador", note: "más lento; permite 4K a 60 fps" },
   { id: "hevc-hw", fam: "hevc", hw: "prefer-hardware", label: "H.265 · tarjeta gráfica", note: "con tasa de bits, más nitidez por el mismo peso; VLC y móviles sí, algunos PC necesitan la extensión HEVC" },
@@ -409,7 +461,14 @@ const encCfg = (e, codec, w, h, fps, rc, mbps) => ({
 // Chrome solo anuncia la tarjeta gráfica a 30 fps por encima de 1080p (aunque la tarjeta pueda más). Si a 60 no la acepta,
 // se configura con «30» como orientación y se le pasan igualmente los fotogramas con sus tiempos de 60 fps: el vídeo
 // sale a 60 fps y luego se corrige el nivel H.264 de la cabecera (hinted) para que los reproductores lo sepan.
+let nvCapsP = null;   // qué codificadores NVENC funcionan (lo comprueba el servidor una vez)
+const nvCaps = () => nvCapsP || (nvCapsP = fetch("/api/clip-enc/caps").then(r => r.ok ? r.json() : {}).catch(() => ({})));
 async function encSupported(e, w, h, fps, rc, mbps = 16) {
+  if (e.native) {
+    const c = ((await nvCaps()).encoders || {})[e.native];
+    return c && c.ok && w <= 4096 && h <= 4096 ? { cfg: null, hinted: false } : null;
+  }
+  if (typeof VideoEncoder !== "function") return null;
   for (const hint of fps > 30 ? [fps, 30] : [fps]) for (const codec of encCodecs(e.fam, w, h)) {
     const cfg = encCfg(e, codec, w, h, hint, rc, mbps);
     try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return { cfg, hinted: hint !== fps }; } catch { }
@@ -422,7 +481,6 @@ async function encSupported(e, w, h, fps, rc, mbps = 16) {
 }
 // Qué admite este equipo (para el selector): por codificador, si funciona y si admite calidad constante, a la resolución elegida
 async function encoderSupport(w, h, fps = 60) {
-  if (typeof VideoEncoder !== "function") return {};
   const out = {};
   for (const e of ENCODERS) out[e.id] = { qp: !!(await encSupported(e, w, h, fps, "qp")), br: !!(await encSupported(e, w, h, fps, "bitrate")) };
   return out;
@@ -433,9 +491,11 @@ async function encoderSupport(w, h, fps = 60) {
 async function pickEncoder(w, h, fps) {
   const mbps = +clipOpts.mbps || AUTO_MBPS[clipOpts.q] || 16;
   const auto = clipOpts.enc === "auto" || !ENCODERS.some(e => e.id === clipOpts.enc);
-  // Automático: H.264 por la tarjeta; si no llega (4K a 60 fps), H.264 por el procesador (máxima compatibilidad)
-  const want = auto ? ENCODERS[0] : ENCODERS.find(e => e.id === clipOpts.enc);
-  const order = auto ? [ENCODERS[0], ENCODERS[1], ENCODERS[2]] : [want, ...ENCODERS.filter(e => e !== want)];
+  // Automático: H.264 por NVENC (ffmpeg); si no hay, H.264 por la tarjeta desde el navegador; si no llega (4K a 60 fps),
+  // H.264 por el procesador (máxima compatibilidad)
+  const byId = id => ENCODERS.find(e => e.id === id);
+  const want = auto ? byId("nv-h264") : byId(clipOpts.enc);
+  const order = auto ? ["nv-h264", "h264-hw", "h264-sw", "hevc-hw"].map(byId) : [want, ...ENCODERS.filter(e => e !== want)];
   for (const e of order) for (const rc of clipOpts.rc === "qp" ? ["qp", "bitrate"] : ["bitrate"]) {
     const got = await encSupported(e, w, h, fps, rc, mbps);
     if (!got) continue;
@@ -443,7 +503,7 @@ async function pickEncoder(w, h, fps) {
     const notes = [];
     if (!auto && e !== want) notes.push(`${want.label} no puede codificar ${Math.min(w, h) >= 2160 ? "4K" : `${Math.min(w, h)}p`} a ${fps} fps en tu equipo: uso ${e.label}`);
     if (!auto && rc !== clipOpts.rc) notes.push(`${e.label} no admite calidad constante: uso ${mbps} Mbps`);
-    return { cfg, hinted, fam: e.fam, enc: e, qp: rc === "qp" ? Math.max(0, Math.min(51, +clipOpts.qp || 16)) : null, mbps, note: notes.join(" · ") };
+    return { cfg, hinted, fam: e.fam, enc: e, native: !!e.native, qp: rc === "qp" ? Math.max(0, Math.min(51, +clipOpts.qp || 16)) : null, mbps, note: notes.join(" · ") };
   }
   return null;
 }
@@ -572,6 +632,8 @@ function renderClipsUI() {
           ${ENCODERS.map(e => `<option value="${e.id}"${clipOpts.enc === e.id ? " selected" : ""}>${e.label}</option>`).join("")}</select>
         <small class="muted" id="coEncNote"></small>
         <button type="button" class="linkbtn" id="coDiag">Diagnóstico de codificadores</button></label>
+      <label class="clip-o"><span>Color</span>${seg("coChroma", "chroma", [["444", "Completo 4:4:4"], ["420", "Compatible 4:2:0"]])}
+        <small class="muted" id="coChromaHint"></small></label>
       <label class="clip-o"><span>Control de calidad</span>${seg("coRc", "rc", [["qp", "Calidad constante"], ["bitrate", "Tasa de bits"]])}</label>
       <label class="clip-o clip-rate"><span id="coRateLbl"></span>
         <input type="range" id="coRate"><small class="muted" id="coRateHint"></small></label>
@@ -597,8 +659,8 @@ function renderClipsUI() {
     }).join("")}</div>
     <p class="aim-note">El vídeo se crea fotograma a fotograma (60 por segundo, sin saltos) y suele tardar menos que lo que dura. Puedes cambiar de pestaña o minimizar el navegador mientras tanto. Nada sale de tu PC.</p>`;
   const bindSeg = (id, key) => $("#" + id).onclick = e => { const b = e.target.closest("button"); if (!b) return; e.preventDefault(); clipOpts[key] = b.dataset.v; saveClipOpts(); $("#" + id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); };
-  bindSeg("coFmt", "fmt"); bindSeg("coQ", "q"); bindSeg("coCam", "cam"); bindSeg("coRc", "rc"); bindSeg("coGop", "gop");
-  ["coFmt", "coQ", "coRc", "coGop"].forEach(id => $("#" + id).addEventListener("click", () => setTimeout(syncEncUI, 0)));
+  bindSeg("coFmt", "fmt"); bindSeg("coQ", "q"); bindSeg("coCam", "cam"); bindSeg("coRc", "rc"); bindSeg("coGop", "gop"); bindSeg("coChroma", "chroma");
+  ["coFmt", "coQ", "coRc", "coGop", "coChroma"].forEach(id => $("#" + id).addEventListener("click", () => setTimeout(syncEncUI, 0)));
   $("#coEnc").onchange = e => { clipOpts.enc = e.target.value; saveClipOpts(); syncEncUI(); };
   $("#coDiag").onclick = e => { e.preventDefault(); runEncoderDiag(); };
   $("#coRate").oninput = e => {
@@ -645,11 +707,18 @@ async function syncEncUI(onlyLabels) {
     const e = ENCODERS.find(x => x.id === o.value); if (!e) return;
     const s = sup[e.id] || {};
     o.disabled = !s.qp && !s.br;
-    o.textContent = e.label + (o.disabled ? ` (no disponible en ${resTxt} a 60 fps)` : s.qp ? "" : " (solo tasa de bits)");
+    o.textContent = e.label + (o.disabled ? (e.native ? " (no disponible: falta ffmpeg o la tarjeta NVIDIA)" : ` (no disponible en ${resTxt} a 60 fps)`) : s.qp ? "" : " (solo tasa de bits)");
   });
   const cur = ENCODERS.find(x => x.id === clipOpts.enc), cs = cur ? sup[cur.id] || {} : null;
+  // Color 4:4:4: solo con NVENC H.264/H.265 (WebCodecs y AV1 guardan siempre 4:2:0)
+  const autoNv = clipOpts.enc === "auto" && (sup["nv-h264"] || {}).qp;
+  const can444 = autoNv || (cur && cur.native && cur.native !== "av1" && (cs.qp || cs.br));
+  $("#coChroma").querySelectorAll("button").forEach(b => { if (b.dataset.v === "444") { b.disabled = !can444; b.title = can444 ? "" : "Solo con H.264 o H.265 por NVENC"; } });
+  $("#coChromaHint").textContent = !can444 ? "este codificador guarda el color a media resolución (4:2:0)"
+    : clipOpts.chroma === "444" ? "color a resolución completa: trazos finos nítidos incluso en 1080p · para VLC y PC (móviles y redes: 4:2:0)"
+      : "se reproduce en todas partes (móviles, WhatsApp, redes); el color fino pierde algo de detalle";
   $("#coEncNote").textContent = clipOpts.enc === "auto"
-    ? `usará ${(ENCODERS.find(e => (sup[e.id] || {}).qp || (sup[e.id] || {}).br) || ENCODERS[0]).label}`
+    ? `usará ${(["nv-h264", "h264-hw", "h264-sw", "hevc-hw"].map(id => ENCODERS.find(e => e.id === id)).find(e => (sup[e.id] || {}).qp || (sup[e.id] || {}).br) || ENCODERS[0]).label}`
     : cur ? (cs.qp || cs.br ? cur.note : `no funciona en ${resTxt}: se usará otro`) : "";
   // Calidad constante solo si el codificador la admite
   const qpBtn = $("#coRc button[data-v='qp']");
@@ -670,9 +739,13 @@ async function runEncoderDiag() {
   studio.innerHTML = `<div class="cs-head"><h3>Diagnóstico de codificadores</h3><button class="btn ghost" id="dgClose">Cerrar</button></div><div class="cs-status" id="dgBody">Probando…</div>`;
   $("#dgClose").onclick = () => { studio.hidden = true; };
   const body = $("#dgBody");
-  if (typeof VideoEncoder !== "function") { body.textContent = "Este navegador no tiene WebCodecs (VideoEncoder): no puede usar ni la tarjeta ni el procesador; se usará la grabación en tiempo real."; return; }
+  const nv = await (async () => { nvCapsP = null; try { return await (await fetch("/api/clip-enc/caps?refresh=1")).json(); } catch { return {}; } })();
+  const nvTxt = !nv.ffmpeg ? `<span class="down">✗</span> no encuentro ffmpeg`
+    : Object.entries(nv.encoders || {}).map(([k, v]) => `${{ h264: "H.264", hevc: "H.265", av1: "AV1" }[k]} ${v.ok ? `<span class="up">✓</span>${v.c444 ? " (también 4:4:4)" : ""}` : `<span class="down">✗</span>`}`).join(" · ");
+  const nvLine = `<p><b>Tarjeta gráfica por ffmpeg (NVENC), la que se usa en «Automático»:</b> ${nvTxt}</p>`;
+  if (typeof VideoEncoder !== "function") { body.innerHTML = nvLine + `<p class="muted">Este navegador no tiene WebCodecs (VideoEncoder).</p>`; return; }
   const sizes = [[1280, 720], [1920, 1080], [3840, 2160]], rows = [];
-  for (const e of ENCODERS) for (const [w, h] of sizes) {
+  for (const e of ENCODERS.filter(x => !x.native)) for (const [w, h] of sizes) {
     const cells = [];
     for (const fps of [60, 30]) for (const rc of ["qp", "bitrate"]) {
       let ok = false;
@@ -698,7 +771,7 @@ async function runEncoderDiag() {
   }
   const mark = v => v ? `<span class="up">✓</span>` : `<span class="down">✗</span>`;
   const anyHw = rows.some(r => r.e.hw === "prefer-hardware" && r.cells.some(Boolean));
-  body.innerHTML = `
+  body.innerHTML = nvLine + `<p class="muted">Codificadores del navegador (WebCodecs), de reserva:</p>
     <div class="table-wrap"><table><thead><tr><th>Codificador</th><th>Resolución</th><th class="n">60 fps · calidad constante</th><th class="n">60 fps · tasa de bits</th><th class="n">30 fps · calidad constante</th><th class="n">30 fps · tasa de bits</th></tr></thead><tbody>
       ${rows.map(r => `<tr><td>${esc(r.e.label)}</td><td>${r.h >= 2160 ? "4K" : r.h + "p"}</td>${r.cells.map(v => `<td class="n">${mark(v)}</td>`).join("")}</tr>`).join("")}
     </tbody></table></div>
@@ -738,19 +811,22 @@ async function startClipJob(moments) {
   }
   clipJob = null;
   if (!res) { studio.innerHTML = `<div class="cs-status">Grabación cancelada.</div>`; setTimeout(() => { studio.hidden = true; }, 1500); return; }
-  if (clipLastUrl) URL.revokeObjectURL(clipLastUrl);
-  const url = clipLastUrl = URL.createObjectURL(res.blob);
+  if (clipLastUrl) { URL.revokeObjectURL(clipLastUrl); clipLastUrl = null; }
+  const url = res.url || (clipLastUrl = URL.createObjectURL(res.blob));   // NVENC: el vídeo ya está en el servidor
   const h0 = moments[0], name = moments.length > 1
     ? `cs2-mejores-momentos-${isoDay(new Date())}.${res.ext}`
     : `cs2-${MAPS(h0.map).toLowerCase()}-ronda${h0.round}-${MOM_LABEL(h0).toLowerCase().replace(/\s+/g, "")}.${res.ext}`;
-  const mb = (res.blob.size / 1048576).toFixed(1).replace(".", ",");
+  const dlHref = res.url ? `${res.url}?dl=${encodeURIComponent(name)}` : url;
+  const mb = ((res.size ?? res.blob.size) / 1048576).toFixed(1).replace(".", ",");
   studio.innerHTML = `
     <div class="cs-head"><h3>¡Listo! <small class="muted">${res.seconds} s · ${mb} MB · ${res.ext.toUpperCase()}${res.enc ? ` · ${esc(res.enc)} · ${res.qp != null ? `QP ${res.qp}` : `${res.mbps} Mbps`} · ${res.keys} puntos de salto` : ""}</small></h3>
       <button class="btn ghost" id="csClose">Cerrar</button></div>
     <div class="cs-stage ${clipOpts.fmt === "9:16" ? "v" : "h"}"><video src="${url}" controls autoplay muted playsinline></video></div>
-    <div class="cs-done"><a class="btn primary" href="${url}" download="${esc(name)}">⬇ Descargar ${esc(name)}</a>
+    <p class="aim-note" id="csNoPrev" hidden>Este vídeo no se puede ver aquí (p. ej. H.265 con color 4:4:4 en la app de escritorio), pero VLC sí. Descárgalo y ábrelo con VLC.</p>
+    <div class="cs-done"><a class="btn primary" href="${dlHref}" download="${esc(name)}">⬇ Descargar ${esc(name)}</a>
       ${res.ext === "webm" ? `<span class="aim-note" style="margin:0">Tu navegador solo graba WebM: se ve en Chrome, VLC y Discord; para WhatsApp o Instagram conviértelo a MP4.</span>` : ""}</div>`;
   $("#csClose").onclick = () => { studio.hidden = true; };
+  studio.querySelector("video").onerror = e => { e.target.closest(".cs-stage").hidden = true; $("#csNoPrev").hidden = false; };
   toast("Vídeo listo: pulsa «Descargar»", 5000);
 }
 

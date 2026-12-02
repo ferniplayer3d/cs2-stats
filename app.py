@@ -695,6 +695,53 @@ def inventory_refresh():
     return jsonify(ok=True)
 
 
+# Clips con la tarjeta gráfica (NVENC por ffmpeg): la página manda los fotogramas RGBA por un WebSocket local
+# (cs2stats/clipenc.py) y aquí se ponen en marcha, se cierran y se sirven los vídeos
+@app.get("/api/clip-enc/caps")
+def clip_enc_caps():
+    from cs2stats import clipenc
+    return jsonify(clipenc.caps(refresh=request.args.get("refresh") == "1"))
+
+
+@app.post("/api/clip-enc/start")
+def clip_enc_start():
+    from cs2stats import clipenc
+    try:
+        return jsonify(clipenc.start(request.get_json(silent=True) or {}))
+    except (ValueError, RuntimeError, OSError) as e:
+        return jsonify(ok=False, message=str(e)), 400
+
+
+@app.post("/api/clip-enc/<job_id>/finish")
+def clip_enc_finish(job_id):
+    from cs2stats import clipenc
+    try:
+        return jsonify(clipenc.finish(job_id))
+    except KeyError:
+        abort(404)
+    except (RuntimeError, OSError) as e:
+        return jsonify(ok=False, message=str(e)), 500
+
+
+@app.post("/api/clip-enc/<job_id>/cancel")
+def clip_enc_cancel(job_id):
+    from cs2stats import clipenc
+    clipenc.cancel(job_id)
+    return jsonify(ok=True)
+
+
+@app.get("/api/clip-enc/<job_id>/file")
+def clip_enc_file(job_id):
+    from flask import send_file
+    from cs2stats import clipenc
+    p = clipenc.file_path(job_id)
+    if not p:
+        abort(404)
+    name = request.args.get("dl")
+    return send_file(p, mimetype="video/mp4", conditional=True, max_age=0,
+                     as_attachment=bool(name), download_name=secure_filename(name or p.name) or p.name)
+
+
 # Opciones de la interfaz (claves «cs2fp.*» del localStorage: apariencia, clips, replay…). Se guardan
 # también aquí para que valgan igual en Chrome y en la app de escritorio (WebView2 tiene su propio almacén).
 UI_PREFIX, UI_MAX = "cs2fp.", 100_000
