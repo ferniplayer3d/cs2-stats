@@ -633,6 +633,7 @@ async function loadClips() {
   $("#clipsTag").textContent = `${clipData.items.length} momentos · ${clipMime().startsWith("video/mp4") ? "MP4" : "WebM"}`;
   if (!clipSel.size) clipData.items.slice(0, clipOpts.n).forEach(h => clipSel.add(clipKey(h)));
   renderClipsUI();
+  loadClips3D();
 }
 const clipKey = h => `${h.match_id}:${h.round}`;
 function renderClipsUI() {
@@ -717,6 +718,7 @@ function renderClipsUI() {
   $("#clTop").onclick = () => { clipSel = new Set(d.items.slice(0, 5).map(clipKey)); renderClipsUI(); };
   $("#clNone").onclick = () => { clipSel.clear(); renderClipsUI(); };
   $("#clMontage").onclick = () => startClipJob(d.items.filter(h => clipSel.has(clipKey(h))));
+  renderClips3D();
 }
 
 // Bloque «Codificación»: qué admite tu equipo a la resolución elegida, y el control deslizante de QP o Mbps
@@ -877,6 +879,130 @@ async function startClipJob(moments) {
   $("#csReveal").onclick = () => fetch("/api/clips/reveal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: res.savedName }) });
   studio.querySelector("video").onerror = e => { e.target.closest(".cs-stage").hidden = true; $("#csNoPrev").hidden = false; };
   toast(`Vídeo guardado: ${res.savedName}`, 5000);
+}
+
+// =====================================================================
+// Clips 3D: CS2 reproduce tu demo en el tick de la jugada (con su consola local, opción oficial
+// -netconport) y OBS graba la pantalla del juego. Solo con CS2 cerrado o en el menú.
+// =====================================================================
+const C3_KEY = "cs2fp.clip3d";
+const c3Opts = Object.assign({ hud: "full" }, (() => { try { return JSON.parse(localStorage.getItem(C3_KEY) || "{}"); } catch { return {}; } })());
+let c3Check = null, c3Poll = null;
+
+async function loadClips3D() {
+  const box = $("#clips3d"); if (!box) return;
+  try { c3Check = await api("/api/clip3d/check"); } catch { box.innerHTML = `<div class="empty">No se pudo comprobar OBS ni CS2.</div>`; return; }
+  renderClips3D();
+  if (c3Check.job && c3Check.job.state === "running") c3Watch();
+}
+
+function renderClips3D() {
+  const box = $("#clips3d"), c = c3Check, d = clipData;
+  if (!box || !c) return;
+  const ok = v => v ? `<span class="up">✓</span>` : `<span class="down">✗</span>`;
+  const o = c.obs, cs = c.cs2;
+  const obsTxt = !o.installed ? `${ok(false)} OBS Studio no está instalado (gratis en obsproject.com)`
+    : !o.ws_enabled ? `${ok(false)} OBS: activa <b>Herramientas → Configuración del servidor WebSocket → «Habilitar servidor WebSocket»</b> (una sola vez)`
+      : o.ok ? `${ok(true)} OBS ${esc(o.version || "")} conectado`
+        : o.running ? `${ok(false)} OBS abierto pero no responde${o.error ? ": " + esc(o.error) : ""}`
+          : `${ok(true)} OBS listo (la app lo abrirá al grabar)`;
+  const csTxt = !cs.installed ? `${ok(false)} no encuentro CS2`
+    : cs.in_match ? `${ok(false)} estás en una partida: graba cuando acabes`
+      : cs.console ? `${ok(true)} CS2 abierto y preparado`
+        : cs.running ? `${ok(false)} CS2 está abierto sin la consola para la app: ciérralo tú y la app lo abrirá preparado al grabar`
+          : `${ok(true)} CS2 cerrado (la app lo abrirá por Steam al grabar)`;
+  const ready = o.installed && o.ws_enabled && cs.installed && !cs.in_match && !(cs.running && !cs.console) && c.steam;
+  const items = (d?.items || []).filter(h => c.demos.includes(h.match_id));
+  const sel = items.filter(h => clipSel.has(clipKey(h)));
+  $("#c3Tag").textContent = `con CS2 y OBS · ${items.length} jugadas con demo`;
+  box.innerHTML = `
+    <div class="c3-check">
+      <div>${obsTxt}</div>
+      <div>${csTxt}</div>
+      <div>${ok(c.steam)} Steam ${c.steam ? "abierto" : "cerrado: ábrelo antes de grabar"}</div>
+      <div>${ok(c.ffmpeg)} ffmpeg ${c.ffmpeg ? "(une las jugadas en un MP4)" : "no encontrado: cada jugada queda como la guarda OBS"}</div>
+      <button type="button" class="linkbtn" id="c3Re">Volver a comprobar</button>
+    </div>
+    <div class="clip-opts">
+      <label class="clip-o"><span>Interfaz del juego</span><div class="seg" id="c3Hud">
+        <button data-v="full"${c3Opts.hud === "full" ? ' class="on"' : ""}>Completa</button>
+        <button data-v="killfeed"${c3Opts.hud === "killfeed" ? ' class="on"' : ""}>Solo bajas (killfeed)</button></div></label>
+    </div>
+    ${items.length ? `
+    <div class="clip-bar">
+      <div><b>${sel.length}</b> ${sel.length === 1 ? "jugada elegida" : "jugadas elegidas"} con demo <span class="muted">· se eligen en la lista de Clips 2D</span></div>
+      <div class="clip-actions"><button class="btn primary" id="c3Montage"${sel.length && ready ? "" : " disabled"}>${sel.length > 1 ? `Grabar montaje 3D (${sel.length})` : "Grabar clip 3D"}</button></div>
+    </div>
+    <div class="clip-list">${items.map(h => `<div class="clip-it c3-it">
+        <span class="clip-big ${h.type}">${esc(MOM_LABEL(h).replace(" DAÑO", ""))}</span>
+        <span class="clip-txt"><b>${esc(MAPS(h.map))} · ronda ${h.round}</b><small>${h.tags.map(esc).join(" · ")} · ${shortDate(h.played_at)}</small></span>
+        <button class="btn c3-one" data-k="${clipKey(h)}"${ready ? "" : " disabled"}>🎥 Grabar 3D</button></div>`).join("")}</div>`
+      : `<div class="empty">Ninguno de tus momentos tiene la demo en el disco (se guardan las 10 últimas).</div>`}
+    <p class="aim-note">La app abre CS2 por Steam con su consola local (opción oficial <code>-netconport</code>), carga la demo en el instante de la jugada, pone la cámara en ti y OBS graba en tiempo real con la escena «CS2 FerniPlayer» (se crea sola; tus escenas no se tocan).
+      No usa <code>-insecure</code>, no inyecta nada ni toca la memoria o los archivos de CS2. Mientras graba, no uses el ratón ni el teclado en CS2. El vídeo final va a tu carpeta de clips.</p>`;
+  $("#c3Re").onclick = () => { box.querySelector(".c3-check").style.opacity = .5; loadClips3D(); };
+  $("#c3Hud").onclick = e => { const b = e.target.closest("button"); if (!b) return; c3Opts.hud = b.dataset.v; try { localStorage.setItem(C3_KEY, JSON.stringify(c3Opts)); } catch { } renderClips3D(); };
+  box.querySelectorAll(".c3-one").forEach(b => b.onclick = () => startClip3D([items.find(h => clipKey(h) === b.dataset.k)]));
+  const mb = $("#c3Montage"); if (mb) mb.onclick = () => startClip3D(sel);
+}
+
+async function startClip3D(moments) {
+  const studio = $("#c3Studio");
+  studio.hidden = false;
+  studio.innerHTML = `<div class="cs-head"><h3>${moments.length > 1 ? `Montaje 3D de ${moments.length} jugadas` : `Clip 3D · ${esc(MAPS(moments[0].map))} ronda ${moments[0].round}`}</h3>
+      <button class="btn ghost" id="c3Cancel">Cancelar</button></div>
+    <div class="cs-prog"><i id="c3Fill"></i></div><div class="cs-status" id="c3Status">Calculando los instantes de cada jugada…</div>`;
+  studio.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "nearest" });
+  $("#c3Cancel").onclick = () => fetch("/api/clip3d/cancel", { method: "POST" });
+  let items;
+  try {   // mismos tramos que el clip 2D (unos segundos antes de tu primera baja hasta poco después de la última)
+    items = [];
+    for (const h of moments) {
+      const s = await clipSegment(h, () => { $("#c3Status").textContent = "Preparando la repetición de la partida…"; });
+      items.push({ match_id: h.match_id, round: h.round, t0: Math.round(s.t0), t1: Math.round(s.t1) });
+    }
+  } catch (e) { $("#c3Status").textContent = "No se pudo preparar: " + (e.message || e); return; }
+  const m0 = moments[0];
+  const name = moments.length > 1 ? `cs2-3d-mejores-momentos-${isoDay(new Date())}`
+    : `cs2-3d-${MAPS(m0.map).toLowerCase()}-ronda${m0.round}-${MOM_LABEL(m0).toLowerCase().replace(/\s+/g, "")}`;
+  const r = await fetch("/api/clip3d/start", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ items, name, hud: c3Opts.hud }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { $("#c3Status").textContent = j.message || "No se pudo empezar"; return; }
+  c3Watch();
+}
+
+function c3Watch() {
+  clearInterval(c3Poll);
+  const studio = $("#c3Studio");
+  if (studio.hidden || !$("#c3Status")) {
+    studio.hidden = false;
+    studio.innerHTML = `<div class="cs-head"><h3>Clip 3D</h3><button class="btn ghost" id="c3Cancel">Cancelar</button></div>
+      <div class="cs-prog"><i id="c3Fill"></i></div><div class="cs-status" id="c3Status">…</div>`;
+    $("#c3Cancel").onclick = () => fetch("/api/clip3d/cancel", { method: "POST" });
+  }
+  c3Poll = setInterval(async () => {
+    let s; try { s = await api("/api/clip3d/status"); } catch { return; }
+    if (!s || !s.state) return;
+    const f = $("#c3Fill"); if (f) f.style.width = (100 * (s.pct || 0)).toFixed(1) + "%";
+    const st = $("#c3Status"); if (st) st.textContent = s.error ? `${s.step}: ${s.error}` : s.step;
+    if (s.state === "running") return;
+    clearInterval(c3Poll);
+    if (s.state === "done") {
+      const mb = (s.size / 1048576).toFixed(1).replace(".", ",");
+      studio.innerHTML = `<div class="cs-head"><h3>¡Listo! <small class="muted">${s.seconds} s de trabajo · ${mb} MB</small></h3><button class="btn ghost" id="c3Close">Cerrar</button></div>
+        <div class="cs-stage h"><video src="/api/clips/file?name=${encodeURIComponent(s.name)}" controls muted playsinline></video></div>
+        <p class="aim-note" id="c3NoPrev" hidden>Este vídeo no se puede ver aquí, pero VLC sí: ábrelo desde la carpeta.</p>
+        <div class="cs-done"><button class="btn primary" id="c3Reveal">📂 Mostrar en la carpeta</button><span class="muted">Guardado en ${esc(s.path)}</span></div>`;
+      $("#c3Close").onclick = () => { studio.hidden = true; };
+      $("#c3Reveal").onclick = () => fetch("/api/clips/reveal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: s.name }) });
+      studio.querySelector("video").onerror = e => { e.target.closest(".cs-stage").hidden = true; $("#c3NoPrev").hidden = false; };
+      toast(`Vídeo 3D guardado: ${s.name}`, 5000);
+    } else {
+      const c = $("#c3Cancel"); if (c) { c.textContent = "Cerrar"; c.onclick = () => { studio.hidden = true; }; }
+    }
+    loadClips3D();
+  }, 700);
 }
 
 // ---------------------------------------------------------------- arranque

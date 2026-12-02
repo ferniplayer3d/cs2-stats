@@ -143,7 +143,7 @@ def choose_dir():
     return set_clips_dir(out) if out else None
 
 
-VIDEO_EXT = (".mp4", ".webm")
+VIDEO_EXT = (".mp4", ".webm", ".mkv")
 
 
 def safe_name(name):

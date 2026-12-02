@@ -199,16 +199,9 @@ window.cs2Look = (() => {
   </details>
 
   <details class="card fold" data-key="clips-3d" id="clips-3d" open>
-    <summary><h2>Clips 3D <small class="tag">con CS2 y OBS · próximamente</small></h2></summary>
-    <div class="clip3d">
-      <p>Aquí podrás grabar tus jugadas tal como se ven en el juego: la app abrirá la demo en CS2 en el instante de la jugada, pondrá la cámara en tu jugador y OBS grabará el vídeo.</p>
-      <ul>
-        <li>Necesitará OBS Studio instalado, con su conexión para programas (WebSocket) activada.</li>
-        <li>Se hará con CS2 cerrado o sin jugar: solo reproduce demos y no toca la memoria del juego.</li>
-        <li>Es más lento que el 2D: cada jugada se graba en tiempo real dentro del juego.</li>
-      </ul>
-      <p class="muted">Primero probamos los clips 2D; si te gustan, seguimos con esta parte.</p>
-    </div>
+    <summary><h2>Clips 3D <small class="tag" id="c3Tag">con CS2 y OBS</small></h2></summary>
+    <div id="c3Studio" class="clip-studio" hidden></div>
+    <div id="clips3d"><div class="empty">Comprobando OBS y CS2…</div></div>
   </details>
 </main>
 

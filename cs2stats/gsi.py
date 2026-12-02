@@ -152,7 +152,18 @@ def _save_round(r, winner, my_side):
               "id=?", (_state["match_id"],))
 
 
+_ignore = {"until": 0.0}
+
+
+def ignore_until(t):
+    """Mientras se graba un clip 3D, CS2 reproduce tu demo y manda datos en vivo: no son una partida."""
+    _ignore["until"] = max(_ignore["until"], t)
+
+
 def handle(payload):
+    import time
+    if time.time() < _ignore["until"]:
+        return
     live["last"] = _now()
     live["payload"] = payload
     if not live["connected_at"]:

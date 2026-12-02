@@ -742,7 +742,7 @@ def clips_file():
     p = clipenc.clip_file(request.args.get("name", ""))
     if not p:
         abort(404)
-    return send_file(p, mimetype="video/webm" if p.suffix.lower() == ".webm" else "video/mp4", conditional=True, max_age=0)
+    return send_file(p, mimetype={".webm": "video/webm", ".mkv": "video/x-matroska"}.get(p.suffix.lower(), "video/mp4"), conditional=True, max_age=0)
 
 
 @app.post("/api/clips/save")
@@ -752,6 +752,39 @@ def clips_save():
         return jsonify(clipenc.save_upload(request.args.get("name"), request.stream, request.content_length or 0))
     except OSError as e:
         return jsonify(ok=False, message=str(e)), 500
+
+
+# Clips 3D: CS2 reproduce la demo (consola local, -netconport) y OBS graba
+@app.get("/api/clip3d/check")
+def clip3d_check():
+    from cs2stats import clip3d
+    return jsonify(clip3d.check())
+
+
+@app.get("/api/clip3d/status")
+def clip3d_status():
+    from cs2stats import clip3d
+    return jsonify(clip3d.status() or {})
+
+
+@app.post("/api/clip3d/start")
+def clip3d_start():
+    from cs2stats import clip3d
+    b = request.get_json(silent=True) or {}
+    try:
+        items = [{"match_id": int(x["match_id"]), "round": int(x.get("round") or 0),
+                  "t0": int(x["t0"]), "t1": int(x["t1"])} for x in b.get("items") or []]
+        return jsonify(clip3d.start(items, b.get("name") or "cs2-3d", {"hud": b.get("hud"), "pre": 1}))
+    except (KeyError, TypeError, ValueError) as e:
+        return jsonify(ok=False, message=f"Datos no válidos: {e}"), 400
+    except RuntimeError as e:
+        return jsonify(ok=False, message=str(e)), 409
+
+
+@app.post("/api/clip3d/cancel")
+def clip3d_cancel():
+    from cs2stats import clip3d
+    return jsonify(clip3d.cancel() or {})
 
 
 @app.post("/api/clip-enc/start")
