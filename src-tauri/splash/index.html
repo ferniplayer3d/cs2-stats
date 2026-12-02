@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>CS2 FerniPlayer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #100b1a; color: #e2beff;
+    font: 15px "Segoe UI", system-ui, sans-serif; overflow: hidden; user-select: none; }
+  .box { position: fixed; inset: 0; display: grid; place-content: center; gap: 22px; text-align: center; }
+  .ring { width: 64px; height: 64px; margin: 0 auto; border-radius: 50%;
+    border: 4px solid rgba(180, 77, 255, .18); border-top-color: #b44dff;
+    box-shadow: 0 0 24px rgba(180, 77, 255, .35); animation: g 0.9s linear infinite; }
+  h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: .5px; text-shadow: 0 0 12px #b44dff; }
+  #msg { min-height: 1.4em; color: #9c86b8; }
+  #msg.err { color: #ff7a8a; white-space: pre-line; }
+  @keyframes g { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .ring { animation-duration: 3s; } }
+</style>
+</head>
+<body>
+  <div class="box">
+    <div class="ring" id="ring"></div>
+    <h1>CS2 FerniPlayer</h1>
+    <div id="msg">Arrancando el servidor…</div>
+  </div>
+</body>
+</html>
