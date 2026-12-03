@@ -1,12 +1,14 @@
 """Clips 3D: tus jugadas tal como se ven en el juego, grabadas con OBS.
 
 Cómo funciona (y por qué es seguro para VAC):
-- CS2 se abre por Steam con la opción oficial `-netconport`, que deja mandar comandos de consola por
-  una conexión local (127.0.0.1). No se usa `-insecure`, no se inyecta nada y no se toca la memoria ni
-  los archivos del juego. Los comandos son los mismos que escribirías en la consola para ver una demo:
-  `playdemo`, `demo_gototick`, `demo_pause`/`demo_resume` y `spec_player`.
-- Solo con CS2 cerrado (la app lo abre preparado) o abierto por la propia app. Si estás en una partida,
-  no hace nada. Nunca cierra CS2 a la fuerza.
+- CS2 se abre por Steam en su modo oficial de herramientas (`-tools`, DLC gratuito «Workshop Tools»),
+  que escucha a VConsole, la consola de Valve, en el puerto 29000. La app habla ese mismo protocolo
+  para mandar los comandos que escribirías tú en la consola para ver una demo: `playdemo`,
+  `demo_gototick`, `demo_pause`/`demo_resume` y `spec_player`. No se inyecta nada y no se toca la
+  memoria ni los archivos del juego. (`-netconport` ya no existe en CS2: se comprobó el 3 dic 2026.)
+- En modo herramientas CS2 no deja jugar partidas oficiales, así que al acabar la app lo cierra con el
+  comando `quit` (salida normal del juego) si lo abrió ella. Si estás en una partida, no hace nada.
+  Nunca cierra CS2 a la fuerza.
 - OBS graba por su conexión para programas (obs-websocket, ya incluido en OBS 28 o superior).
   La contraseña se lee del archivo de configuración de OBS de este PC y no sale de él.
 """
@@ -25,17 +27,17 @@ from pathlib import Path
 
 from . import clipenc, config, db, gsi, procs
 
-NETCON_PORT = 29021            # puerto local de la consola de CS2 (solo 127.0.0.1)
+VCON_PORT = 29000              # VConsole: CS2 lo abre solo en modo herramientas (-tools)
 TICKRATE = 64
 SCENE = "CS2 FerniPlayer"      # escena de OBS que la app crea (si no existe) con la captura de CS2
 CS2_WINDOW = "Counter-Strike 2:SDL_app:cs2.exe"
-STEAM_OFFSET = 76561197960265728
 NO_WINDOW = 0x08000000
 LOG = config.DATA_DIR / "clips" / "clip3d.log"
 
 _job = None
 _job_lock = threading.Lock()
-_launched_cs2 = False          # CS2 lo abrió esta app (con la consola local activada)
+_launched_cs2 = False          # CS2 lo abrió esta app (en modo herramientas)
+_launched_size = None          # tamaño pedido al abrirlo (Windows no deja la ventana mayor que el monitor)
 
 
 def _log(*a):
@@ -176,34 +178,78 @@ def obs_connect(timeout=5):
     return Obs(cfg["port"], cfg["password"] if cfg["auth"] else "", timeout)
 
 
+# calidad elegida en la app → tamaño de la ventana de CS2 y del lienzo de OBS
+RESOLUTIONS = {"720": (1280, 720), "1080": (1920, 1080), "2160": (3840, 2160)}
+CAPTURE = "CS2 (ventana)"
+AUDIO = "CS2 (sonido)"
+
+
+def fit_capture(obs):
+    """Ajusta la captura de CS2 a todo el lienzo actual de OBS (tras cambiar su resolución)."""
+    item_id = obs.call("GetSceneItemId", {"sceneName": SCENE, "sourceName": CAPTURE})["sceneItemId"]
+    v = obs.call("GetVideoSettings")
+    obs.call("SetSceneItemTransform", {"sceneName": SCENE, "sceneItemId": item_id, "sceneItemTransform": {
+        "positionX": 0, "positionY": 0, "alignment": 5, "boundsType": "OBS_BOUNDS_SCALE_INNER",
+        "boundsAlignment": 0, "boundsWidth": v["baseWidth"], "boundsHeight": v["baseHeight"]}})
+
+
 def ensure_scene(obs):
-    """La escena «CS2 FerniPlayer» con la captura del juego (se crea una vez; tu escena normal no se toca)."""
+    """La escena «CS2 FerniPlayer» con la captura de la ventana de CS2 (tu escena normal no se toca).
+
+    Captura de ventana con Windows Graphics Capture (method 2), no la captura de juego: esa inyecta un
+    hook en CS2 y en modo herramientas tardaba en engancharse (salían ~25 s en negro, 3 dic 2026).
+    La de Windows no toca CS2 y graba aunque la ventana no tenga el foco. Se ajusta al tamaño del vídeo."""
+    created = False
     scenes = {s["sceneName"] for s in obs.call("GetSceneList").get("scenes", [])}
     if SCENE not in scenes:
         obs.call("CreateScene", {"sceneName": SCENE})
-        obs.call("CreateInput", {"sceneName": SCENE, "inputName": "CS2 (juego)", "inputKind": "game_capture",
-                                 "inputSettings": {"capture_mode": "window", "window": CS2_WINDOW,
-                                                   "priority": 2, "capture_cursor": False},
+        created = True
+    items = obs.call("GetSceneItemList", {"sceneName": SCENE}).get("sceneItems", [])
+    for it in items:   # la captura de juego de versiones anteriores de la app
+        if it.get("sourceName") == "CS2 (juego)":
+            obs.call("RemoveInput", {"inputName": "CS2 (juego)"}, ok_codes=(100, 600))
+    item = next((it for it in items if it.get("sourceName") == CAPTURE), None)
+    if item:
+        item_id = item["sceneItemId"]
+    else:
+        r = obs.call("CreateInput", {"sceneName": SCENE, "inputName": CAPTURE, "inputKind": "window_capture",
+                                     "inputSettings": {"window": CS2_WINDOW, "method": 2, "priority": 1,
+                                                       "cursor": False, "client_area": True},
+                                     "sceneItemEnabled": True}, ok_codes=(100, 601))
+        item_id = r.get("sceneItemId") or obs.call("GetSceneItemId", {"sceneName": SCENE,
+                                                                      "sourceName": CAPTURE})["sceneItemId"]
+        created = True
+    # el sonido de CS2: captura de audio de aplicación solo de cs2.exe (OBS 28+). Sin ella el clip solo
+    # llevaba las fuentes de audio globales de OBS (3 dic 2026)
+    if not any(it.get("sourceName") == AUDIO for it in items):
+        obs.call("CreateInput", {"sceneName": SCENE, "inputName": AUDIO, "inputKind": "wasapi_process_output_capture",
+                                 "inputSettings": {"window": CS2_WINDOW, "priority": 2},
                                  "sceneItemEnabled": True}, ok_codes=(100, 601))
-        return True
-    return False
+        created = True
+    fit_capture(obs)
+    return created
 
 
-# ================================================================ CS2 (consola local por -netconport)
-class NetCon:
-    def __init__(self, port=NETCON_PORT, timeout=3):
+# ================================================================ CS2 (VConsole, puerto 29000)
+class VCon:
+    """Cliente del protocolo de VConsole. Cada mensaje: tipo (4 letras), versión (2 bytes),
+    longitud total (4 bytes, big-endian, cabecera incluida) y canal (2 bytes). CS2 manda lo que sale en
+    su consola como mensajes PRNT (texto desde el byte 28 del contenido) y recibe comandos como CMND."""
+
+    def __init__(self, port=VCON_PORT, timeout=3):
         self.s = socket.create_connection(("127.0.0.1", port), timeout=timeout)
         self.s.settimeout(0.5)
         self.lines = []
+        self.base = 0      # líneas ya descartadas (las marcas cuentan desde la conexión)
         self.lock = threading.Lock()
         self.alive = True
-        threading.Thread(target=self._reader, daemon=True, name="cs2-netcon").start()
+        threading.Thread(target=self._reader, daemon=True, name="cs2-vconsole").start()
 
     def _reader(self):
         buf = b""
         while self.alive:
             try:
-                c = self.s.recv(65536)
+                c = self.s.recv(1 << 20)
             except socket.timeout:
                 continue
             except OSError:
@@ -211,27 +257,41 @@ class NetCon:
             if not c:
                 break
             buf += c
-            *done, buf = buf.split(b"\n")
-            with self.lock:
-                for ln in done:
-                    t = ln.decode("utf-8", "replace").strip()
-                    if t:
-                        self.lines.append(t)
-                del self.lines[:-2000]
+            new = []
+            while len(buf) >= 12:
+                n = struct.unpack(">I", buf[6:10])[0]
+                if n < 12:          # mensaje roto: se descarta lo recibido
+                    buf = b""
+                    break
+                if len(buf) < n:
+                    break
+                typ, body, buf = buf[:4], buf[12:n], buf[n:]
+                if typ == b"PRNT" and len(body) > 28:
+                    for t in body[28:].split(b"\0")[0].decode("utf-8", "replace").splitlines():
+                        if t.strip():
+                            new.append(t.strip())
+            if new:
+                with self.lock:
+                    self.lines.extend(new)
+                    extra = len(self.lines) - 3000   # al conectar, CS2 manda todo su historial
+                    if extra > 0:
+                        del self.lines[:extra]
+                        self.base += extra
         self.alive = False
 
     def send(self, *cmds):
         for c in cmds:
             _log("cs2>", c)
-            self.s.sendall((c + "\n").encode("utf-8"))
+            p = c.encode("utf-8") + b"\0"
+            self.s.sendall(b"CMND\x00\xd4" + struct.pack(">IH", len(p) + 12, 0) + p)
 
     def mark(self):
         with self.lock:
-            return len(self.lines)
+            return self.base + len(self.lines)
 
     def since(self, i):
         with self.lock:
-            return self.lines[i:]
+            return self.lines[max(0, i - self.base):]
 
     def sync(self, timeout=10):
         """Espera a que CS2 procese lo enviado (responde a un «echo» cuando ejecuta su cola de comandos)."""
@@ -256,9 +316,9 @@ class NetCon:
 
 
 def _port_open(port):
+    """Sin conectarse: VConsole solo admite un cliente y una conexión de prueba cortaría la de la grabación."""
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.4):
-            return True
+        return procs.tcp_listening(port)
     except OSError:
         return False
 
@@ -294,9 +354,8 @@ def check():
     obs_running = "obs64.exe" in names
     out = {"obs": {"installed": bool(od), "running": obs_running, "ws_enabled": bool(cfg and cfg["enabled"]),
                    "port": cfg["port"] if cfg else 4455, "ok": False, "error": None, "version": None},
-           # la consola solo puede estar abierta si CS2 lo está (probar un puerto cerrado tarda ~0,4 s en Windows)
-           "cs2": {"installed": bool(cs2_exe()), "running": "cs2.exe" in names,
-                   "console": "cs2.exe" in names and _port_open(NETCON_PORT), "in_match": in_match()},
+                      "cs2": {"installed": bool(cs2_exe()), "running": "cs2.exe" in names,
+                   "console": "cs2.exe" in names and _port_open(VCON_PORT), "in_match": in_match()},
            "steam": "steam.exe" in names,
            "ffmpeg": bool(clipenc.ffmpeg_path()),
            "demos": [r["id"] for r in db.q("SELECT id, demo_file FROM matches WHERE demo_file IS NOT NULL")
@@ -371,46 +430,205 @@ def _open_obs():
             _sleep(1)
 
 
-def _open_cs2():
-    """Conecta con la consola local de CS2; si CS2 está cerrado, lo abre por Steam preparado para ello."""
-    global _launched_cs2
-    if _port_open(NETCON_PORT):
-        return NetCon()
+def _launch_cs2(sp, size, tries=3, wait=25):
+    """Pide a Steam que abra CS2 en modo herramientas y espera a que aparezca el proceso.
+
+    La descarga automática de demos usa un ayudante que ante Steam cuenta como CS2 (AppID 730): si
+    coincide con la petición, Steam la rechaza («AppError_16», visto el 3 dic 2026). Por eso se toma su
+    candado mientras se abre (con CS2 en marcha ya no lo lanza) y, si aun así falla, se reintenta."""
+    from . import autodemo
+    got = autodemo._lock.acquire(timeout=100)   # su ayudante tarda como mucho 90 s
+    try:
+        for n in range(tries):
+            # -noassetbrowser: opción oficial para que no se abra el Asset Browser de las herramientas.
+            # -w/-h: tamaño de la ventana del juego (CS2 la crea a ese tamaño exacto; comprobado)
+            subprocess.Popen([str(sp / "steam.exe"), "-applaunch", "730", "-tools", "-noassetbrowser", "-novid",
+                              "-w", str(size[0]), "-h", str(size[1])],
+                             creationflags=0x00000008 | 0x00000200)
+            t = time.time()
+            while time.time() - t < wait:
+                if procs.is_running("cs2.exe"):
+                    return
+                _sleep(1)
+            _log("Steam no abrió CS2, intento", n + 1)
+        raise RuntimeError("Steam no abrió CS2. Si mostró un aviso, acéptalo y vuelve a pulsar.")
+    finally:
+        if got:
+            autodemo._lock.release()
+
+
+def cs2_window_size():
+    """Tamaño (sin bordes) de la ventana del juego de CS2, o None. Solo lee datos de la ventana."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    h = u.FindWindowW("SDL_app", "Counter-Strike 2")
+    if not h:
+        return None
+    r = wintypes.RECT()
+    u.GetClientRect(h, ctypes.byref(r))
+    return (r.right, r.bottom)
+
+
+def _quit_cs2(nc, timeout=20):
+    """Sale de CS2 con «quit». La conexión debe seguir abierta hasta que CS2 lo procese."""
+    nc.send("quit")
+    t = time.time()
+    while nc.alive and time.time() - t < timeout:
+        time.sleep(0.2)
+    nc.close()
+    t = time.time()
+    while procs.is_running("cs2.exe") and time.time() - t < 60:
+        time.sleep(1)   # sin _sleep: esto también se usa al cancelar
+
+
+def _connect_when_ready(timeout=150):
+    """Espera a que CS2 conteste por VConsole con UNA conexión que se mantiene abierta.
+
+    Mientras el juego carga, el puerto ya está abierto pero CS2 tarda en contestar. Abrir y cerrar la
+    conexión una y otra vez en ese rato tumbó CS2 con «FATAL ERROR: Cannot recover from failed socket
+    shutdown» (3 dic 2026); por eso solo se reconecta si es CS2 quien la cierra."""
+    t = time.time()
+    nc = None
+    while time.time() - t < timeout:
+        _check_cancel()
+        if not procs.is_running("cs2.exe"):
+            raise RuntimeError("CS2 se cerró mientras cargaba")
+        if nc is None or not nc.alive:
+            if nc is not None:
+                _sleep(3)   # CS2 cortó: se le da un respiro antes de volver a conectar
+            try:
+                nc = VCon()
+            except OSError:
+                nc = None
+                _sleep(2)
+                continue
+        try:
+            if nc.sync(5):
+                _log("CS2 responde por VConsole tras", round(time.time() - t), "s")
+                return nc
+        except RuntimeError:   # CS2 cerró la conexión
+            pass
+    raise RuntimeError("CS2 abrió VConsole pero no responde (¿tiene un aviso abierto?)")
+
+
+def _open_cs2(size):
+    """Conecta con VConsole de CS2; si CS2 está cerrado, lo abre por Steam en modo herramientas con la
+    ventana del juego al tamaño de la calidad elegida."""
+    global _launched_cs2, _launched_size
+    if _port_open(VCON_PORT):
+        nc = _connect_when_ready(30)
+        cur = cs2_window_size()
+        if not _launched_cs2 or _launched_size == size:
+            if cur != size and not _launched_cs2:
+                _log("CS2 ya estaba abierto a", cur, "y no lo abrió la app: se graba a ese tamaño")
+            return nc
+        # lo abrió la app a otro tamaño: se cierra con normalidad y se vuelve a abrir
+        _set(step=f"Reabriendo CS2 a {size[0]}×{size[1]}…")
+        _quit_cs2(nc)
+        _launched_cs2 = False
     if procs.is_running("cs2.exe"):
-        raise RuntimeError("CS2 ya está abierto sin la consola para la app. Ciérralo tú y vuelve a pulsar: "
-                           "la app lo abrirá preparado (no lo cierro yo).")
+        raise RuntimeError("CS2 ya está abierto en modo normal. Ciérralo tú y vuelve a pulsar: "
+                           "la app lo abrirá en modo herramientas (no lo cierro yo).")
     sp = config.steam_path()
     if not sp or not (sp / "steam.exe").is_file():
         raise RuntimeError("No encuentro Steam")
-    _set(step="Abriendo CS2 (tarda un poco la primera vez)…")
-    subprocess.Popen([str(sp / "steam.exe"), "-applaunch", "730", "-netconport", str(NETCON_PORT), "-novid"],
-                     creationflags=0x00000008 | 0x00000200)
-    _launched_cs2 = True
+    _set(step="Abriendo CS2 en modo herramientas (tarda un poco)…")
+    _launch_cs2(sp, size)
+    _launched_cs2, _launched_size = True, size
     t = time.time()
-    while not _port_open(NETCON_PORT):
-        if time.time() - t > 180:
-            raise RuntimeError("CS2 no abrió su consola local. Si Steam mostró un aviso sobre las opciones de "
-                               "lanzamiento, acéptalo y vuelve a pulsar.")
+    while not _port_open(VCON_PORT):
+        if not procs.is_running("cs2.exe"):
+            raise RuntimeError("CS2 se cerró al abrirse en modo herramientas")
+        if time.time() - t > 150:
+            raise RuntimeError("CS2 no abrió VConsole. ¿Está instalado el DLC gratuito «Counter-Strike 2 "
+                               "Workshop Tools»? (Steam → CS2 → Propiedades → DLC). Si CS2 muestra un aviso "
+                               "de archivos que faltan, es eso.")
         _sleep(1)
-    _sleep(8)   # que termine de cargar el menú
-    return NetCon()
+    nc = _connect_when_ready()
+    _sleep(3)
+    cur = cs2_window_size()
+    if cur != size:   # p. ej. 4K en un monitor de 1080p: OBS lo amplía al tamaño del vídeo
+        _log("ventana de CS2 a", cur, "en vez de", size, "(no cabe en el monitor)")
+    return nc
 
 
-def _wait_demo_loaded(nc, timeout=150):
-    """Tras «playdemo»: espera a que el mapa cargue (la consola vuelve a responder) y detecta errores."""
-    i0 = nc.mark()
+def _cvar(nc, name):
+    """Valor actual de un ajuste de la consola de CS2 (o None si no responde)."""
+    i = nc.mark()
+    nc.send(name)
+    nc.sync(5)
+    for ln in nc.since(i):
+        if ln.startswith(name + " = "):
+            return ln.split(" = ", 1)[1].split()[0]
+    return None
+
+
+_DEMO_ERRORS = ("couldn't open", "could not open", "failed to open", "unable to open", "bad demo",
+                "invalid demo", "fatal error")
+
+
+def _demo_error(lines):
+    """Solo cuenta si habla de la demo o es un error fatal (CS2 escribe otros «couldn't open» sin
+    importancia, como el de ServerConfig.vdf al cerrar el mapa del modo herramientas)."""
+    def bad_line(ln):
+        lo = ln.lower()
+        return "fatal error" in lo or (any(x in lo for x in _DEMO_ERRORS) and ("demo" in lo or ".dem" in lo))
+    bad = [ln for ln in lines if bad_line(ln)]
+    return bad[0] if bad else None
+
+
+def _wait_demo_loaded(nc, i0, timeout=150):
+    """Tras «playdemo»: espera a «Host activate: Playing Demo», que CS2 escribe solo cuando la demo ha
+    terminado de cargar, y unos segundos más. Saltar de tick durante la carga tumba CS2 con
+    «FATAL ERROR: CopyNewEntity» (comprobado el 3 dic 2026); con la demo cargada el salto va bien.
+    No sirve «GAME_UI_STATE_INGAME»: puede quedar de una demo anterior y llegar antes de tiempo."""
     t = time.time()
-    _sleep(2)
     while time.time() - t < timeout:
         _check_cancel()
-        bad = [ln for ln in nc.since(i0) if any(x in ln.lower() for x in
-               ("couldn't open", "could not open", "failed to open", "unable to open", "bad demo", "invalid demo"))]
+        if not nc.alive:
+            raise RuntimeError("Se cerró la conexión con CS2")
+        lines = nc.since(i0)
+        bad = _demo_error(lines)
         if bad:
-            raise RuntimeError("CS2 no pudo abrir la demo: " + bad[0])
-        if nc.sync(timeout=5):
-            _sleep(4)   # texturas y jugadores
+            raise RuntimeError("CS2 no pudo abrir la demo: " + bad)
+        if any(ln.startswith("Host activate: Playing Demo") for ln in lines):
+            _log("demo cargada tras", round(time.time() - t, 1), "s")
+            nc.send("demo_pause")
+            nc.sync(15)
+            _sleep(8)   # texturas, jugadores y el primer paquete completo
+            bad = _demo_error(nc.since(i0))
+            if bad or not nc.alive:
+                raise RuntimeError("CS2 falló al cargar la demo: " + (bad or "se cerró"))
             return
+        _sleep(0.3)
     raise RuntimeError("La demo tardó demasiado en cargar")
+
+
+class _KeepPieces(RuntimeError):
+    """Error tras el que hay que conservar las grabaciones de OBS."""
+
+
+def _wait_obs_file(obs, path, timeout=60):
+    """Tras «StopRecord»: espera a que OBS cierre la grabación (escribe el índice del MP4 al final, y con
+    grabaciones grandes tarda: con 250 MB ffmpeg leyó el archivo a medias el 3 dic 2026) y a que el
+    archivo deje de crecer."""
+    t = time.time()
+    while obs.call("GetRecordStatus").get("outputActive"):
+        if time.time() - t > timeout:
+            raise RuntimeError("OBS no terminó de guardar la grabación")
+        time.sleep(0.2)
+    last, stable = -1, 0
+    while stable < 3:   # mismo tamaño durante 3 lecturas seguidas (~0,75 s)
+        if time.time() - t > timeout:
+            raise RuntimeError("OBS no terminó de guardar la grabación")
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = -1
+        stable = stable + 1 if size == last and size > 0 else 0
+        last = size
+        time.sleep(0.25)
 
 
 def _finalize(pieces, name):
@@ -419,18 +637,14 @@ def _finalize(pieces, name):
     folder = clipenc.clips_dir()
     folder.mkdir(parents=True, exist_ok=True)
     dest = clipenc.unique_path(folder, name + ".mp4")
-    for p in pieces:   # OBS puede tardar un instante en soltar el archivo
-        for _ in range(50):
-            try:
-                with open(p, "ab"):
-                    break
-            except OSError:
-                time.sleep(0.2)
     if ff:
         lst = config.DATA_DIR / "clips" / f"concat-{uuid.uuid4().hex[:8]}.txt"
         lst.write_text("".join(f"file '{Path(p).as_posix()}'\n" for p in pieces), encoding="utf-8")
         args = [ff, "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst),
-                "-c", "copy", "-movflags", "+faststart", str(dest)]
+                # vídeo tal cual; el audio se normaliza a -16 LUFS (estándar para vídeos): el sonido de CS2
+                # llegaba muy bajo (-55 dB de media) con el volumen del juego del usuario (3 dic 2026)
+                "-c:v", "copy", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "48000",
+                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dest)]
         r = subprocess.run(args, capture_output=True, timeout=600, creationflags=NO_WINDOW)
         lst.unlink(missing_ok=True)
         if r.returncode == 0 and dest.is_file() and dest.stat().st_size > 0:
@@ -439,6 +653,8 @@ def _finalize(pieces, name):
             return dest
         _log("ffmpeg:", r.stderr.decode("utf-8", "replace")[-800:])
         dest.unlink(missing_ok=True)
+        # no se mueve ni se borra la grabación de OBS: puede ser lo único que quede de la jugada
+        raise _KeepPieces("No se pudo pasar a MP4. La grabación de OBS sigue en " + str(Path(pieces[0]).parent))
     if len(pieces) == 1:   # sin ffmpeg: se mueve tal cual (puede ser .mkv)
         src = Path(pieces[0])
         dest = clipenc.unique_path(folder, name + src.suffix)
@@ -447,11 +663,55 @@ def _finalize(pieces, name):
     raise RuntimeError("No se pudieron unir las grabaciones (falta ffmpeg)")
 
 
+def _obs_prepare(obs, size):
+    """Ajustes temporales de OBS para el clip (se deshacen en _obs_restore):
+    - el lienzo y la salida de vídeo al tamaño de la calidad elegida (si OBS no está emitiendo ni grabando);
+    - micrófonos y audio del escritorio silenciados: el clip lleva solo el sonido de CS2 (su propia
+      captura de audio de aplicación en la escena de la app). Tus fuentes no se borran ni se cambian."""
+    st = {"video": None, "muted": []}
+    v = obs.call("GetVideoSettings")
+    if (v["baseWidth"], v["baseHeight"], v["outputWidth"], v["outputHeight"]) != (*size, *size):
+        try:
+            obs.call("SetVideoSettings", {"baseWidth": size[0], "baseHeight": size[1],
+                                          "outputWidth": size[0], "outputHeight": size[1]})
+            st["video"] = {k: v[k] for k in ("baseWidth", "baseHeight", "outputWidth", "outputHeight")}
+            _log("OBS a", size, "antes", st["video"])
+        except ObsError as e:   # p. ej. si estás emitiendo: se graba al tamaño que tenga OBS
+            _log("no se pudo cambiar la resolución de OBS:", e)
+    for name in (obs.call("GetSpecialInputs") or {}).values():
+        if name and not obs.call("GetInputMute", {"inputName": name}).get("inputMuted"):
+            obs.call("SetInputMute", {"inputName": name, "inputMuted": True})
+            st["muted"].append(name)
+    if st["muted"]:
+        _log("silenciado en OBS mientras graba:", st["muted"])
+    return st
+
+
+def _obs_restore(obs, st):
+    for name in st.get("muted") or []:
+        try:
+            obs.call("SetInputMute", {"inputName": name, "inputMuted": False})
+        except ObsError as e:
+            _log("no se pudo reactivar", name, e)
+    if st.get("video"):
+        t = time.time()   # OBS solo cambia la resolución sin salidas activas
+        while obs.call("GetRecordStatus").get("outputActive") and time.time() - t < 60:
+            time.sleep(0.2)
+        try:
+            obs.call("SetVideoSettings", st["video"])
+        except ObsError as e:
+            _log("no se pudo devolver la resolución de OBS:", e)
+
+
 def _run(items, opts):
+    global _launched_cs2
     obs = nc = None
     prev_scene = None
     pieces = []
     hud_set = False
+    restore = {}       # ajustes de CS2 cambiados para grabar → su valor anterior
+    obs_state = None   # ajustes de OBS cambiados para grabar
+    size = RESOLUTIONS.get(str(opts.get("q")), RESOLUTIONS["1080"])
     t_start = time.time()
     try:
         gsi.ignore_until(time.time() + 60)
@@ -459,10 +719,12 @@ def _run(items, opts):
         if obs.call("GetRecordStatus").get("outputActive"):
             raise RuntimeError("OBS ya está grabando. Para esa grabación y vuelve a pulsar.")
         _check_cancel()
-        nc = _open_cs2()
+        nc = _open_cs2(size)
         _set(step="Preparando OBS…")
         if ensure_scene(obs):
             _log("escena creada")
+        obs_state = _obs_prepare(obs, size)
+        fit_capture(obs)
         cur = obs.call("GetCurrentProgramScene")
         prev_scene = cur.get("currentProgramSceneName") or cur.get("sceneName")
         if prev_scene != SCENE:
@@ -474,9 +736,19 @@ def _run(items, opts):
             if not m or not m["demo_file"] or not Path(m["demo_file"]).exists():
                 raise RuntimeError(f"La demo de la partida {it['match_id']} ya no está en el disco")
             if loaded != m["demo_file"]:
+                # antes de playdemo: CS2 lee demo_ui_mode al empezar la demo (puesto después, la barra de
+                # control salía en el vídeo con el ratón encima de la ventana, 3 dic 2026). Además, que
+                # CS2 dibuje y suene aunque su ventana no tenga el foco (si no, la captura podía quedarse
+                # congelada ~25 s y el clip salía mudo)
+                for cv, val, default in (("demo_ui_mode", "0", "2"), ("r_always_render_all_windows", "1", "false"),
+                                        ("snd_mute_losefocus", "0", "true")):
+                    if cv not in restore:
+                        restore[cv] = _cvar(nc, cv) or default
+                        nc.send(f"{cv} {val}")
                 _set(step=f"Jugada {i + 1} de {len(items)}: abriendo la demo en CS2…")
-                nc.send("demo_pause", f'playdemo "{Path(m["demo_file"])}"')
-                _wait_demo_loaded(nc)
+                i0 = nc.mark()
+                nc.send(f'playdemo "{Path(m["demo_file"])}"')
+                _wait_demo_loaded(nc, i0)
                 loaded = m["demo_file"]
                 if opts.get("hud") == "killfeed":
                     nc.send("cl_draw_only_deathnotices 1")
@@ -484,16 +756,15 @@ def _run(items, opts):
             t0, t1 = int(it["t0"]), int(it["t1"])
             pre = int(opts.get("pre", 1) * TICKRATE)
             _set(step=f"Jugada {i + 1} de {len(items)}: buscando la ronda {it.get('round', '')}…")
+            i0 = nc.mark()
             nc.send("demo_pause", f"demo_gototick {max(0, t0 - pre)}")
             nc.sync(15)
             _sleep(2.5)
-            acc = int(m["my_steamid"]) - STEAM_OFFSET if m["my_steamid"] else None
-            look = []
-            if acc:
-                look.append(f"spec_lock_to_accountid {acc}")
-            if m["my_name"]:
-                look.append(f'spec_player "{m["my_name"]}"')
-            nc.send(*look)
+            bad = _demo_error(nc.since(i0))
+            if bad or not nc.alive:
+                raise RuntimeError("CS2 falló al saltar a la jugada: " + (bad or "se cerró"))
+            if m["my_name"]:   # spec_lock_to_accountid ya no existe en CS2: se sigue por nombre
+                nc.send(f'spec_player "{m["my_name"]}"')
             nc.sync(5)
             _sleep(0.8)
             _set(step=f"Jugada {i + 1} de {len(items)}: grabando…")
@@ -516,12 +787,17 @@ def _run(items, opts):
             if not path:
                 raise RuntimeError("OBS no dijo dónde guardó la grabación")
             pieces.append(path)
-            _log("pieza", path)
+            _wait_obs_file(obs, path)
+            _log("pieza", path, os.path.getsize(path))
         _set(step="Guardando el vídeo en tu carpeta…", pct=0.99)
         dest = _finalize(pieces, _job["name"])
         pieces = []
         _set(state="done", step="¡Listo!", pct=1, name=dest.name, path=str(dest), size=dest.stat().st_size,
              seconds=round(time.time() - t_start))
+    except _KeepPieces as e:
+        pieces = []
+        _log("error", repr(e))
+        _set(state="error", error=str(e), step="No se pudo guardar")
     except _Cancelled:
         _set(state="cancelled", step="Grabación cancelada")
     except Exception as e:   # noqa: BLE001 — se muestra el motivo en la página
@@ -537,6 +813,8 @@ def _run(items, opts):
                             pieces.append(r["outputPath"])
                 except ObsError:
                     pass
+                if obs_state:
+                    _obs_restore(obs, obs_state)
                 if prev_scene and prev_scene != SCENE:
                     try:
                         obs.call("SetCurrentProgramScene", {"sceneName": prev_scene})
@@ -549,8 +827,27 @@ def _run(items, opts):
             try:
                 if hud_set:
                     nc.send("cl_draw_only_deathnotices 0")
+                for cv, val in restore.items():
+                    nc.send(f"{cv} {val}")
+                i_menu = nc.mark()
                 nc.send("demo_pause", "disconnect")
-            except OSError:
+                nc.sync(10)   # que CS2 aplique lo anterior antes de cerrar la conexión
+                if _launched_cs2:
+                    # «quit» justo al salir de la demo dejó CS2 colgado al cerrarse (3 dic 2026): antes se
+                    # espera a que vuelva al menú principal y a que termine de cargarlo
+                    t = time.time()
+                    while time.time() - t < 30 and nc.alive and not any(
+                            "-> CSGO_GAME_UI_STATE_MAINMENU" in ln for ln in nc.since(i_menu)):
+                        time.sleep(0.3)
+                    time.sleep(5)
+                    nc.sync(10)
+                # en modo herramientas no se puede jugar: si lo abrió la app, sale del juego con normalidad.
+                # La conexión tiene que seguir abierta hasta que CS2 lo procese (si se cierra justo
+                # después de enviarlo, CS2 descarta el comando: comprobado el 3 dic 2026)
+                if _launched_cs2:
+                    _quit_cs2(nc)
+                    _launched_cs2 = False
+            except (OSError, RuntimeError):
                 pass
             nc.close()
         if _job.get("state") != "done":

@@ -882,8 +882,8 @@ async function startClipJob(moments) {
 }
 
 // =====================================================================
-// Clips 3D: CS2 reproduce tu demo en el tick de la jugada (con su consola local, opción oficial
-// -netconport) y OBS graba la pantalla del juego. Solo con CS2 cerrado o en el menú.
+// Clips 3D: CS2 reproduce tu demo en el tick de la jugada (en modo herramientas -tools, mandando los
+// comandos por VConsole) y OBS graba la pantalla del juego. Solo con CS2 cerrado o en el menú.
 // =====================================================================
 const C3_KEY = "cs2fp.clip3d";
 const c3Opts = Object.assign({ hud: "full" }, (() => { try { return JSON.parse(localStorage.getItem(C3_KEY) || "{}"); } catch { return {}; } })());
@@ -908,8 +908,8 @@ function renderClips3D() {
           : `${ok(true)} OBS listo (la app lo abrirá al grabar)`;
   const csTxt = !cs.installed ? `${ok(false)} no encuentro CS2`
     : cs.in_match ? `${ok(false)} estás en una partida: graba cuando acabes`
-      : cs.console ? `${ok(true)} CS2 abierto y preparado`
-        : cs.running ? `${ok(false)} CS2 está abierto sin la consola para la app: ciérralo tú y la app lo abrirá preparado al grabar`
+      : cs.console ? `${ok(true)} CS2 abierto en modo herramientas y preparado`
+        : cs.running ? `${ok(false)} CS2 está abierto en modo normal: ciérralo tú y la app lo abrirá en modo herramientas al grabar`
           : `${ok(true)} CS2 cerrado (la app lo abrirá por Steam al grabar)`;
   const ready = o.installed && o.ws_enabled && cs.installed && !cs.in_match && !(cs.running && !cs.console) && c.steam;
   const items = (d?.items || []).filter(h => c.demos.includes(h.match_id));
@@ -927,6 +927,9 @@ function renderClips3D() {
       <label class="clip-o"><span>Interfaz del juego</span><div class="seg" id="c3Hud">
         <button data-v="full"${c3Opts.hud === "full" ? ' class="on"' : ""}>Completa</button>
         <button data-v="killfeed"${c3Opts.hud === "killfeed" ? ' class="on"' : ""}>Solo bajas (killfeed)</button></div></label>
+      <label class="clip-o"><span>Calidad <small class="muted">(la misma que en Clips 2D)</small></span><div class="seg" id="c3Q">
+        ${[["2160", "4K"], ["1080", "1080p"], ["720", "720p"]].map(([v, l]) => `<button data-v="${v}"${clipOpts.q === v ? ' class="on"' : ""}>${l}</button>`).join("")}</div></label>
+      ${clipOpts.q === "2160" ? `<p class="muted" style="margin:0;font-size:.85em">Windows no deja abrir la ventana de CS2 más grande que tu monitor: en 4K, CS2 se ve a la resolución del monitor y OBS la amplía a 4K.</p>` : ""}
     </div>
     ${items.length ? `
     <div class="clip-bar">
@@ -938,9 +941,11 @@ function renderClips3D() {
         <span class="clip-txt"><b>${esc(MAPS(h.map))} · ronda ${h.round}</b><small>${h.tags.map(esc).join(" · ")} · ${shortDate(h.played_at)}</small></span>
         <button class="btn c3-one" data-k="${clipKey(h)}"${ready ? "" : " disabled"}>🎥 Grabar 3D</button></div>`).join("")}</div>`
       : `<div class="empty">Ninguno de tus momentos tiene la demo en el disco (se guardan las 10 últimas).</div>`}
-    <p class="aim-note">La app abre CS2 por Steam con su consola local (opción oficial <code>-netconport</code>), carga la demo en el instante de la jugada, pone la cámara en ti y OBS graba en tiempo real con la escena «CS2 FerniPlayer» (se crea sola; tus escenas no se tocan).
-      No usa <code>-insecure</code>, no inyecta nada ni toca la memoria o los archivos de CS2. Mientras graba, no uses el ratón ni el teclado en CS2. El vídeo final va a tu carpeta de clips.</p>`;
+    <p class="aim-note">La app abre CS2 por Steam en su modo oficial de herramientas (<code>-tools</code>, necesita el DLC gratuito «Counter-Strike 2 Workshop Tools»), con la ventana del juego a la calidad elegida y sin el Asset Browser, le manda los comandos por VConsole, carga la demo en el instante de la jugada, pone la cámara en ti y OBS graba en tiempo real con la escena «CS2 FerniPlayer» (se crea sola; tus escenas no se tocan).
+      Mientras graba, OBS se pone a esa resolución, tu micrófono y el audio del escritorio se silencian (el clip lleva solo el sonido de CS2) y CS2 suena aunque esté en segundo plano; al acabar todo vuelve a como estaba. El sonido se normaliza al guardar.
+      No inyecta nada ni toca la memoria o los archivos de CS2. En modo herramientas no se pueden jugar partidas oficiales, así que al acabar la app cierra CS2 con normalidad. Mientras graba, no uses el ratón ni el teclado en CS2. El vídeo final va a tu carpeta de clips.</p>`;
   $("#c3Re").onclick = () => { box.querySelector(".c3-check").style.opacity = .5; loadClips3D(); };
+  $("#c3Q").onclick = e => { const b = e.target.closest("button"); if (!b) return; clipOpts.q = b.dataset.v; saveClipOpts(); renderClips3D(); };
   $("#c3Hud").onclick = e => { const b = e.target.closest("button"); if (!b) return; c3Opts.hud = b.dataset.v; try { localStorage.setItem(C3_KEY, JSON.stringify(c3Opts)); } catch { } renderClips3D(); };
   box.querySelectorAll(".c3-one").forEach(b => b.onclick = () => startClip3D([items.find(h => clipKey(h) === b.dataset.k)]));
   const mb = $("#c3Montage"); if (mb) mb.onclick = () => startClip3D(sel);
@@ -966,7 +971,7 @@ async function startClip3D(moments) {
   const name = moments.length > 1 ? `cs2-3d-mejores-momentos-${isoDay(new Date())}`
     : `cs2-3d-${MAPS(m0.map).toLowerCase()}-ronda${m0.round}-${MOM_LABEL(m0).toLowerCase().replace(/\s+/g, "")}`;
   const r = await fetch("/api/clip3d/start", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ items, name, hud: c3Opts.hud }) });
+    body: JSON.stringify({ items, name, hud: c3Opts.hud, q: clipOpts.q }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { $("#c3Status").textContent = j.message || "No se pudo empezar"; return; }
   c3Watch();

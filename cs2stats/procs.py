@@ -49,3 +49,34 @@ def is_running(exe):
         return exe.lower() in process_names()
     except OSError:
         return False
+
+
+_iphlp = ctypes.WinDLL("iphlpapi")
+_iphlp.GetExtendedTcpTable.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.BOOL,
+                                       wintypes.ULONG, ctypes.c_int, wintypes.ULONG]
+_iphlp.GetExtendedTcpTable.restype = wintypes.DWORD
+AF_INET = 2
+TCP_TABLE_BASIC_LISTENER = 0
+
+
+def tcp_listening(port):
+    """¿Hay algún programa escuchando en ese puerto TCP (IPv4)? Lee la tabla de conexiones de Windows
+    sin conectarse: hay programas, como VConsole de CS2, que solo admiten un cliente y cortan al
+    siguiente si alguien abre y cierra una conexión para «probar»."""
+    size = wintypes.DWORD(0)
+    _iphlp.GetExtendedTcpTable(None, ctypes.byref(size), False, AF_INET, TCP_TABLE_BASIC_LISTENER, 0)
+    for _ in range(3):
+        buf = ctypes.create_string_buffer(size.value + 1024)
+        size = wintypes.DWORD(len(buf))
+        r = _iphlp.GetExtendedTcpTable(buf, ctypes.byref(size), False, AF_INET, TCP_TABLE_BASIC_LISTENER, 0)
+        if r == 0:
+            break
+    else:
+        return False
+    n = int.from_bytes(buf.raw[:4], "little")
+    for i in range(n):   # MIB_TCPROW: estado, ip local, puerto local, ip remota, puerto remoto (5 DWORD)
+        off = 4 + i * 20
+        lport = int.from_bytes(buf.raw[off + 8:off + 10], "big")
+        if lport == port:
+            return True
+    return False

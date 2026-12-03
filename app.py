@@ -754,7 +754,7 @@ def clips_save():
         return jsonify(ok=False, message=str(e)), 500
 
 
-# Clips 3D: CS2 reproduce la demo (consola local, -netconport) y OBS graba
+# Clips 3D: CS2 reproduce la demo (modo herramientas, VConsole) y OBS graba
 @app.get("/api/clip3d/check")
 def clip3d_check():
     from cs2stats import clip3d
@@ -774,7 +774,7 @@ def clip3d_start():
     try:
         items = [{"match_id": int(x["match_id"]), "round": int(x.get("round") or 0),
                   "t0": int(x["t0"]), "t1": int(x["t1"])} for x in b.get("items") or []]
-        return jsonify(clip3d.start(items, b.get("name") or "cs2-3d", {"hud": b.get("hud"), "pre": 1}))
+        return jsonify(clip3d.start(items, b.get("name") or "cs2-3d", {"hud": b.get("hud"), "q": str(b.get("q") or "1080"), "pre": 1}))
     except (KeyError, TypeError, ValueError) as e:
         return jsonify(ok=False, message=f"Datos no válidos: {e}"), 400
     except RuntimeError as e:
