@@ -108,6 +108,8 @@ def ex(sql, args=()):
     with _lock:
         cur = _conn.execute(sql, args)
         _conn.commit()
+        if "match_spatial" in sql:
+            _spatial.clear()
         return cur.lastrowid
 
 
@@ -142,5 +144,39 @@ def transaction():
             try:
                 _conn.rollback() if et else _conn.commit()
             finally:
+                _spatial.clear()   # pudo cambiar match_spatial
                 _lock.release()
     return _T()
+
+
+# ---------------------------------------------------------------- datos de las demos ya descodificados
+# match_spatial guarda un JSON grande por partida (bajas, granadas, puntería, posiciones: ~1 MB). Varias
+# páginas lo leían y descodificaban entero en cada visita; aquí se guarda ya descodificado en memoria y
+# se vuelve a leer solo si esa partida cambia (versión distinta, escritura en la tabla u otro proceso).
+_spatial = {}            # match_id -> (versión, datos)
+_data_version = [None]
+
+
+def with_spatial(rows, source="demo"):
+    """A cada fila (con «id» y «sver» = versión de match_spatial) le añade «data» ya descodificado.
+    Solo deja las de ese origen (None = todas). Los datos son compartidos: no modificarlos."""
+    import json
+    with _lock:
+        dv = _conn.execute("PRAGMA data_version").fetchone()[0]   # cambia si otro proceso escribió
+    if dv != _data_version[0]:
+        _spatial.clear()
+        _data_version[0] = dv
+    need = [r["id"] for r in rows if (_spatial.get(r["id"]) or (None,))[0] != r["sver"]]
+    if need:
+        for x in q(f"SELECT match_id, version, data FROM match_spatial WHERE match_id IN ({','.join(str(int(i)) for i in need)})"):
+            try:
+                _spatial[x["match_id"]] = (x["version"], json.loads(x["data"]))
+            except ValueError:
+                _spatial[x["match_id"]] = (x["version"], {})
+    out = []
+    for r in rows:
+        d = (_spatial.get(r["id"]) or (None, {}))[1]
+        if source is None or d.get("source") == source:
+            r["data"] = d
+            out.append(r)
+    return out

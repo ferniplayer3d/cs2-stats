@@ -18,9 +18,10 @@ TRADE_TICKS = 5 * TICKRATE
 
 
 def _demo_rows(where="1=1", args=()):
-    return db.q(f"""SELECT m.id, m.map, m.mode, m.my_steamid, m.played_at, m.result, m.my_score, m.enemy_score,
-                           m.rating, s.data FROM matches m JOIN match_spatial s ON s.match_id = m.id
-                    WHERE {where} AND json_extract(s.data, '$.source') = 'demo' ORDER BY m.played_at DESC""", args)
+    rows = db.q(f"""SELECT m.id, m.map, m.mode, m.my_steamid, m.played_at, m.result, m.my_score, m.enemy_score,
+                           m.rating, s.version AS sver FROM matches m JOIN match_spatial s ON s.match_id = m.id
+                    WHERE {where} ORDER BY m.played_at DESC""", args)
+    return db.with_spatial(rows)
 
 
 def _rounds_of(ids):
@@ -113,7 +114,7 @@ def highlights(where="1=1", args=(), limit=80):
     rinfo = _rounds_of([m["id"] for m in ms])
     out = []
     for m in ms:
-        d = json.loads(m["data"])
+        d = m["data"]
         for rn, f in _round_facts(d, m["my_steamid"], rinfo[m["id"]]).items():
             h = _moment(m, rn, f)
             if h:
@@ -146,7 +147,7 @@ def _avg_matches(before, n=30):
 def _my_aim_avg(exclude_id):
     vals = defaultdict(list)
     for m in _demo_rows("m.id != ?", (exclude_id,)):
-        a = (json.loads(m["data"]).get("aim") or {}).get(m["my_steamid"])
+        a = (m["data"].get("aim") or {}).get(m["my_steamid"])
         if a:
             for k in ("acc", "first_acc", "still", "hs_hits", "xhair"):
                 if a.get(k) is not None:
@@ -155,16 +156,14 @@ def _my_aim_avg(exclude_id):
 
 
 def postmatch(mid=None):
-    demos = db.q("""SELECT m.id, m.map, m.played_at, m.result, m.my_score, m.enemy_score FROM matches m
-                    JOIN match_spatial s ON s.match_id = m.id WHERE json_extract(s.data, '$.source')='demo'
-                    ORDER BY m.played_at DESC""")
+    demos = db.with_spatial(db.q("""SELECT m.id, m.map, m.played_at, m.result, m.my_score, m.enemy_score, s.version AS sver
+                    FROM matches m JOIN match_spatial s ON s.match_id = m.id ORDER BY m.played_at DESC"""))
     if not demos:
         return {"ok": False, "matches": []}
     if not mid or not any(x["id"] == mid for x in demos):
         mid = demos[0]["id"]
     m = db.q1("SELECT * FROM matches WHERE id=?", (mid,))
-    row = db.q1("SELECT data FROM match_spatial WHERE match_id=?", (mid,))
-    d, me = json.loads(row["data"]), m["my_steamid"]
+    d, me = next(x["data"] for x in demos if x["id"] == mid), m["my_steamid"]
     rounds = _rounds_of([mid])[mid]
     facts = _round_facts(d, me, rounds)
     avg = _avg_matches(m["played_at"])
@@ -264,7 +263,7 @@ def postmatch(mid=None):
             "bad": [t for _, t in bad[:3]], "moments": moments[:3], "timeline": timeline, "sides": sides,
             "aim": aim, "aim_avg": aavg, "utility": {"thrown": len(mine_u), "flash": len(fl), "enemies_blinded": en_bl,
                                                       "team_blinded": team_bl},
-            "matches": demos}
+            "matches": [{k: v for k, v in x.items() if k not in ("data", "sver")} for x in demos]}
 
 
 def tip_line(mid):
@@ -284,7 +283,7 @@ def grenades(where="1=1", args=()):
     other_players = 0
     per_match, per_side = [], defaultdict(lambda: defaultdict(float))
     for m in ms:
-        d, me = json.loads(m["data"]), m["my_steamid"]
+        d, me = m["data"], m["my_steamid"]
         util = d.get("utility", [])
         players = {u["p"] for u in util} | set((d.get("players") or {}).keys())
         players.discard(me)

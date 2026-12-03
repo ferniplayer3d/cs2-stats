@@ -141,14 +141,17 @@ SPATIAL_VERSION = 4  # súbelo si cambia heat.analyze para recalcular las partid
 def spatial_for(match_id):
     """Mapas de calor + aim de una partida (se calcula de su demo y se guarda)."""
     import json
-    row = db.q1("SELECT version, data FROM match_spatial WHERE match_id=?", (match_id,))
-    if row and row["version"] == SPATIAL_VERSION:
-        return json.loads(row["data"])
+    row = db.q1("SELECT version FROM match_spatial WHERE match_id=?", (match_id,))
+    if row:   # ya descodificado en memoria si no ha cambiado (no modificar lo devuelto)
+        row = {"id": int(match_id), "sver": row["version"]}
+        row["data"] = db.with_spatial([dict(row)], source=None)[0]["data"]
+    if row and row["sver"] == SPATIAL_VERSION:
+        return row["data"]
     m = db.q1("SELECT demo_file, map, my_steamid, my_name FROM matches WHERE id=?", (match_id,))
     if not m:
         return None
     if row and m["demo_file"] and not Path(m["demo_file"]).exists():
-        return json.loads(row["data"])  # la demo se borró (límite de 10): se usa lo ya analizado
+        return row["data"]  # la demo se borró (límite de 10): se usa lo ya analizado
     from . import heat
     if not m["demo_file"] or not Path(m["demo_file"]).exists():
         # Sin demo: lo registrado en vivo (se calcula al momento, también durante la partida)

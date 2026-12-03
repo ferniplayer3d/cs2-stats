@@ -16,9 +16,9 @@ BUY_LABELS = {"pistol": "Pistolas", "eco": "Eco", "force": "Force / semi", "full
 
 
 def _demo_matches(where, args):
-    return db.q(f"""SELECT m.id, m.map, m.my_steamid, m.played_at, s.data FROM matches m
+    return db.with_spatial(db.q(f"""SELECT m.id, m.map, m.my_steamid, m.played_at, s.version AS sver FROM matches m
                     JOIN match_spatial s ON s.match_id = m.id
-                    WHERE {where} AND json_extract(s.data, '$.source') = 'demo' ORDER BY m.played_at""", args)
+                    WHERE {where} ORDER BY m.played_at""", args))
 
 
 def _rate(w, n):
@@ -46,7 +46,7 @@ def duels(where, args):
     rounds_total = 0
 
     for m in ms:
-        d = json.loads(m["data"])
+        d = m["data"]
         me, scale = m["my_steamid"], float(d.get("scale") or 5)
         kills = sorted((k for k in d.get("kills", []) if not k.get("tk")), key=lambda k: k["t"])
         by_round = defaultdict(list)
@@ -167,7 +167,7 @@ def zones(where, args, map_name=None):
     for m in ms:
         if m["map"] != map_name:
             continue
-        d = json.loads(m["data"])
+        d = m["data"]
         me = m["my_steamid"]
         out["layers"] = d.get("layers", [""])
         for k in d.get("kills", []):
@@ -204,7 +204,7 @@ def aim_trend(where, args):
     """Puntería partida a partida (de las demos): precisión, primera bala, mira, TTK y HS."""
     rows = []
     for m in _demo_matches(where, args):
-        a = (json.loads(m["data"]).get("aim") or {}).get(m["my_steamid"])
+        a = (m["data"].get("aim") or {}).get(m["my_steamid"])
         if not a or not a.get("shots"):
             continue
         rows.append({"id": m["id"], "map": m["map"], "played_at": m["played_at"], "acc": a.get("acc"),

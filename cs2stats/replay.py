@@ -93,7 +93,7 @@ def available(match_id):
 def build(match_id, demo_path, map_name, my_steamid):
     """Lee la demo y guarda el replay. Tarda unos segundos."""
     from demoparser2 import DemoParser
-    from . import radar
+    from . import demoevents, radar
     from .heat import _start_tick
 
     ov = radar.overview(map_name)
@@ -107,14 +107,11 @@ def build(match_id, demo_path, map_name, my_steamid):
         return round(a, 1), round(b, 1), lw
 
     p = DemoParser(str(demo_path))
-    start = _start_tick(p)
+    evs = demoevents.all_events(demo_path, p)   # una sola lectura de la demo para todos los eventos
+    start = _start_tick(evs)
 
     def ev(name, **kw):
-        try:
-            df = p.parse_event(name, **kw)
-            return [r for r in (df.to_dict("records") if df is not None and len(df) else []) if int(r["tick"]) >= start]
-        except Exception:
-            return []
+        return [r for r in evs.get(name, []) if int(r["tick"]) >= start]
 
     # ---------- Rondas ----------
     freeze = sorted({int(r["tick"]) for r in ev("round_freeze_end")})
@@ -156,21 +153,59 @@ def build(match_id, demo_path, map_name, my_steamid):
             weapons.append(k)
         return widx[k]
 
-    samples = defaultdict(dict)  # tick -> steamid -> fila
-    for r in df.to_dict("records"):
-        s = _sid(r.get("steamid"))
-        if not s or r.get("team_num") not in SIDE:
-            continue
-        names[s] = r.get("name")
-        samples[int(r["tick"])][s] = r
+    # Por columnas (no fila a fila): cada valor se calcula una vez por fila de la demo y luego cada ronda
+    # y jugador toma sus filas por índice. Mismo resultado que antes, varias veces más rápido.
+    col = lambda c: df[c].tolist() if c in df.columns else [None] * len(df)   # noqa: E731
+    sid_of = {v: _sid(v) for v in df["steamid"].unique().tolist()}
+    keep = [i for i, (s, tm) in enumerate(zip(df["steamid"].tolist(), col("team_num"))) if sid_of.get(s) and tm in SIDE]
+    sub = df.iloc[keep]
+    R_tick = sub["tick"].astype("int64").to_numpy()
+    R_sid = [sid_of[v] for v in sub["steamid"].tolist()]
+    for s, n in zip(R_sid, sub["name"].tolist() if "name" in sub.columns else [None] * len(sub)):
+        names[s] = n
+    df = sub
+    import pandas as pd
+
+    def numcol(c):   # como _num() pero por columnas: número, y 0 si falta
+        if c not in df.columns:
+            return [0] * len(df)
+        return pd.to_numeric(df[c], errors="coerce").astype("float64").fillna(0.0).tolist()
+    nums = {c: numcol(c) for c in ("X", "Y", "Z", "yaw", "health", "armor_value", "flash_duration", "balance")}
+    R_x, R_y, R_lw = [], [], []
+    for x, y, z in zip(nums["X"], nums["Y"], nums["Z"]):
+        a, b, lw = px(x, y, z)
+        R_x.append(a); R_y.append(b); R_lw.append(lw)
+    R_r = [int(round(v)) for v in nums["yaw"]]
+    R_h = [int(v) for v in nums["health"]]
+    R_a = [int(v) for v in nums["armor_value"]]
+    R_m = [int(v) for v in nums["balance"]]
+    R_f = [(1 if (bool(al) and h > 0) else 0) | (2 if hm else 0) | (4 if dk else 0) | (8 if df_ else 0) | (16 if lw else 0)
+           | (32 if fd > 0.5 else 0)
+           for al, h, hm, dk, df_, lw, fd in zip(col("is_alive"), nums["health"], col("has_helmet"), col("has_defuser"),
+                                                 col("is_defusing"), R_lw, nums["flash_duration"])]
+    R_team = col("team_num")
+    R_wname = col("active_weapon_name")
+    # tick -> {jugador: fila}: conserva el orden de aparición en cada tick y, si se repite, gana la última fila
+    samples = defaultdict(dict)
+    for i, (t, s) in enumerate(zip(R_tick.tolist(), R_sid)):
+        samples[t][s] = i
+    wmap = {}   # nombre del arma -> índice (se asigna en el mismo orden que antes)
+
+    def wcode(name):
+        k = wmap.get(name)
+        if k is None:
+            k = wmap[name] = wi(name)
+        return k
 
     inv_ticks = sorted({t for r in rounds for t in range(r["freeze_end"] - 2 * TICKRATE, r["end"] + 1, INV_STEP)})
     inv = defaultdict(dict)
     try:
-        for r in p.parse_ticks(["inventory", "team_num"], ticks=inv_ticks).to_dict("records"):
-            s = _sid(r.get("steamid"))
-            if s and r.get("team_num") in SIDE:
-                inv[int(r["tick"])][s] = [wi(x) for x in (r.get("inventory") or [])]
+        idf = p.parse_ticks(["inventory", "team_num"], ticks=inv_ticks)
+        for t, s, tm, items in zip(idf["tick"].tolist(), idf["steamid"].tolist(), idf["team_num"].tolist(),
+                                   idf["inventory"].tolist()):
+            s = _sid(s)
+            if s and tm in SIDE:
+                inv[int(t)][s] = [wi(x) for x in (items or [])]
     except Exception as e:
         print("[replay] sin inventario:", e)
 
@@ -239,6 +274,14 @@ def build(match_id, demo_path, map_name, my_steamid):
             nade_list.append({"k": NADE_KIND[gtype], "p": _sid(pts[0].steamid), "t0": path[0][0], "t1": path[-1][0],
                               "path": path})
 
+    # Disparos (trazadores): el arma de cada uno se calcula una sola vez, no una vez por ronda
+    no_tracer = UTILITY | {"knife", "c4"}
+    all_shots = []
+    for f in fires:
+        w = weapon_key(f.get("weapon"))
+        if w not in no_tracer:
+            all_shots.append({"t": int(f["tick"]), "p": _sid(f.get("user_steamid")), "w": w})
+
     # ---------- Montaje por ronda ----------
     out_rounds = []
     score = {"CT": 0, "T": 0}
@@ -250,30 +293,30 @@ def build(match_id, demo_path, map_name, my_steamid):
                 if s not in present:
                     present.append(s)
         side_of = {}
+        ft = rd["freeze_end"] - (rd["freeze_end"] - rd["start"]) % STEP
         for s in present:
-            row = samples.get(rd["freeze_end"] - (rd["freeze_end"] - rd["start"]) % STEP, {}).get(s) or next(
-                (samples[t][s] for t in rt if s in samples.get(t, {})), None)
-            side_of[s] = SIDE.get(row["team_num"]) if row else None
+            i = samples.get(ft, {}).get(s)
+            if i is None:
+                i = next((samples[t][s] for t in rt if s in samples.get(t, {})), None)
+            side_of[s] = SIDE.get(R_team[i]) if i is not None else None
         present.sort(key=lambda s: (side_of.get(s) or "Z", (names.get(s) or "").lower()))
         players = []
         for s in present:
-            xs, ys, rs, hs, ars, ws, fl, mn = [], [], [], [], [], [], [], []
-            last = None
+            # fila de cada tick; si falta, la última vista en esta ronda; -1 si aún no había ninguna
+            idx, last = [], -1
             for t in rt:
-                r = samples.get(t, {}).get(s)
-                if r is None:
-                    r = last
-                if r is None:
-                    xs.append(None); ys.append(None); rs.append(0); hs.append(0); ars.append(0); ws.append(-1); fl.append(0); mn.append(0)
-                    continue
-                last = r
-                x, y, lw = px(_num(r.get("X")), _num(r.get("Y")), _num(r.get("Z")))
-                alive = bool(r.get("is_alive")) and _num(r.get("health")) > 0
-                flags = (1 if alive else 0) | (2 if r.get("has_helmet") else 0) | (4 if r.get("has_defuser") else 0) \
-                    | (8 if r.get("is_defusing") else 0) | (16 if lw else 0) | (32 if _num(r.get("flash_duration")) > 0.5 else 0)
-                xs.append(x); ys.append(y); rs.append(int(round(_num(r.get("yaw")))))
-                hs.append(int(_num(r.get("health")))); ars.append(int(_num(r.get("armor_value"))))
-                ws.append(wi(r.get("active_weapon_name"))); fl.append(flags); mn.append(int(_num(r.get("balance"))))
+                i = samples.get(t, {}).get(s)
+                if i is not None:
+                    last = i
+                idx.append(last)
+            xs = [R_x[i] if i >= 0 else None for i in idx]
+            ys = [R_y[i] if i >= 0 else None for i in idx]
+            rs = [R_r[i] if i >= 0 else 0 for i in idx]
+            hs = [R_h[i] if i >= 0 else 0 for i in idx]
+            ars = [R_a[i] if i >= 0 else 0 for i in idx]
+            ws = [wcode(R_wname[i]) if i >= 0 else -1 for i in idx]
+            fl = [R_f[i] if i >= 0 else 0 for i in idx]
+            mn = [R_m[i] if i >= 0 else 0 for i in idx]
             # inventario solo cuando cambia
             invs, prev = [], None
             for t in range(rd["freeze_end"] - 2 * TICKRATE, rd["end"] + 1, INV_STEP):
@@ -294,8 +337,7 @@ def build(match_id, demo_path, map_name, my_steamid):
                               "hs": bool(d.get("headshot")), "wb": int(_num(d.get("penetrated"))) > 0,
                               "ns": bool(d.get("noscope")), "smk": bool(d.get("thrusmoke")), "bl": bool(d.get("attackerblind")),
                               "tk": d.get("attacker_team_num") == d.get("user_team_num") and d.get("attacker_steamid") != d.get("user_steamid")})
-        shots = [{"t": int(f["tick"]), "p": _sid(f.get("user_steamid")), "w": weapon_key(f.get("weapon"))}
-                 for f in fires if lo <= int(f["tick"]) <= hi and weapon_key(f.get("weapon")) not in UTILITY | {"knife", "c4"}]
+        shots = [dict(s) for s in all_shots if lo <= s["t"] <= hi]
         bl = [{"t": int(b["tick"]), "v": _sid(b.get("user_steamid")), "d": round(_num(b.get("blind_duration")), 2)}
               for b in blinds if lo <= int(b["tick"]) <= hi and _num(b.get("blind_duration")) > 0.3]
         out_rounds.append({

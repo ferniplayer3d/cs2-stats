@@ -294,8 +294,9 @@ def check():
     obs_running = "obs64.exe" in names
     out = {"obs": {"installed": bool(od), "running": obs_running, "ws_enabled": bool(cfg and cfg["enabled"]),
                    "port": cfg["port"] if cfg else 4455, "ok": False, "error": None, "version": None},
+           # la consola solo puede estar abierta si CS2 lo está (probar un puerto cerrado tarda ~0,4 s en Windows)
            "cs2": {"installed": bool(cs2_exe()), "running": "cs2.exe" in names,
-                   "console": _port_open(NETCON_PORT), "in_match": in_match()},
+                   "console": "cs2.exe" in names and _port_open(NETCON_PORT), "in_match": in_match()},
            "steam": "steam.exe" in names,
            "ffmpeg": bool(clipenc.ffmpeg_path()),
            "demos": [r["id"] for r in db.q("SELECT id, demo_file FROM matches WHERE demo_file IS NOT NULL")

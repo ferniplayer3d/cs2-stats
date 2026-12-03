@@ -7,6 +7,8 @@ from pathlib import Path
 
 from demoparser2 import DemoParser
 
+from . import demoevents
+
 TICKRATE = 64
 TRADE_WINDOW = 5 * TICKRATE
 UTILITY = {"hegrenade", "inferno", "molotov", "incgrenade"}
@@ -28,13 +30,6 @@ def _records(df):
     return df.to_dict("records") if df is not None and len(df) else []
 
 
-def _event(p, name, **kw):
-    try:
-        return _records(p.parse_event(name, **kw))
-    except Exception:
-        return []
-
-
 def rating1(kills, deaths, rounds, mk):
     """HLTV Rating 1.0 (fórmula pública)."""
     if not rounds:
@@ -49,16 +44,20 @@ def analyze(path, my_ids):
     path = Path(path)
     p = DemoParser(str(path))
     header = p.parse_header()
+    evs = demoevents.all_events(path, p)
+
+    def _ev(name):
+        return evs.get(name, [])
 
     start = 0
     for ev in ("round_announce_match_start", "begin_new_match"):
-        e = _event(p, ev)
+        e = _ev(ev)
         if e:
             start = max(int(x["tick"]) for x in e)
             break
 
     ends = {}
-    for r in _event(p, "round_end"):
+    for r in _ev("round_end"):
         if int(r["tick"]) >= start and r.get("winner") in ("CT", "T", 2, 3):
             ends[int(r["round"])] = r
     rounds_end = [ends[k] for k in sorted(ends)]
@@ -66,28 +65,39 @@ def analyze(path, my_ids):
     if n_rounds == 0:
         raise ValueError("La demo no tiene rondas jugadas")
     end_ticks = [int(r["tick"]) for r in rounds_end]
-    official = sorted({int(x["tick"]) for x in _event(p, "round_officially_ended") if int(x["tick"]) >= start})
+    official = sorted({int(x["tick"]) for x in _ev("round_officially_ended") if int(x["tick"]) >= start})
 
     def round_of(tick):
         # Las kills post-ronda cuentan para la ronda que acaba de terminar
         bounds = official if len(official) >= n_rounds - 1 else end_ticks
         return min(bisect_left(bounds, tick) + 1, n_rounds)
 
+    # Una sola lectura por ticks (cada una recorre la demo entera) para el lado de cada jugador en cada
+    # ronda, el marcador final y la economía al acabar el tiempo de compra
+    win_panel = _ev("cs_win_panel_match")
+    final_tick = int(win_panel[-1]["tick"]) if win_panel else end_ticks[-1] + TRADE_WINDOW
+    want = {}   # ronda -> tick (fin del freezetime + 6 s, cuando ya casi nadie puede comprar)
+    for t in sorted({int(x["tick"]) for x in _ev("round_freeze_end") if int(x["tick"]) >= start}):
+        want.setdefault(round_of(t + 1), t + 6 * TICKRATE)
+    side_ticks = {t - 1 for t in end_ticks}
+    all_ticks = sorted(side_ticks | {final_tick, end_ticks[-1]} | set(want.values()))
+    tick_rows = _records(p.parse_ticks(SCOREBOARD + ["current_equip_value"], ticks=all_ticks))
+    by_tick = defaultdict(list)
+    for row in tick_rows:
+        by_tick[int(row["tick"])].append(row)
+
     # Lado de cada jugador en cada ronda
     side = defaultdict(dict)  # round -> steamid -> 'CT'/'T'
-    tdf = p.parse_ticks(["team_num"], ticks=[t - 1 for t in end_ticks])
     tick_to_round = {t - 1: i + 1 for i, t in enumerate(end_ticks)}
-    for row in _records(tdf):
+    for row in (r for r in tick_rows if int(r["tick"]) in side_ticks):
         s = _sid(row["steamid"])
         if s and row["team_num"] in SIDE:
             side[tick_to_round.get(int(row["tick"]), 0)][s] = SIDE[row["team_num"]]
 
     # Marcador final
-    win_panel = _event(p, "cs_win_panel_match")
-    final_tick = int(win_panel[-1]["tick"]) if win_panel else end_ticks[-1] + TRADE_WINDOW
-    sb = _records(p.parse_ticks(SCOREBOARD, ticks=[final_tick]))
+    sb = list(by_tick.get(final_tick, []))
     if not sb:
-        sb = _records(p.parse_ticks(SCOREBOARD, ticks=[end_ticks[-1]]))
+        sb = list(by_tick.get(end_ticks[-1], []))
     sb = [r for r in sb if r.get("team_num") in SIDE and _sid(r["steamid"])]
     players = {_sid(r["steamid"]): r for r in sb}
 
@@ -101,7 +111,7 @@ def analyze(path, my_ids):
         winners.append(SIDE.get(w, w) if isinstance(w, int) else w)
 
     # --- Eventos de muerte ---
-    deaths = [d for d in _event(p, "player_death", player=["team_num"]) if int(d["tick"]) >= start]
+    deaths = [d for d in _ev("player_death") if int(d["tick"]) >= start]
     per = defaultdict(lambda: defaultdict(lambda: {"k": 0, "hs": 0, "a": 0, "d": 0, "t": 0, "dmg": 0}))
     weapons = defaultdict(lambda: [0, 0])
     opening = defaultdict(lambda: [0, 0])
@@ -140,7 +150,7 @@ def analyze(path, my_ids):
     # --- Daño real (limitado a la vida que le quedaba a la víctima) ---
     hp = defaultdict(lambda: 100)  # (ronda, víctima) -> vida
     hurts = []  # (ronda, atacante, daño, arma)
-    for h in sorted(_event(p, "player_hurt", player=["team_num"]), key=lambda x: int(x["tick"])):
+    for h in sorted(_ev("player_hurt"), key=lambda x: int(x["tick"])):
         if int(h["tick"]) < start:
             continue
         a, v = _sid(h.get("attacker_steamid")), _sid(h.get("user_steamid"))
@@ -155,7 +165,7 @@ def analyze(path, my_ids):
         if w in UTILITY:
             util[a] += real
     flashed = defaultdict(int)
-    for b in _event(p, "player_blind"):
+    for b in _ev("player_blind"):
         tick = int(b["tick"])
         if tick < start or (b.get("blind_duration") or 0) < 1.0:
             continue
@@ -166,7 +176,7 @@ def analyze(path, my_ids):
 
     ranks = {}
     rank_type = None
-    for r in _event(p, "rank_update"):
+    for r in _ev("rank_update"):
         s = _sid(r.get("user_steamid"))
         ranks[s] = (r.get("rank_old"), r.get("rank_new"))
         rank_type = r.get("rank_type_id")
@@ -229,15 +239,6 @@ def analyze(path, my_ids):
     for r in rounds:
         r.update(my_equip=None, team_equip=None, enemy_equip=None)
     try:
-        fe = sorted({int(x["tick"]) for x in _event(p, "round_freeze_end") if int(x["tick"]) >= start})
-        want = {}
-        for t in fe:
-            rn = round_of(t + 1)
-            want.setdefault(rn, t + 6 * TICKRATE)
-        eq = _records(p.parse_ticks(["current_equip_value", "team_num"], ticks=sorted(want.values())))
-        by_tick = defaultdict(list)
-        for row in eq:
-            by_tick[int(row["tick"])].append(row)
         for rn, t in want.items():
             rows_t = [x for x in by_tick.get(t, []) if x.get("team_num") in SIDE and _sid(x["steamid"])]
             mine = next((x for x in rows_t if _sid(x["steamid"]) == me), None)
@@ -255,7 +256,7 @@ def analyze(path, my_ids):
     # player_hurt da el arma "base" (M4A1-S -> m4a1, USP-S -> hkp2000...), así que cada impacto
     # se apunta al último arma con la que disparaste
     shots, hit_set, my_fires = defaultdict(int), set(), []
-    for f in _event(p, "weapon_fire"):
+    for f in _ev("weapon_fire"):
         if int(f["tick"]) >= start and _sid(f.get("user_steamid")) == me:
             w = _wname(f.get("weapon"))
             if _is_gun(w):
@@ -263,7 +264,7 @@ def analyze(path, my_ids):
                 my_fires.append((int(f["tick"]), w))
     my_fires.sort()
     fire_ticks = [t for t, _ in my_fires]
-    for h in _event(p, "player_hurt", player=["team_num"]):
+    for h in _ev("player_hurt"):
         t = int(h["tick"])
         if (t >= start and _sid(h.get("attacker_steamid")) == me
                 and h.get("attacker_team_num") != h.get("user_team_num") and _is_gun(_wname(h.get("weapon")))):

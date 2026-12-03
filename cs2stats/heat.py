@@ -5,7 +5,7 @@ from collections import defaultdict
 
 from demoparser2 import DemoParser
 
-from . import radar
+from . import demoevents, radar
 
 TICKRATE = 64
 SIDE = {2: "T", 3: "CT"}
@@ -39,12 +39,10 @@ def _gun(w):
     return w and not any(x in w for x in NOT_GUNS)
 
 
-def _start_tick(p):
+def _start_tick(evs):
+    """Tick en que empieza la partida de verdad (tras el calentamiento)."""
     for ev in ("round_announce_match_start", "begin_new_match"):
-        try:
-            e = _rec(p.parse_event(ev))
-        except Exception:
-            e = []
+        e = evs.get(ev) or []
         if e:
             return max(int(x["tick"]) for x in e)
     return 0
@@ -52,7 +50,8 @@ def _start_tick(p):
 
 def analyze(path, map_name):
     p = DemoParser(str(path))
-    start = _start_tick(p)
+    evs = demoevents.all_events(path, p)
+    start = _start_tick(evs)
     ov = radar.overview(map_name)
     if not ov:
         raise ValueError(f"No hay radar para {map_name}")
@@ -63,11 +62,8 @@ def analyze(path, map_name):
         layer = "lower" if lower_z is not None and z is not None and z < lower_z else ""
         return round(a, 1), round(b, 1), layer
 
-    def ev(name, **kw):
-        try:
-            return [r for r in _rec(p.parse_event(name, **kw)) if int(r["tick"]) >= start]
-        except Exception:
-            return []
+    def ev(name, **kw):   # los datos de jugador (kw) ya vienen en la lectura compartida
+        return [r for r in evs.get(name, []) if int(r["tick"]) >= start]
 
     rounds_other = ["total_rounds_played"]
     players = {}
@@ -198,13 +194,23 @@ def analyze(path, map_name):
     for (att, vic), ts in first_hit.items():
         for t in ts:
             samples.append((att, vic, t - CROSSHAIR_LEAD))
-    if samples:
-        want = sorted({s[2] for s in samples})
-        pos = defaultdict(dict)
+    # Una sola lectura por ticks (cada una recorre la demo entera): mira antes de cada duelo + rastro cada 2 s
+    want = sorted({s[2] for s in samples})
+    trail = set(range(start, max(k["t"] for k in kills) + 1, 2 * TICKRATE)) if kills else set()
+    tick_rows = None
+    if want or trail:
         try:
-            for r in _rec(p.parse_ticks(["X", "Y", "Z", "pitch", "yaw", "is_alive"], ticks=want)):
-                pos[int(r["tick"])][_sid(r["steamid"])] = r
+            tick_rows = _rec(p.parse_ticks(["X", "Y", "Z", "pitch", "yaw", "is_alive", "team_num", "total_rounds_played"],
+                                           ticks=sorted(set(want) | trail)))
         except Exception:
+            tick_rows = None
+    if samples:
+        want_set = set(want)
+        pos = defaultdict(dict)
+        for r in tick_rows or []:
+            if int(r["tick"]) in want_set:
+                pos[int(r["tick"])][_sid(r["steamid"])] = r
+        if tick_rows is None:
             pos = {}
         for att, vic, t in samples:
             A, V = pos.get(t, {}).get(att), pos.get(t, {}).get(vic)
@@ -239,12 +245,7 @@ def analyze(path, map_name):
     # ---------- Rastro de posiciones (cada 2 s, jugadores vivos) ----------
     positions = []
     if kills:
-        last = max(k["t"] for k in kills)
-        try:
-            rows = _rec(p.parse_ticks(["X", "Y", "Z", "is_alive", "team_num", "total_rounds_played"],
-                                      ticks=list(range(start, last + 1, 2 * TICKRATE))))
-        except Exception:
-            rows = []
+        rows = [r for r in tick_rows or [] if int(r["tick"]) in trail]
         for r in rows:
             sid = _sid(r.get("steamid"))
             if not sid or not r.get("is_alive") or r.get("team_num") not in SIDE:
