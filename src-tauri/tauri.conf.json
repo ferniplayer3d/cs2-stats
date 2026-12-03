@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "CS2 FerniPlayer",
+  "productName": "CS2 STATS",
   "version": "0.1.0",
   "identifier": "com.ferniplayer.cs2stats",
   "build": {

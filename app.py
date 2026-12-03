@@ -340,7 +340,7 @@ def utils_notify():
     if "enabled" in body:
         db.set_setting("notify_enabled", "1" if body["enabled"] else "0")
     if body.get("test"):
-        ok = u.notify("CS2 FerniPlayer", "Así te avisaré cuando tu partida esté lista o salte una alerta de precio.", force=True)
+        ok = u.notify("CS2 STATS", "Así te avisaré cuando tu partida esté lista o salte una alerta de precio.", force=True)
         return jsonify({"ok": ok, "message": "Notificación de prueba enviada" if ok else "No se pudo mostrar la notificación"})
     return jsonify({"ok": True})
 

@@ -125,7 +125,7 @@ def import_demo(path):
             from . import analysis, utils_extra
             res_txt = {"W": "Victoria", "L": "Derrota", "T": "Empate"}.get(m.get("result"), "")
             tip = analysis.tip_line(mid)   # el consejo principal del informe post-partida
-            utils_extra.notify_async("Partida lista · CS2 FerniPlayer",
+            utils_extra.notify_async("Partida lista · CS2 STATS",
                                      f"{(m.get('map') or '').replace('de_', '').title()} {m.get('my_score')}–{m.get('enemy_score')} "
                                      f"({res_txt}) · rating {m.get('rating')} · {m.get('kills')}/{m.get('deaths')}. "
                                      + (f"{tip} " if tip else "") + "Informe completo en Análisis → Post-partida.")

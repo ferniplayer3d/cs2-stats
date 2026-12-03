@@ -129,7 +129,7 @@ def check_alerts():
         if hit:
             fired += 1
             word = "ha subido a" if a["cond"] == "above" else "ha bajado a"
-            notify("Alerta de precio · CS2 FerniPlayer",
+            notify("Alerta de precio · CS2 STATS",
                    f"{a['item']} {word} {eur:.2f} € (tu alerta: {a['price_eur']:.2f} €)".replace(".", ","))
     return fired
 

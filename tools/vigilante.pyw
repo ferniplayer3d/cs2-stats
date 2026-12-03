@@ -1,4 +1,4 @@
-"""Vigilante de CS2: arranca CS2 FerniPlayer en cuanto abres CS2.
+"""Vigilante de CS2: arranca CS2 STATS en cuanto abres CS2.
 
 Se ejecuta sin ventana al iniciar Windows (acceso directo en la carpeta Inicio, que la app crea o
 quita desde Configuración). Cada pocos segundos mira si cs2.exe está abierto y, si la app no está
@@ -100,7 +100,7 @@ TOAST = {
 def notify_started(mode):
     try:
         from cs2stats.winnotify import toast
-        toast("CS2 FerniPlayer en marcha", TOAST.get(mode, TOAST["close"]))
+        toast("CS2 STATS en marcha", TOAST.get(mode, TOAST["close"]))
     except Exception as e:
         log(f"sin aviso: {e}")
 
@@ -118,7 +118,7 @@ def start_app(open_browser=False):
         env["CS2STATS_NO_BROWSER"] = "1"
     # Ventana de consola minimizada (como iniciar.bat): se puede cerrar cuando quieras.
     # «start» la crea como proceso aparte: la app sigue aunque el vigilante se reinicie.
-    subprocess.Popen(["cmd", "/c", "start", "CS2 FerniPlayer", "/min", str(ROOT / "iniciar.bat")],
+    subprocess.Popen(["cmd", "/c", "start", "CS2 STATS", "/min", str(ROOT / "iniciar.bat")],
                      cwd=str(ROOT), env=env, creationflags=NO_WINDOW)
 
 

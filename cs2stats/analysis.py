@@ -495,7 +495,7 @@ def tilt_check_async():
             db.set_setting("tilt_notified", key)
             from . import utils_extra
             txt = "; ".join(s["reasons"])
-            utils_extra.notify("¿Un descanso? · CS2 FerniPlayer",
+            utils_extra.notify("¿Un descanso? · CS2 STATS",
                                txt[0].upper() + txt[1:] + ". Levántate 10–15 minutos, bebe agua y vuelve con la cabeza fría.")
         except Exception as e:
             print("[tilt]", e)

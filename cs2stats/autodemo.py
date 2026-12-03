@@ -289,7 +289,7 @@ def check_queue(notify=True):
     if fresh and notify:
         from .utils_extra import notify_async
         n = len(pending)
-        notify_async("Partida terminada · CS2 FerniPlayer",
+        notify_async("Partida terminada · CS2 STATS",
                      (f"Tu partida ya tiene repetición. " if len(fresh) == 1 else f"{len(fresh)} partidas nuevas con repetición. ")
                      + (f"{n} en cola: " if n > 1 else "")
                      + "descárgala en CS2 (Ver → Tus partidas) y la analizo al momento, o se procesará sola al cerrar CS2.")

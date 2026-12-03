@@ -29,7 +29,8 @@ from . import clipenc, config, db, gsi, procs
 
 VCON_PORT = 29000              # VConsole: CS2 lo abre solo en modo herramientas (-tools)
 TICKRATE = 64
-SCENE = "CS2 FerniPlayer"      # escena de OBS que la app crea (si no existe) con la captura de CS2
+OLD_SCENE = "CS2 FerniPlayer"
+SCENE = "CS2 STATS"            # escena de OBS que la app crea (si no existe) con la captura de CS2
 CS2_WINDOW = "Counter-Strike 2:SDL_app:cs2.exe"
 NO_WINDOW = 0x08000000
 LOG = config.DATA_DIR / "clips" / "clip3d.log"
@@ -37,6 +38,7 @@ LOG = config.DATA_DIR / "clips" / "clip3d.log"
 _job = None
 _job_lock = threading.Lock()
 _launched_cs2 = False          # CS2 lo abrió esta app (en modo herramientas)
+_launched_obs = None           # PID de OBS si lo abrió esta app (se cierra al acabar)
 _launched_size = None          # tamaño pedido al abrirlo (Windows no deja la ventana mayor que el monitor)
 
 
@@ -194,13 +196,16 @@ def fit_capture(obs):
 
 
 def ensure_scene(obs):
-    """La escena «CS2 FerniPlayer» con la captura de la ventana de CS2 (tu escena normal no se toca).
+    """La escena «CS2 STATS» con la captura de la ventana de CS2 (tu escena normal no se toca).
 
     Captura de ventana con Windows Graphics Capture (method 2), no la captura de juego: esa inyecta un
     hook en CS2 y en modo herramientas tardaba en engancharse (salían ~25 s en negro, 3 dic 2026).
     La de Windows no toca CS2 y graba aunque la ventana no tenga el foco. Se ajusta al tamaño del vídeo."""
     created = False
     scenes = {s["sceneName"] for s in obs.call("GetSceneList").get("scenes", [])}
+    if SCENE not in scenes and OLD_SCENE in scenes:   # la app se llamaba CS2 FerniPlayer
+        obs.call("SetSceneName", {"sceneName": OLD_SCENE, "newSceneName": SCENE})
+        scenes.add(SCENE)
     if SCENE not in scenes:
         obs.call("CreateScene", {"sceneName": SCENE})
         created = True
@@ -361,7 +366,10 @@ def check():
            "demos": [r["id"] for r in db.q("SELECT id, demo_file FROM matches WHERE demo_file IS NOT NULL")
                      if Path(r["demo_file"]).exists()],
            "job": status()}
-    if obs_running and out["obs"]["ws_enabled"]:
+    if obs_running and out["obs"]["ws_enabled"] and not procs.tcp_listening(out["obs"]["port"]):
+        out["obs"]["error"] = ("sin ventana ni WebSocket, seguramente colgado al cerrarlo: ciérralo en el "
+                               "Administrador de tareas (obs64.exe) y la app lo abrirá sola")
+    elif obs_running and out["obs"]["ws_enabled"]:
         try:
             o = obs_connect(timeout=2)
             try:
@@ -407,6 +415,7 @@ def _sleep(sec):
 
 
 def _open_obs():
+    global _launched_obs
     od = obs_dir()
     if not od:
         raise RuntimeError("OBS Studio no está instalado")
@@ -416,18 +425,86 @@ def _open_obs():
     if "obs64.exe" not in procs.process_names():
         _set(step="Abriendo OBS…")
         bindir = od / "bin" / "64bit"
-        subprocess.Popen([str(bindir / "obs64.exe"), "--minimize-to-tray", "--disable-shutdown-check"],
-                         cwd=str(bindir), creationflags=0x00000008 | 0x00000200)   # DETACHED + NEW_PROCESS_GROUP
+        # minimizado en la bandeja y sin el aviso de «OBS no se cerró bien» que bloquearía el arranque
+        pr = subprocess.Popen([str(bindir / "obs64.exe"), "--minimize-to-tray", "--disable-shutdown-check",
+                               "--disable-missing-files-check", "--disable-updater"],
+                              cwd=str(bindir), creationflags=0x00000008 | 0x00000200)   # DETACHED + NEW_PROCESS_GROUP
+        _launched_obs = pr.pid
+        _log("OBS abierto por la app, PID", pr.pid)
+    else:
+        # OBS a veces se queda colgado al cerrarlo: el proceso sigue vivo, pero sin ventana ni WebSocket
+        # (visto el 3 dic 2026). Si no lo abrió la app y no escucha, no se toca: se avisa
+        t = time.time()
+        while not procs.tcp_listening(cfg["port"]):
+            if "obs64.exe" not in procs.process_names():
+                return _open_obs()   # se acabó de cerrar: se abre de nuevo
+            if time.time() - t > 15:
+                raise RuntimeError("OBS está abierto pero no responde (seguramente se quedó colgado al cerrarlo). "
+                                   "Ciérralo en el Administrador de tareas (obs64.exe) y vuelve a pulsar: "
+                                   "la app lo abrirá sola.")
+            _sleep(1)
     t = time.time()
     while True:
         try:
-            return obs_connect(timeout=3)
+            o = obs_connect(timeout=3)
+            # recién abierto, OBS acepta la conexión pero responde «not ready» unos segundos (3 dic 2026)
+            while True:
+                try:
+                    o.call("GetRecordStatus")
+                    return o
+                except ObsError as e:
+                    if "not ready" not in str(e).lower() or time.time() - t > 60:
+                        o.close()
+                        raise
+                    _sleep(1)
         except (OSError, ObsError) as e:
             if isinstance(e, ObsError) and "contraseña" in str(e):
                 raise RuntimeError(str(e))
             if time.time() - t > 40:
                 raise RuntimeError("OBS no responde por WebSocket: " + str(e))
             _sleep(1)
+
+
+def _obs_main_window(pid):
+    """Ventana principal de OBS («OBS 33.0.1 - Perfil: …») del proceso pid, aunque esté oculta en la bandeja."""
+    import ctypes
+    from ctypes import wintypes as W
+    u = ctypes.windll.user32
+    found = []
+
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def cb(h, _l):
+        p = W.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(p))
+        if p.value == pid:
+            t = ctypes.create_unicode_buffer(256)
+            c = ctypes.create_unicode_buffer(256)
+            u.GetWindowTextW(h, t, 256)
+            u.GetClassNameW(h, c, 256)
+            if t.value.startswith("OBS ") and "QWindowIcon" in c.value:
+                found.append(h)
+        return True
+
+    u.EnumWindows(cb, 0)
+    return found[0] if found else None
+
+
+def _close_obs(timeout=20):
+    """Cierra con normalidad el OBS que abrió la app: WM_CLOSE a su ventana principal, como la X (OBS guarda
+    su configuración). taskkill sin /F no basta con OBS minimizado en la bandeja (probado el 3 dic 2026).
+    Si el usuario lo abrió él, no se toca."""
+    import ctypes
+    global _launched_obs
+    pid, _launched_obs = _launched_obs, None
+    h = _obs_main_window(pid)
+    if not h:
+        _log("no encuentro la ventana de OBS: se deja abierto")
+        return
+    ctypes.windll.user32.PostMessageW(h, 0x0010, 0, 0)   # WM_CLOSE
+    t = time.time()
+    while time.time() - t < timeout and "obs64.exe" in procs.process_names():
+        time.sleep(0.5)
+    _log("OBS cerrado" if "obs64.exe" not in procs.process_names() else "OBS no se cerró (se deja abierto)")
 
 
 def _launch_cs2(sp, size, tries=3, wait=25):
@@ -823,6 +900,8 @@ def _run(items, opts):
                 obs.close()
         except OSError:
             pass
+        if _launched_obs:
+            _close_obs()
         if nc:
             try:
                 if hud_set:

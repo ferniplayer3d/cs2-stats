@@ -897,7 +897,10 @@ body { padding-left: var(--side-w); }
 .side { position: fixed; inset: 0 auto 0 0; width: var(--side-w); z-index: 6; display: flex; flex-direction: column; gap: 14px;
   padding: 22px 14px 16px; background: color-mix(in srgb, var(--surface) 92%, transparent); border-right: 1px solid var(--border);
   box-shadow: 1px 0 0 rgb(var(--acc-rgb) / calc(.3 * var(--nk))), 8px 0 30px rgb(var(--acc2-rgb) / calc(.1 * var(--nk))); overflow-y: auto; scrollbar-width: thin; }
-.side-brand { display: block; padding: 4px 12px 14px; text-decoration: none; font-size: calc(22px * var(--fs)); border-bottom: 1px solid var(--border); }
+.side-brand { display: block; text-align: center; padding: 4px 12px 14px; text-decoration: none; font-size: calc(22px * var(--fs)); border-bottom: 1px solid var(--border); }
+/* Logo centrado con la firma debajo, alineada con el final de «STATS» */
+.side-brand .logo { display: inline-flex; flex-direction: column; align-items: flex-end; line-height: 1.1; }
+.side-brand .by { margin-top: 3px; font-size: calc(11px * var(--fs)); font-weight: 600; letter-spacing: .06em; color: var(--text-2); text-shadow: none; }
 .side-tabs.tabs { flex-direction: column; gap: 4px; padding: 6px; border-radius: 14px; background: none; border: 0; }
 .side-tabs.tabs > a { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-radius: 11px; font-size: calc(15.5px * var(--fs)); font-weight: 600; }
 .side-tabs svg, .side-btn svg { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
@@ -926,7 +929,7 @@ details.fold.flash-sec { animation: flashSec 1.2s ease-out; }
 @media (max-width: 1100px) {
   :root { --side-w: 78px; }
   .side { padding: 16px 10px; }
-  .side-brand .neon, .side-tabs.tabs > a span, .side-btn span, .side-btn kbd { display: none; }
+  .side-brand .neon, .side-brand .by, .side-tabs.tabs > a span, .side-btn span, .side-btn kbd { display: none; }
   .side-brand { padding: 4px 0 12px; text-align: center; font-size: calc(17px * var(--fs)); }
   .side-tabs.tabs > a, .side-btn { justify-content: center; padding: 12px 0; }
   .side.an-open #sideSub, .side.clips-open #sideSubClips { max-height: 0; margin: 0; border: 0; }
@@ -1116,3 +1119,4 @@ html.rm *, html.rm *::before, html.rm *::after { animation-duration: .001ms !imp
 .c3-check { display: grid; gap: 6px; padding: 12px 14px; margin-bottom: 12px; border-radius: 12px; background: rgb(255 255 255 / .03); border: 1px solid var(--border); color: var(--text-2); }
 .c3-check .linkbtn { justify-self: start; }
 .clip-it.c3-it { grid-template-columns: 64px 1fr auto; cursor: default; }
+

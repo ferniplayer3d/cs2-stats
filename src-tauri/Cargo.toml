@@ -1,7 +1,7 @@
 [package]
 name = "cs2-ferniplayer"
 version = "0.1.0"
-description = "CS2 FerniPlayer: estadísticas de CS2 en tu PC"
+description = "CS2 STATS: estadísticas de CS2 en tu PC"
 edition = "2021"
 
 [build-dependencies]

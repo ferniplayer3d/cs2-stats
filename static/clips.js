@@ -124,7 +124,7 @@ function drawBackdrop(g, L, T) {
 function drawBrand(g, x, y, T, size = 34) {
   g.font = `800 ${size}px 'Segoe UI', system-ui, sans-serif`; g.textBaseline = "alphabetic"; g.textAlign = "left";
   g.fillStyle = "#f3eefb"; g.fillText("CS2", x, y);
-  g.fillStyle = T.rgb(T.neon); g.shadowColor = T.rgb(T.neon, .9); g.shadowBlur = 16; g.fillText("FerniPlayer", x + g.measureText("CS2 ").width, y); g.shadowBlur = 0;
+  g.fillStyle = T.rgb(T.neon); g.shadowColor = T.rgb(T.neon, .9); g.shadowBlur = 16; g.fillText("STATS", x + g.measureText("CS2 ").width, y); g.shadowBlur = 0;
 }
 const MOM_LABEL = h => h.kinds.includes("ace") ? "ACE" : h.kinds.includes("4k") ? "4K" : h.kinds.includes("clutch") ? (h.tags.find(t => t.startsWith("1v")) || "Clutch").split(" ")[0] : h.kinds.includes("3k") ? "3K" : `${h.damage} DAÑO`;
 
@@ -586,7 +586,7 @@ function muxMP4({ width, height, fps, samples, avcC, fam = "avc" }) {
     const minf = box("minf", full("vmhd", 0, 1, zeros(8)), box("dinf", full("dref", 0, 0, u32(1), full("url ", 0, 1))), stbl);
     const mdia = box("mdia",
       full("mdhd", 0, 0, u32(0), u32(0), u32(TS), u32(mediaDur), u16(0x55c4), u16(0)),
-      full("hdlr", 0, 0, u32(0), str("vide"), zeros(12), str("CS2 FerniPlayer\0")),
+      full("hdlr", 0, 0, u32(0), str("vide"), zeros(12), str("CS2 STATS\0")),
       minf);
     const tkhd = full("tkhd", 0, 3, u32(0), u32(0), u32(1), u32(0), u32(movieDur), zeros(8), u16(0), u16(0), u16(0), u16(0), matrix, u32(width << 16), u32(height << 16));
     // Lista de edición siempre: dice al reproductor que el vídeo empieza en 0 y dura exactamente esto
@@ -905,7 +905,7 @@ function renderClips3D() {
     : !o.ws_enabled ? `${ok(false)} OBS: activa <b>Herramientas → Configuración del servidor WebSocket → «Habilitar servidor WebSocket»</b> (una sola vez)`
       : o.ok ? `${ok(true)} OBS ${esc(o.version || "")} conectado`
         : o.running ? `${ok(false)} OBS abierto pero no responde${o.error ? ": " + esc(o.error) : ""}`
-          : `${ok(true)} OBS listo (la app lo abrirá al grabar)`;
+          : `${ok(true)} OBS cerrado: la app lo abrirá al grabar (minimizado) y lo cerrará al acabar`;
   const csTxt = !cs.installed ? `${ok(false)} no encuentro CS2`
     : cs.in_match ? `${ok(false)} estás en una partida: graba cuando acabes`
       : cs.console ? `${ok(true)} CS2 abierto en modo herramientas y preparado`
@@ -941,7 +941,7 @@ function renderClips3D() {
         <span class="clip-txt"><b>${esc(MAPS(h.map))} · ronda ${h.round}</b><small>${h.tags.map(esc).join(" · ")} · ${shortDate(h.played_at)}</small></span>
         <button class="btn c3-one" data-k="${clipKey(h)}"${ready ? "" : " disabled"}>🎥 Grabar 3D</button></div>`).join("")}</div>`
       : `<div class="empty">Ninguno de tus momentos tiene la demo en el disco (se guardan las 10 últimas).</div>`}
-    <p class="aim-note">La app abre CS2 por Steam en su modo oficial de herramientas (<code>-tools</code>, necesita el DLC gratuito «Counter-Strike 2 Workshop Tools»), con la ventana del juego a la calidad elegida y sin el Asset Browser, le manda los comandos por VConsole, carga la demo en el instante de la jugada, pone la cámara en ti y OBS graba en tiempo real con la escena «CS2 FerniPlayer» (se crea sola; tus escenas no se tocan).
+    <p class="aim-note">La app abre CS2 por Steam en su modo oficial de herramientas (<code>-tools</code>, necesita el DLC gratuito «Counter-Strike 2 Workshop Tools»), con la ventana del juego a la calidad elegida y sin el Asset Browser, le manda los comandos por VConsole, carga la demo en el instante de la jugada, pone la cámara en ti y OBS graba en tiempo real con la escena «CS2 STATS» (se crea sola; tus escenas no se tocan).
       Mientras graba, OBS se pone a esa resolución, tu micrófono y el audio del escritorio se silencian (el clip lleva solo el sonido de CS2) y CS2 suena aunque esté en segundo plano; al acabar todo vuelve a como estaba. El sonido se normaliza al guardar.
       No inyecta nada ni toca la memoria o los archivos de CS2. En modo herramientas no se pueden jugar partidas oficiales, así que al acabar la app cierra CS2 con normalidad. Mientras graba, no uses el ratón ni el teclado en CS2. El vídeo final va a tu carpeta de clips.</p>`;
   $("#c3Re").onclick = () => { box.querySelector(".c3-check").style.opacity = .5; loadClips3D(); };

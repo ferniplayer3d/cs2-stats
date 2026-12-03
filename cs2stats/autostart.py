@@ -73,7 +73,7 @@ def enable():
     STARTUP.mkdir(parents=True, exist_ok=True)
     ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut({_ps_quote(LINK)});"
           f"$s.TargetPath={_ps_quote(PYTHONW)};$s.Arguments={_ps_quote(chr(34) + str(SCRIPT) + chr(34))};"
-          f"$s.WorkingDirectory={_ps_quote(ROOT)};$s.Description='Arranca CS2 FerniPlayer al abrir CS2';$s.Save()")
+          f"$s.WorkingDirectory={_ps_quote(ROOT)};$s.Description='Arranca CS2 STATS al abrir CS2';$s.Save()")
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True,
                        timeout=30, creationflags=NO_WINDOW)
     if not LINK.exists():

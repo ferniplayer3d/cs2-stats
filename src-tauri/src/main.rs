@@ -1,4 +1,4 @@
-// CS2 FerniPlayer (escritorio): ventana propia con WebView2 que muestra la interfaz de siempre.
+// CS2 STATS (escritorio): ventana propia con WebView2 que muestra la interfaz de siempre.
 // Arranca el servidor Flask como proceso hijo (o usa el que ya esté funcionando, p. ej. el del
 // vigilante) y lo cierra al salir. Cerrar la ventana la manda a la bandeja: el servidor sigue
 // registrando el GSI de tus partidas. Nada de esto toca CS2.
@@ -212,7 +212,7 @@ fn main() {
                 register_exe(&root, clip_port);
             }
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("CS2 FerniPlayer")
+                .title("CS2 STATS")
                 .visible(!start_hidden)
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(960.0, 600.0)
@@ -228,12 +228,12 @@ fn main() {
                 })
                 .build()?;
 
-            let abrir = MenuItem::with_id(app, "abrir", "Abrir CS2 FerniPlayer", true, None::<&str>)?;
+            let abrir = MenuItem::with_id(app, "abrir", "Abrir CS2 STATS", true, None::<&str>)?;
             let salir = MenuItem::with_id(app, "salir", "Salir (deja de registrar partidas)", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&abrir, &salir])?;
             TrayIconBuilder::with_id("bandeja")
                 .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("CS2 FerniPlayer")
+                .tooltip("CS2 STATS")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| match e.id.as_ref() {

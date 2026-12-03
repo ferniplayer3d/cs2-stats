@@ -133,7 +133,7 @@ def choose_dir():
     ps = ("Add-Type -AssemblyName System.Windows.Forms;"
           "$o=New-Object System.Windows.Forms.Form -Property @{TopMost=$true;ShowInTaskbar=$false};"
           "$d=New-Object System.Windows.Forms.FolderBrowserDialog;"
-          "$d.Description='Carpeta donde se guardan los clips de CS2 FerniPlayer';"
+          "$d.Description='Carpeta donde se guardan los clips de CS2 STATS';"
           "$d.ShowNewFolderButton=$true;$d.SelectedPath=$env:CS2FP_DIR;"
           "if($d.ShowDialog($o) -eq 'OK'){[Console]::OutputEncoding=[Text.Encoding]::UTF8;$d.SelectedPath}")
     env = dict(os.environ, CS2FP_DIR=str(cur if cur.exists() else cur.parent))

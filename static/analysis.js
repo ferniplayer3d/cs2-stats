@@ -416,7 +416,7 @@ function cardCanvas() {
   g.strokeStyle = rgb(acc, .9); g.lineWidth = 3; g.shadowColor = rgb(acc, .9); g.shadowBlur = 18;
   rr(g, 18, 18, 1164, 594, 26); g.stroke(); g.shadowBlur = 0;
   g.font = "800 34px 'Segoe UI', system-ui, sans-serif"; g.fillStyle = "#f3eefb"; g.fillText("CS2", 60, 82);
-  g.fillStyle = rgb(neon); g.shadowColor = rgb(neon, .9); g.shadowBlur = 16; g.fillText("FerniPlayer", 60 + g.measureText("CS2 ").width, 82); g.shadowBlur = 0;
+  g.fillStyle = rgb(neon); g.shadowColor = rgb(neon, .9); g.shadowBlur = 16; g.fillText("STATS", 60 + g.measureText("CS2 ").width, 82); g.shadowBlur = 0;
   return { c, g, acc, a2, neon, rgb };
 }
 function rr(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
@@ -455,7 +455,7 @@ function exportSeasonCard() {
     ["ADR", dec(K.adr, 1), "daño por ronda"], ["HS %", K.hs != null ? dec(K.hs, 1) + " %" : "—", ""],
     ["Multikills", thou((K.k3 || 0) + (K.k4 || 0) + (K.k5 || 0)), `ACE ${K.k5 || 0} · 4K ${K.k4 || 0}`], ["MVPs", thou(K.mvps || 0), ""],
   ], 215);
-  g.fillStyle = "#8d82a0"; g.font = "17px 'Segoe UI', system-ui, sans-serif"; g.fillText(`Generado el ${new Date().toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" })} con CS2 FerniPlayer`, 60, 585);
+  g.fillStyle = "#8d82a0"; g.font = "17px 'Segoe UI', system-ui, sans-serif"; g.fillText(`Generado el ${new Date().toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" })} con CS2 STATS`, 60, 585);
   cardDownload(k.c, `cs2-resumen-${isoDay(new Date())}.png`);
 }
 function exportMatchCard(d) {
@@ -484,7 +484,7 @@ function exportMatchCard(d) {
     const n = d.rounds.length, w = Math.min(38, (1080 - (n - 1) * 4) / n);
     d.rounds.forEach((rd, i) => { g.fillStyle = rd.won ? "rgba(74,222,128,.85)" : "rgba(248,113,113,.75)"; rr(g, 60 + i * (w + 4), 530, w, 16, 4); g.fill(); });
   }
-  g.fillStyle = "#8d82a0"; g.font = "17px 'Segoe UI', system-ui, sans-serif"; g.fillText("CS2 FerniPlayer", 60, 590);
+  g.fillStyle = "#8d82a0"; g.font = "17px 'Segoe UI', system-ui, sans-serif"; g.fillText("CS2 STATS", 60, 590);
   cardDownload(k.c, `cs2-${MAPS(m.map).toLowerCase()}-${(m.played_at || "").slice(0, 10)}.png`);
 }
 $("#btnCardSeason").onclick = e => { e.stopPropagation(); exportSeasonCard(); };

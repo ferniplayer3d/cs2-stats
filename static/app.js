@@ -859,7 +859,7 @@ function lookPageHTML() {
         </div>
         <div class="look-side">
           <div class="look-prev">
-            <div class="look-prev-top"><span class="neon">FerniPlayer</span><span class="look-hex" id="lookHex"></span></div>
+            <div class="look-prev-top"><span class="neon">CS2 STATS</span><span class="look-hex" id="lookHex"></span></div>
             <div class="look-prev-bar"><i></i></div>
             <div class="look-prev-row"><span class="btn primary">Botón</span><label class="switch" style="margin:0"><input type="checkbox" checked tabindex="-1"></label><span class="chip imp">Etiqueta</span></div>
           </div>
@@ -996,7 +996,7 @@ async function openSettings() {
       </div>${E}
       ${P("inicio")}
       <div class="item"><b>Arrancar con CS2</b>
-        <label class="switch"><input type="checkbox" id="asOn" ${as.enabled ? "checked" : ""}> Abrir CS2 FerniPlayer automáticamente al arrancar CS2</label>
+        <label class="switch"><input type="checkbox" id="asOn" ${as.enabled ? "checked" : ""}> Abrir CS2 STATS automáticamente al arrancar CS2</label>
         <div style="font-size:calc(12px * var(--fs));margin-top:4px;color:var(--muted)">${as.enabled ? (as.running ? "Vigilando: en cuanto abras CS2 se pone en marcha (en la bandeja de Windows, sin tapar el juego)." : "Activado: empezará a vigilar al iniciar Windows.") : "Desactivado: tendrás que abrirla tú (app de escritorio o iniciar.bat)."}</div>
         <div class="as-browser${as.enabled ? "" : " off"}" role="radiogroup" aria-label="Mostrar la app">
           <span>Mostrar la app</span>
@@ -1627,7 +1627,7 @@ function showView() {
   $("#side").classList.toggle("an-open", v === "analysis");
   $("#side").classList.toggle("clips-open", v === "clips");
   $("#pageTitle").textContent = VIEW_TITLES[v];
-  document.title = `${VIEW_TITLES[v]} · CS2 FerniPlayer`;
+  document.title = `${VIEW_TITLES[v]} · CS2 STATS`;
   const apply = () => {
     Object.entries(VIEWS).forEach(([k, sel]) => { $(sel).hidden = k !== v; $(sel).classList.remove("view-out"); });
     const fb = $("#filtersBar"), fbWas = fb.hidden;
