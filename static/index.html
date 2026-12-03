@@ -75,6 +75,7 @@ window.cs2Look = (() => {
       <a href="#analisis" data-sub="an-granadas">Granadas</a>
     </div>
     <a href="#replay" data-view="replay" title="Replay"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9 5 3-5 3z"/></svg><span>Replay</span></a>
+    <a href="#lineups" data-view="lineups" title="Lineups"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="2.2"/><path d="M7.8 16.6C10 9 14 5.5 18.5 5"/><circle cx="18.5" cy="5" r="2.5" stroke-dasharray="2 2"/></svg><span>Lineups</span></a>
     <a href="#clips" data-view="clips" title="Clips"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="13" height="11" rx="2.5"/><path d="m16 10.5 5-3v10l-5-3M3 4.5h13"/></svg><span>Clips</span></a>
     <div class="side-sub" id="sideSubClips" aria-label="Apartados de Clips">
       <a href="#clips" data-sub="clips-2d">2D</a>
@@ -250,6 +251,32 @@ window.cs2Look = (() => {
   </section>
 </main>
 
+<main id="viewLineups" hidden>
+  <section class="card lu-card">
+    <div class="lu-top">
+      <div id="luMaps" class="seg lu-maps" aria-label="Mapa"></div>
+      <div class="lu-filters">
+        <div id="luKind" class="seg" aria-label="Tipo de granada"></div>
+        <div id="luTeam" class="seg" aria-label="Equipo"></div>
+        <div id="luShow" class="seg" aria-label="Mostrar"></div>
+      </div>
+    </div>
+    <div id="luMsg" hidden></div>
+    <div id="luStage" class="lu-stage" hidden>
+      <div class="lu-mapwrap">
+        <div id="luRadar" class="lu-radar"></div>
+        <div id="luLayer" class="seg lu-layer" hidden></div>
+        <div class="lu-legend" id="luLegend"></div>
+      </div>
+      <aside id="luSide" class="lu-side"></aside>
+    </div>
+  </section>
+  <details class="card fold" data-key="lu-demos" id="lu-demos">
+    <summary><h2>Demos de profesionales <small class="tag" id="luDemosTag">carpeta demos\pro</small></h2></summary>
+    <div id="luDemos"></div>
+  </details>
+</main>
+
 <main id="viewStats">
   <section id="live" class="card live" hidden></section>
   <div id="tiltBanner" class="tilt-banner" hidden role="status"></div>
@@ -345,5 +372,6 @@ window.cs2Look = (() => {
 <script src="/static/analysis.js"></script>
 <script src="/static/clips.js"></script>
 <script src="/static/replay.js"></script>
+<script src="/static/lineups.js"></script>
 </body>
 </html>

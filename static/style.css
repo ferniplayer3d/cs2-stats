@@ -1120,3 +1120,82 @@ html.rm *, html.rm *::before, html.rm *::after { animation-duration: .001ms !imp
 .c3-check .linkbtn { justify-self: start; }
 .clip-it.c3-it { grid-template-columns: 64px 1fr auto; cursor: default; }
 
+
+/* Lineups */
+.lu-card { padding: 14px 16px; }
+.lu-top { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.lu-maps { flex-wrap: wrap; }
+.lu-maps small { opacity: .7; font-size: .8em; margin-left: 3px; }
+.lu-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.lu-stage { display: grid; grid-template-columns: minmax(0, min(74vh, 760px)) minmax(280px, 1fr); gap: 14px; align-items: start; }
+.lu-mapwrap { position: relative; }
+.lu-radar { position: relative; aspect-ratio: 1; width: 100%; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); box-shadow: var(--glow-soft); background: #0b0712; }
+.lu-radar img, .lu-radar svg { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; }
+.lu-radar img { opacity: .85; }
+.lu-layer { position: absolute; top: 8px; left: 8px; }
+.lu-layer[hidden] { display: none; }
+.lu-legend { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 6px; font-size: calc(12px * var(--fs)); color: var(--text-2); }
+.lu-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+.lu-pin { cursor: pointer; transition: opacity .15s; }
+.lu-pin circle { fill: rgb(11 7 18 / .78); stroke: var(--c); stroke-width: 2.5; transition: stroke-width .15s; }
+.lu-pin.rec circle { filter: drop-shadow(0 0 5px var(--c)); }
+.lu-pin:hover circle, .lu-pin.on circle { stroke-width: 4; filter: drop-shadow(0 0 8px var(--c)); }
+.lu-pin.dim { opacity: .28; }
+.lu-pin .cnt { font: 700 13px system-ui, sans-serif; fill: #fff; paint-order: stroke; stroke: #0b0712; stroke-width: 3px; }
+.lu-traj { fill: none; stroke: var(--c); stroke-width: 2; stroke-dasharray: 6 5; opacity: .55; pointer-events: none; }
+.lu-traj.on { stroke-width: 3.5; stroke-dasharray: none; opacity: 1; filter: drop-shadow(0 0 4px var(--c)); }
+.lu-origin { cursor: pointer; }
+.lu-origin circle { fill: var(--accent); stroke: #fff; stroke-width: 2; }
+.lu-origin circle.t { fill: var(--t-side); } .lu-origin circle.ct { fill: var(--ct-side); }
+.lu-origin.on circle { stroke: var(--neon); stroke-width: 3; filter: drop-shadow(0 0 6px var(--neon)); }
+.lu-origin text { font: 800 11px system-ui, sans-serif; fill: #0b0712; text-anchor: middle; pointer-events: none; }
+.lu-side { min-width: 0; max-height: min(74vh, 760px); overflow-y: auto; padding-right: 4px; }
+.lu-head { display: grid; gap: 4px; margin-bottom: 10px; }
+.lu-head h3 { margin: 0; font-size: calc(16px * var(--fs)); }
+.lu-head small { color: var(--muted); }
+.lu-head .btn { justify-self: start; }
+.lu-list { display: grid; gap: 6px; }
+.lu-item { display: grid; grid-template-columns: 26px 1fr auto; gap: 10px; align-items: center; text-align: left; padding: 8px 10px; border-radius: 10px;
+  background: var(--surface-2); border: 1px solid transparent; color: var(--text); cursor: pointer; font: inherit; transition: border-color .15s, box-shadow .15s; }
+.lu-item:hover, .lu-item.on { border-color: var(--accent); box-shadow: var(--glow); }
+.lu-item img { width: 22px; height: 22px; }
+.lu-item-t { display: grid; min-width: 0; }
+.lu-item-t b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lu-item-t small { color: var(--muted); }
+.lu-item-r { display: flex; gap: 6px; align-items: center; }
+.lu-side-tag { font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 5px; color: #0b0712; background: var(--ct-side); }
+.lu-side-tag.t { background: var(--t-side); }
+.lu-rec { font-style: normal; font-size: 10px; font-weight: 800; color: var(--neon); letter-spacing: .04em; text-shadow: 0 0 8px rgb(var(--acc-rgb) / calc(.6 * var(--nk))); }
+.lu-star { font-style: normal; color: var(--warn); }
+.lu-ficha { display: grid; gap: 10px; }
+.lu-title { display: flex; gap: 12px; align-items: center; }
+.lu-title img { width: 34px; height: 34px; filter: drop-shadow(0 0 6px rgb(var(--acc-rgb) / .5)); }
+.lu-title h3 { margin: 0; font-size: calc(18px * var(--fs)); }
+.lu-title small { color: var(--muted); }
+.lu-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; }
+.lu-chip { display: grid; gap: 2px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); }
+.lu-chip small { color: var(--muted); font-size: calc(11px * var(--fs)); }
+.lu-chip.t b { color: var(--t-side); } .lu-chip.ct b { color: var(--ct-side); }
+.lu-seen, .lu-names, .lu-how p { margin: 0; color: var(--text-2); }
+.lu-how { display: grid; gap: 4px; }
+.lu-console { padding: 9px 12px; border-radius: 9px; background: #07040c; border: 1px solid var(--border); overflow-x: auto; }
+.lu-console code { white-space: nowrap; color: var(--neon); font-size: calc(12.5px * var(--fs)); }
+.lu-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.lu-actions .btn.on { border-color: var(--warn); color: var(--warn); }
+.lu-ficha h4 { margin: 6px 0 0; color: var(--text-2); }
+.lu-ficha .small { font-size: calc(12px * var(--fs)); margin: 0; }
+.lu-empty { display: grid; gap: 10px; padding: 18px 20px; border-radius: 12px; background: rgb(255 255 255 / .03); border: 1px solid var(--border); color: var(--text-2); }
+.lu-empty h3 { margin: 0; color: var(--text); }
+.lu-empty p, .lu-empty ol { margin: 0; }
+.lu-empty li { margin: 3px 0; }
+.lu-working { display: flex; gap: 8px; align-items: center; color: var(--neon); margin: 6px 0; }
+.lu-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgb(var(--neon-rgb) / .25); border-top-color: var(--neon); animation: lu-spin .8s linear infinite; }
+@keyframes lu-spin { to { transform: rotate(360deg); } }
+#luDemos { display: grid; gap: 10px; }
+#luDemos p { margin: 0; }
+.lu-table { width: 100%; border-collapse: collapse; font-size: calc(13px * var(--fs)); }
+.lu-table th, .lu-table td { padding: 6px 8px; border-bottom: 1px solid var(--grid); text-align: left; }
+.lu-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.lu-table td:first-child { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#luDemos .bad, .lu-table .bad { color: var(--bad); }
+@media (max-width: 1000px) { .lu-stage { grid-template-columns: 1fr; } .lu-side { max-height: none; } }

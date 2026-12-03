@@ -16,7 +16,7 @@ const postJSON = (u, b) => fetch(u, { method: "POST", headers: { "Content-Type":
 function goSection(key) {
   const d = document.querySelector(`details.fold[data-key="${key}"]`); if (!d) return;
   const view = Object.entries(VIEWS).find(([, sel]) => d.closest(sel))?.[0] || "stats";
-  const hash = { stats: "", extras: "#extras", analysis: "#analisis", replay: "#replay", clips: "#clips", news: "#noticias" }[view];
+  const hash = { stats: "", extras: "#extras", analysis: "#analisis", replay: "#replay", lineups: "#lineups", clips: "#clips", news: "#noticias" }[view];
   const go = () => {
     if (!d.open) animateDetails(d, true);
     d.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" });
@@ -495,7 +495,7 @@ let palItems = [], palSel = 0, palMatches = null, palReplays = null;
 function palBase() {
   const it = [];
   const view = (l, h, k) => it.push({ g: "Ir a", l, k: k || l, run: () => { location.hash = h; } });
-  view("Estadísticas", "#", "estadisticas inicio resumen"); view("Extras", "#extras"); view("Análisis", "#analisis"); view("Replay", "#replay", "replay repeticion 2d"); view("Noticias", "#noticias", "noticias parche market");
+  view("Estadísticas", "#", "estadisticas inicio resumen"); view("Extras", "#extras"); view("Análisis", "#analisis"); view("Replay", "#replay", "replay repeticion 2d"); view("Lineups", "#lineups", "lineups granadas humos smokes flashes molotov pros"); view("Noticias", "#noticias", "noticias parche market");
   document.querySelectorAll("details.fold[data-key]").forEach(d => {
     const h = d.querySelector("summary h2"); if (!h || d.hidden) return;
     const title = [...h.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join("").trim();

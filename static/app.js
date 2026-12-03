@@ -1613,13 +1613,13 @@ document.querySelectorAll("dialog").forEach(d => d.addEventListener("click", e =
 addEventListener("resize", () => { clearTimeout(renderChart._t); renderChart._t = setTimeout(renderChart, 150); });
 
 // ---------- Pestañas: Estadísticas / Noticias ----------
-const VIEWS = { stats: "#viewStats", extras: "#viewExtras", analysis: "#viewAnalysis", replay: "#viewReplay", clips: "#viewClips", news: "#viewNews" };
-const VIEW_TITLES = { stats: "Estadísticas", extras: "Extras", analysis: "Análisis", replay: "Replay", clips: "Clips", news: "Noticias" };
+const VIEWS = { stats: "#viewStats", extras: "#viewExtras", analysis: "#viewAnalysis", replay: "#viewReplay", lineups: "#viewLineups", clips: "#viewClips", news: "#viewNews" };
+const VIEW_TITLES = { stats: "Estadísticas", extras: "Extras", analysis: "Análisis", replay: "Replay", lineups: "Lineups", clips: "Clips", news: "Noticias" };
 let curView = null, viewTimer = null;
 // Apariencia → «Reducir animaciones» (clase rm) o la opción de Windows
 const reduceMotion = () => document.documentElement.classList.contains("rm") || matchMedia("(prefers-reduced-motion: reduce)").matches;
 function showView() {
-  const v = { "#noticias": "news", "#extras": "extras", "#replay": "replay", "#analisis": "analysis", "#clips": "clips" }[location.hash] || "stats";
+  const v = { "#noticias": "news", "#extras": "extras", "#replay": "replay", "#lineups": "lineups", "#analisis": "analysis", "#clips": "clips" }[location.hash] || "stats";
   const prev = curView;
   curView = v;
   // La pastilla del menú lateral se desliza ya; la página sale y entra con una transición corta
@@ -1631,8 +1631,9 @@ function showView() {
   const apply = () => {
     Object.entries(VIEWS).forEach(([k, sel]) => { $(sel).hidden = k !== v; $(sel).classList.remove("view-out"); });
     const fb = $("#filtersBar"), fbWas = fb.hidden;
-    fb.hidden = v === "news" || v === "replay";
+    fb.hidden = v === "news" || v === "replay" || v === "lineups";
     if (window.Replay) Replay.visible(v === "replay");
+    if (window.Lineups) Lineups.visible(v === "lineups");
     document.body.dataset.view = v;
     if (prev && prev !== v && !reduceMotion()) {
       const enter = [$(VIEWS[v])];
@@ -1648,7 +1649,7 @@ function showView() {
   clearTimeout(viewTimer);
   if (prev && prev !== v && !reduceMotion()) {
     $(VIEWS[prev]).classList.add("view-out");
-    if (!$("#filtersBar").hidden && (v === "news" || v === "replay")) $("#filtersBar").classList.add("view-out");
+    if (!$("#filtersBar").hidden && (v === "news" || v === "replay" || v === "lineups")) $("#filtersBar").classList.add("view-out");
     viewTimer = setTimeout(() => { $("#filtersBar").classList.remove("view-out"); apply(); }, 140);
   } else apply();
 }
@@ -1663,11 +1664,28 @@ function pillKey(g) {
   const host = g.closest("[id]");
   return (host ? host.id : "doc") + ":" + [...(host || document).querySelectorAll(".seg, .tabs")].indexOf(g);
 }
+// Menú lateral: los apartados de Análisis y Clips se pliegan/despliegan animando la altura (.34 s). Si la
+// pastilla midiera el botón a mitad de esa animación, acabaría en otro sitio (al bajar de Análisis a Replay
+// se quedaba en Noticias). Se mide dónde quedará: los apartados se ponen un instante en su estado final
+// sin animación y luego siguen animándose desde donde iban.
+function sideTop(g, on) {
+  if (g.id !== "tabs") return on.offsetTop;
+  const subs = [...g.querySelectorAll(":scope > .side-sub")];
+  const now = subs.map(el => { const cs = getComputedStyle(el); return [cs.maxHeight, cs.marginTop, cs.marginBottom]; });
+  subs.forEach(el => { el.style.transition = "none"; el.style.maxHeight = el.style.marginTop = el.style.marginBottom = ""; });
+  const y = on.offsetTop;
+  subs.forEach((el, i) => { [el.style.maxHeight, el.style.marginTop, el.style.marginBottom] = now[i]; });
+  void g.offsetHeight;
+  subs.forEach(el => { el.style.transition = ""; });
+  void g.offsetHeight;
+  subs.forEach(el => { el.style.maxHeight = el.style.marginTop = el.style.marginBottom = ""; });
+  return y;
+}
 function syncPill(g, animate = true) {
   const on = [...g.children].find(c => c.classList.contains("on") && !c.classList.contains("seg-pill"));
   let pill = [...g.children].find(c => c.classList.contains("seg-pill"));
   if (!on || !on.offsetWidth) { if (pill) pill.style.opacity = "0"; return; }
-  const key = pillKey(g), box = { x: on.offsetLeft, y: on.offsetTop, w: on.offsetWidth, h: on.offsetHeight };
+  const key = pillKey(g), box = { x: on.offsetLeft, y: sideTop(g, on), w: on.offsetWidth, h: on.offsetHeight };
   if (!pill) {
     pill = document.createElement("span");
     pill.className = "seg-pill"; pill.setAttribute("aria-hidden", "true");

@@ -857,6 +857,65 @@ def csstats_profile():
     return jsonify(json.loads(raw) if raw else None)
 
 
+# ---------- Lineups (de demos de profesionales en demos\pro) ----------
+@app.get("/api/lineups")
+def lineups_summary():
+    from cs2stats import lineups
+    return jsonify(lineups.summary())
+
+
+@app.get("/api/lineups/map/<map_name>")
+def lineups_map(map_name):
+    from cs2stats import lineups
+    if not map_name.replace("_", "").isalnum():
+        abort(400)
+    return jsonify(lineups.lineups(map_name))
+
+
+@app.post("/api/lineups/scan")
+def lineups_scan():
+    from cs2stats import lineups
+    threading.Thread(target=lineups.run_once, daemon=True, name="lineups-scan").start()
+    return jsonify(ok=True)
+
+
+@app.post("/api/lineups/fav")
+def lineups_fav():
+    from cs2stats import lineups
+    b = request.get_json(silent=True) or {}
+    if not b.get("key"):
+        abort(400)
+    lineups.set_fav(str(b["key"]), bool(b.get("on")))
+    return jsonify(ok=True)
+
+
+@app.post("/api/lineups/forget")
+def lineups_forget():
+    from cs2stats import lineups
+    lineups.forget(str((request.get_json(silent=True) or {}).get("path", "")))
+    return jsonify(ok=True)
+
+
+@app.post("/api/lineups/open")
+def lineups_open():
+    """Abre la carpeta demos\\pro o una página fija (HLTV, csnades) en Chrome."""
+    from cs2stats import lineups
+    from cs2stats.browser import open_url
+    b = request.get_json(silent=True) or {}
+    what = b.get("what")
+    if what == "folder":
+        os.startfile(lineups.PRO_DIR)
+    elif what == "hltv":
+        open_url("https://www.hltv.org/results?stars=1")
+    elif what == "csnades":
+        mp = str(b.get("map") or "").removeprefix("de_")
+        kind = {"smoke": "smokes", "flash": "flashbangs", "molotov": "molotovs"}.get(b.get("kind"), "")
+        open_url("https://csnades.gg/" + (f"{mp}/{kind}" if mp.isalnum() and kind else mp if mp.isalnum() else ""))
+    else:
+        abort(400)
+    return jsonify(ok=True)
+
+
 @app.get("/")
 def index():
     return send_from_directory(Path(app.root_path) / "static", "index.html", max_age=0)
@@ -883,6 +942,8 @@ if __name__ == "__main__":
         news.start_background(every_hours=6)  # noticias (traducidas), versión y market cap
         from cs2stats import utils_extra
         utils_extra.start_background()        # alertas de precio (cada hora) y copia semanal de la base de datos
+        from cs2stats import lineups
+        lineups.start_background()            # demos de profesionales en demos\pro (cada 30 s)
         try:  # arranque con CS2: si está activado y el vigilante no corre, se pone en marcha
             from cs2stats import autostart
             if autostart.status()["enabled"] and not autostart.watcher_running():
