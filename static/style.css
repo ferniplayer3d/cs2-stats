@@ -1051,6 +1051,7 @@ svg .ax { fill: var(--muted); font-size: calc(11px * var(--fs)); }
 .clip-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 14px 0 10px; }
 .clip-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .clip-actions .btn:disabled { opacity: .45; cursor: default; box-shadow: none; }
+.lu-shotsbar .btn:disabled, #luDemos .btn:disabled { opacity: .45; cursor: default; box-shadow: none; }
 .clip-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 8px; }
 .clip-it { display: grid; grid-template-columns: auto 64px 1fr auto; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 12px; cursor: pointer;
   background: var(--surface-2); border: 1px solid var(--border); transition: border-color .2s, box-shadow .2s, background-color .2s; }

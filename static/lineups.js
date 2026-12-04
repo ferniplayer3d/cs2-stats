@@ -211,7 +211,8 @@
   const todoMaps = () => S.sum ? S.sum.maps.filter(m => m.shots_todo > 0).length : 0;
   function allBtn(cls = "btn sm") {
     const n = todoAll();
-    if (!n || jobRunning()) return "";
+    if (jobRunning()) return "";
+    if (!n) return `<button class="${cls}" disabled title="Cuando añadas demos y salgan lineups nuevos (o se muevan los que ya hay), este botón hará sus fotos en CS2">Crear las miniaturas nuevas · todas hechas</button>`;
     return `<button class="${cls}" data-act="shotsAll" title="Abre CS2 una sola vez, recorre los mapas y fotografía los lineups sin miniatura o desfasados (unos 3,5 s por lineup). Al acabar cierra CS2 y OBS.">Crear las miniaturas nuevas (${nf(n)}${todoMaps() > 1 ? ` en ${todoMaps()} mapas` : ""})</button>`;
   }
   function shotsBar() {
@@ -219,7 +220,7 @@
     const old = L.filter(l => l.shot_old).length;
     const mapBtn = miss && !jobRunning() ? `<button class="btn sm" data-act="shotsMap" title="Abre CS2 en modo herramientas con el mapa en local, se coloca en cada lineup y hace las fotos con OBS (unos 3,5 s por lineup). Al acabar cierra CS2.">${miss > 1 ? `Hacer las ${nf(miss)} de este mapa` : "Hacer la de este mapa"}</button>` : "";
     return `<div class="lu-shotsbar"><span>Capturas en CS2: <b>${nf(have)}</b> de ${nf(L.length)}${old ? ` · ${nf(old)} desfasada${old > 1 ? "s" : ""}` : ""}</span>
-      ${mapBtn}${todoAll() > miss ? allBtn("btn ghost sm") : ""}
+      ${mapBtn}${allBtn(miss ? "btn ghost sm" : "btn sm")}
       ${jobLine()}</div>`;
   }
   function shotBox(l) {
@@ -278,7 +279,7 @@
     const working = st.running ? `<p class="lu-working"><span class="lu-spin"></span>Procesando ${esc(st.current || "")} (${Math.min(st.done + 1, st.total)} de ${st.total})…</p>`
       : s.pending ? `<p class="lu-working">${s.pending} ${s.pending > 1 ? "archivos nuevos esperando" : "archivo nuevo esperando"}${s.auto ? " (se procesan solos en unos segundos)" : ""}.</p>` : "";
     $("#luDemos").innerHTML = `<p class="muted">Deja aquí las demos de HLTV (el .rar tal cual o los .dem): <code>${esc(s.folder)}</code>. Se procesan solas; no hace falta abrir CS2.</p>
-      ${working}${!st.running && todoAll() ? `<p class="lu-working">${nf(todoAll())} lineup${todoAll() > 1 ? "s" : ""} sin miniatura de CS2 (nuevos o desfasados). ${allBtn()}</p>` : ""}${st.last_error ? `<p class="bad">Último error: ${esc(st.last_error)}</p>` : ""}
+      ${working}${st.running ? "" : `<p class="lu-working">${todoAll() ? `${nf(todoAll())} lineup${todoAll() > 1 ? "s" : ""} sin miniatura de CS2 (nuevos o desfasados).` : "Miniaturas de CS2: todas hechas."} ${allBtn()}</p>`}${st.last_error ? `<p class="bad">Último error: ${esc(st.last_error)}</p>` : ""}
       <div class="lu-actions"><button class="btn" data-open="hltv">Abrir resultados de HLTV</button><button class="btn" data-open="folder">Abrir la carpeta</button>
       <button class="btn ghost" data-act="scan">Procesar ahora</button></div>
       ${s.files.length ? `<div class="table-wrap"><table class="lu-table"><thead><tr><th>Archivo</th><th>Mapas</th><th class="num">Granadas</th><th>Estado</th><th>Fecha</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}`;
