@@ -51,6 +51,15 @@ CREATE TABLE IF NOT EXISTS nade_places (     -- zona del radar (callout) según 
     PRIMARY KEY (map, gx, gy, gz, place)
 );
 CREATE TABLE IF NOT EXISTS nade_favs (key TEXT PRIMARY KEY, at TEXT);
+-- Identidad fija de cada lineup (favoritos y capturas van por su key). seed = id del primer lanzamiento
+-- del grupo: los lanzamientos se agrupan por orden de id y las demos nuevas tienen ids mayores, así que
+-- el grupo de un lineup que ya existía conserva su seed aunque cambie su representante.
+-- shot_pos = desde dónde se hizo la captura en CS2 (para saber si se ha quedado desfasada)
+CREATE TABLE IF NOT EXISTS nade_ids (
+    map TEXT, seed INTEGER, key TEXT, kind TEXT, jump INTEGER, click TEXT,
+    sx REAL, sy REAL, sz REAL, pitch REAL, yaw REAL, shot_pos TEXT,
+    PRIMARY KEY (map, seed)
+);
 """
 with db.transaction() as _c:
     _c.executescript(SCHEMA)
@@ -384,6 +393,63 @@ def clusters(mp):
     return [g for g in groups if len(g) >= 2]
 
 
+_ids_lock = threading.Lock()
+
+
+def _assign_keys(mp, out):
+    """Pone a cada lineup su key fija (ver tabla nade_ids).
+
+    1. Grupo ya conocido (mismo seed) → la key de siempre, aunque el representante se haya movido.
+    2. Si no, un lineup conocido que se ha quedado sin grupo (p. ej. se quitó la demo de su primer
+       lanzamiento) y es el mismo lanzamiento (mismo tipo, técnica, sitio y ángulo) → hereda su key.
+    3. Si no, es nuevo: key = fav_key del representante (la de antes de esta tabla, así las capturas
+       y favoritos que ya había se conservan la primera vez)."""
+    with _ids_lock, db.transaction() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM nade_ids WHERE map=?", (mp,)).fetchall()]
+        by_seed = {r["seed"]: r for r in rows}
+        used = set()
+        for l in out:
+            r = by_seed.get(l["_seed"])
+            if r:
+                l["key"] = r["key"]
+                used.add(r["key"])
+        orphans = [r for r in rows if r["key"] not in used]
+        taken = {r["key"] for r in rows}
+        for l in out:
+            if l["key"]:
+                continue
+            rep = l["_rep"]
+            cands = [r for r in orphans if r["kind"] == rep["kind"] and r["jump"] == rep["jump"]
+                     and r["click"] == rep["click"] and _same(rep, r)]
+            if cands:
+                r = min(cands, key=lambda r: math.hypot(r["sx"] - rep["sx"], r["sy"] - rep["sy"])
+                        + 20 * (_adiff(r["yaw"], rep["yaw"]) + abs(r["pitch"] - rep["pitch"])))
+                orphans.remove(r)
+                c.execute("UPDATE nade_ids SET seed=? WHERE map=? AND seed=?", (l["_seed"], mp, r["seed"]))
+                l["key"] = r["key"]
+                continue
+            k = fav_key(mp, rep)
+            if k in taken:
+                k += f"|{l['_seed']}"
+            taken.add(k)
+            l["key"] = k
+            c.execute("""INSERT OR REPLACE INTO nade_ids (map, seed, key, kind, jump, click, sx, sy, sz, pitch, yaw)
+                         VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                      (mp, l["_seed"], k, rep["kind"], rep["jump"], rep["click"],
+                       rep["sx"], rep["sy"], rep["sz"], rep["pitch"], rep["yaw"]))
+
+
+def _moved(a, b):
+    """¿La captura (hecha desde a) ya no vale para el lineup (ahora en b)? pos = [x, y, z, pitch, yaw]."""
+    return (math.hypot(a[0] - b[0], a[1] - b[1]) > 12 or abs(a[2] - b[2]) > 24
+            or abs(a[3] - b[3]) > 0.6 or _adiff(a[4], b[4]) > 0.6)
+
+
+def mark_shot(mp, key, pos):
+    """Lo llama lineshots al guardar una captura."""
+    db.ex("UPDATE nade_ids SET shot_pos=? WHERE map=? AND key=?", (json.dumps(pos), mp, key))
+
+
 def lineups(mp):
     ver = db.q1("SELECT COUNT(*) n, MAX(id) m FROM nade_throws WHERE map=?", (mp,))
     favs = {r["key"] for r in db.q("SELECT key FROM nade_favs")}
@@ -391,7 +457,23 @@ def lineups(mp):
     if key not in _cache:
         _cache[key] = _build(mp)
     out = dict(_cache[key])
-    out["lineups"] = [dict(l, fav=l["key"] in favs) for l in out["lineups"]]
+    from . import lineshots
+    have = lineshots.existing(mp)
+    spos = {r["key"]: r["shot_pos"] for r in db.q("SELECT key, shot_pos FROM nade_ids WHERE map=?", (mp,))}
+    res = []
+    for l in out["lineups"]:
+        sid = lineshots.shot_id(l["key"])
+        shot = sid in have
+        old = False
+        if shot:
+            if spos.get(l["key"]):
+                old = _moved(json.loads(spos[l["key"]]), l["pos"])
+            else:   # capturas de antes de guardar desde dónde se hicieron: se hicieron desde aquí
+                mark_shot(mp, l["key"], l["pos"])
+        res.append(dict(l, fav=l["key"] in favs, sid=sid, shot=shot, shot_old=old))
+    out["lineups"] = res
+    out["shots"] = sum(l["shot"] and not l["shot_old"] for l in res)
+    out["todo"] = len(res) - out["shots"]
     return out
 
 
@@ -423,7 +505,7 @@ def _build(mp):
         traj = json.loads(rep["traj"])
         airs = sorted(t["air"] for t in g)
         out.append({
-            "key": fav_key(mp, rep), "kind": rep["kind"], "team": teams.most_common(1)[0][0] if teams else "",
+            "key": None, "_seed": allg[0]["id"], "_rep": rep, "kind": rep["kind"], "team": teams.most_common(1)[0][0] if teams else "",
             "name": name, "from": frm, "to": to,
             "click": rep["click"], "jump": bool(rep["jump"]), "move": rep["move"], "crouch": bool(rep["crouch"]),
             "precision": precision, "air": airs[len(airs) // 2], "n": len(g), "total": len(allg), "players": players,
@@ -434,6 +516,8 @@ def _build(mp):
             "land_lower": bool(lower_z is not None and rep["lz"] < lower_z),
             "traj": [px(q[0], q[1]) for q in traj],
             "console": f"setpos {rep['sx']:.2f} {rep['sy']:.2f} {rep['sz']:.2f};setang {rep['pitch']:.2f} {rep['yaw']:.2f} 0",
+            "pos": [round(rep["sx"], 2), round(rep["sy"], 2), round(rep["sz"], 2),
+                    round(rep["pitch"], 2), round(rep["yaw"], 2)],
             "_l": (rep["lx"], rep["ly"], rep["lz"]),
         })
     # Recomendados: los que más se repiten entre jugadores distintos (el 25 % de arriba, mínimo 3 veces)
@@ -455,8 +539,9 @@ def _build(mp):
             l["target"] = len(targets)
             targets.append({"id": len(targets), "kind": l["kind"], "x": l["land"][0], "y": l["land"][1],
                             "lower": l["land_lower"], "place": l["to"], "lineups": [i], "_l": l["_l"]})
+    _assign_keys(mp, out)
     for l in out:
-        del l["_l"]
+        del l["_l"], l["_seed"], l["_rep"]
     for tg in targets:
         del tg["_l"]
     layers = [""] + (["lower"] if lower_z is not None and radar.radar_png(mp, "lower") else [])
@@ -468,7 +553,9 @@ def summary():
     maps = db.q("""SELECT map, COUNT(*) throws, COUNT(DISTINCT substr(demo, 1, instr(demo || '|', '|') - 1)) demos
                    FROM nade_throws GROUP BY map ORDER BY throws DESC""")
     for m in maps:
-        m["lineups"] = len(lineups(m["map"])["lineups"])
+        d = lineups(m["map"])
+        m["lineups"] = len(d["lineups"])
+        m["shots_todo"] = d.get("todo", 0)
     files = db.q("SELECT path, maps, status, message, throws, at FROM pro_demos ORDER BY at DESC")
     for f in files:
         f["name"] = Path(f["path"]).name

@@ -21,7 +21,8 @@
 
   const saved = (() => { try { return JSON.parse(localStorage.getItem(OPT_KEY)) || {}; } catch { return {}; } })();
   const S = { sum: null, map: saved.map || null, data: null, kind: saved.kind || "", team: saved.team || "", show: saved.show || "all",
-              layer: "", target: null, sel: null, hover: null, visible: false, poll: null, wasBusy: false };
+              layer: "", target: null, sel: null, hover: null, visible: false, poll: null, wasBusy: false,
+              job: null, jobPoll: null, shotV: Date.now(), wideView: false };
   const save = () => { try { localStorage.setItem(OPT_KEY, JSON.stringify({ map: S.map, kind: S.kind, team: S.team, show: S.show })); } catch { } };
 
   const technique = l => `${l.jump ? "Salto + " : ""}${l.jump ? CLICK[l.click] : CLICK[l.click][0].toUpperCase() + CLICK[l.click].slice(1)}`;
@@ -155,7 +156,7 @@
       list = L.filter(passes);
       const th = S.data.throws;
       head = `<div class="lu-head"><h3>${nf(list.length)} lineups en ${MAP_NAME(S.map)}</h3>
-        <small>de ${nf(th)} granadas de profesionales · pulsa un punto del radar o un lineup</small></div>`;
+        <small>de ${nf(th)} granadas de profesionales · pulsa un punto del radar o un lineup</small></div>${shotsBar()}`;
     }
     side.innerHTML = head + (list.length ? `<div class="lu-list">${list.map(card).join("")}</div>`
       : `<div class="empty">${S.show === "fav" ? "Aún no tienes favoritos en este mapa: márcalos con ★ en la ficha." : "Ningún lineup con estos filtros."}</div>`);
@@ -170,6 +171,7 @@
       <div class="lu-ficha">
         <div class="lu-title"><img src="/api/weapon-icon/${ICON[l.kind]}" alt=""><div><h3>${esc(l.name)}</h3>
           <small>${esc(MAP_NAME(S.map))} · ${KIND_ES[l.kind]}${l.rec ? " · <b class='lu-rec'>Recomendado</b>" : ""}</small></div></div>
+        ${shotBox(l)}
         <div class="lu-chips">
           ${chip("Equipo", l.team === "T" ? "Terrorista" : l.team === "CT" ? "Antiterrorista" : "—", l.team === "T" ? "t" : "ct")}
           ${chip("Técnica", esc(technique(l)))}
@@ -194,6 +196,78 @@
       </div>`;
   }
 
+  // ------------------------------------------------------------ capturas en CS2
+  const jobRunning = () => S.job && S.job.state === "running";
+  function jobLine() {
+    const j = S.job; if (!j) return "";
+    if (j.state === "running") return `<p class="lu-working"><span class="lu-spin"></span>${esc(j.step || "")} · ${nf(j.done || 0)} de ${nf(j.n)} hechas
+      <button class="btn ghost sm" data-act="shotsCancel">Cancelar</button></p>`;
+    if (j.state === "error") return `<p class="bad">Capturas: ${esc(j.error || j.step)}</p>`;
+    if (j.state === "done") return `<p class="muted small">Capturas hechas: ${nf(j.done || 0)} en ${nf(j.seconds || 0)} s.</p>`;
+    return "";
+  }
+  // miniaturas que faltan (lineups nuevos) o desfasadas (las demos nuevas movieron el lineup) en todos los mapas
+  const todoAll = () => S.sum ? S.sum.maps.reduce((a, m) => a + (m.shots_todo || 0), 0) : 0;
+  const todoMaps = () => S.sum ? S.sum.maps.filter(m => m.shots_todo > 0).length : 0;
+  function allBtn(cls = "btn sm") {
+    const n = todoAll();
+    if (!n || jobRunning()) return "";
+    return `<button class="${cls}" data-act="shotsAll" title="Abre CS2 una sola vez, recorre los mapas y fotografía los lineups sin miniatura o desfasados (unos 3,5 s por lineup). Al acabar cierra CS2 y OBS.">Crear las miniaturas nuevas (${nf(n)}${todoMaps() > 1 ? ` en ${todoMaps()} mapas` : ""})</button>`;
+  }
+  function shotsBar() {
+    const L = S.data.lineups, have = S.data.shots || 0, miss = S.data.todo ?? L.length - have;
+    const old = L.filter(l => l.shot_old).length;
+    const mapBtn = miss && !jobRunning() ? `<button class="btn sm" data-act="shotsMap" title="Abre CS2 en modo herramientas con el mapa en local, se coloca en cada lineup y hace las fotos con OBS (unos 3,5 s por lineup). Al acabar cierra CS2.">${miss > 1 ? `Hacer las ${nf(miss)} de este mapa` : "Hacer la de este mapa"}</button>` : "";
+    return `<div class="lu-shotsbar"><span>Capturas en CS2: <b>${nf(have)}</b> de ${nf(L.length)}${old ? ` · ${nf(old)} desfasada${old > 1 ? "s" : ""}` : ""}</span>
+      ${mapBtn}${todoAll() > miss ? allBtn("btn ghost sm") : ""}
+      ${jobLine()}</div>`;
+  }
+  function shotBox(l) {
+    const v = S.wideView && l.shot ? "wide" : "zoom";
+    if (!l.shot) return `<div class="lu-shot empty"><p>Sin captura del juego todavía.</p>
+      ${jobRunning() ? jobLine() : `<button class="btn sm" data-act="shotOne" title="Abre CS2 en modo herramientas, se coloca en este lineup y lo fotografía con OBS">Capturar en CS2</button>`}</div>`;
+    const src = `/api/lineups/shot/${S.map}/${l.sid}/${v}?v=${S.shotV}`;
+    const old = l.shot_old ? `<p class="lu-shot-old">Con las demos nuevas este lineup se ha movido un poco: la captura es de la posición anterior.
+      ${jobRunning() ? "" : `<button class="btn sm" data-act="shotOne">Actualizar captura</button>`}</p>` : "";
+    return `${old}<figure class="lu-shot"><img src="${src}" alt="Dónde apuntar" data-act="shotBig">
+      <figcaption><span class="seg sm"><button data-act="shotZoom" class="${v === "zoom" ? "on" : ""}">Dónde apuntar</button><button data-act="shotWide" class="${v === "wide" ? "on" : ""}">Vista completa</button></span>
+      <small>${v === "zoom" ? "Apunta al centro del círculo" : "El recuadro es la zona ampliada"}</small>
+      ${jobRunning() || l.shot_old ? "" : `<button class="btn ghost sm" data-act="shotOne" title="Volver a hacer esta captura en CS2">Repetir</button>`}</figcaption></figure>`;
+  }
+  async function pollJob() {
+    clearTimeout(S.jobPoll);
+    const prev = S.job;
+    S.job = await api("/api/lineups/shots/status");
+    const changed = S.job && (!prev || prev.done !== S.job.done || prev.state !== S.job.state);
+    const stateChanged = !prev || !S.job || prev.state !== S.job.state;
+    const selShot = () => S.sel != null && S.data && S.data.lineups[S.sel] ? S.data.lineups[S.sel].shot : null;
+    const before = selShot();
+    if (changed && S.data && S.job.map === S.map) {
+      const d = await api(`/api/lineups/map/${S.map}`);
+      if (!d.error && d.map === S.map) { S.data = d; S.shotV = Date.now(); }
+    }
+    // con una ficha abierta solo se redibuja si cambia su captura o el estado del trabajo (no a cada foto)
+    const redraw = S.sel == null ? changed || stateChanged : stateChanged || before !== selShot();
+    if (stateChanged && S.job && S.job.state !== "running") {   // acabó: recuenta lo que falta en cada mapa
+      const sum = await api("/api/lineups");
+      if (sum && sum.maps) { S.sum = sum; renderDemos(); }
+    }
+    if ((redraw || (prev && !S.job)) && S.data && !S.data.error && $("#luRadar svg")) render();
+    if (jobRunning() && S.visible) S.jobPoll = setTimeout(pollJob, 2000);
+  }
+  async function startShots(body) {
+    const r = await post("/api/lineups/shots", body);
+    if (r && r.error) { toast(r.error); return; }
+    toast("Abriendo CS2 para hacer las capturas…");
+    S.job = r; render(); pollJob();
+  }
+  function bigShot(src) {
+    const d = document.createElement("div");
+    d.className = "lu-lightbox"; d.innerHTML = `<img src="${src}" alt="">`;
+    d.onclick = () => d.remove();
+    document.body.appendChild(d);
+  }
+
   // ------------------------------------------------------------ demos procesadas
   function renderDemos() {
     const s = S.sum, st = s.status;
@@ -204,7 +278,7 @@
     const working = st.running ? `<p class="lu-working"><span class="lu-spin"></span>Procesando ${esc(st.current || "")} (${Math.min(st.done + 1, st.total)} de ${st.total})…</p>`
       : s.pending ? `<p class="lu-working">${s.pending} ${s.pending > 1 ? "archivos nuevos esperando" : "archivo nuevo esperando"}${s.auto ? " (se procesan solos en unos segundos)" : ""}.</p>` : "";
     $("#luDemos").innerHTML = `<p class="muted">Deja aquí las demos de HLTV (el .rar tal cual o los .dem): <code>${esc(s.folder)}</code>. Se procesan solas; no hace falta abrir CS2.</p>
-      ${working}${st.last_error ? `<p class="bad">Último error: ${esc(st.last_error)}</p>` : ""}
+      ${working}${!st.running && todoAll() ? `<p class="lu-working">${nf(todoAll())} lineup${todoAll() > 1 ? "s" : ""} sin miniatura de CS2 (nuevos o desfasados). ${allBtn()}</p>` : ""}${st.last_error ? `<p class="bad">Último error: ${esc(st.last_error)}</p>` : ""}
       <div class="lu-actions"><button class="btn" data-open="hltv">Abrir resultados de HLTV</button><button class="btn" data-open="folder">Abrir la carpeta</button>
       <button class="btn ghost" data-act="scan">Procesar ahora</button></div>
       ${s.files.length ? `<div class="table-wrap"><table class="lu-table"><thead><tr><th>Archivo</th><th>Mapas</th><th class="num">Granadas</th><th>Estado</th><th>Fecha</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}`;
@@ -217,6 +291,12 @@
     else if (a === "copy" && l) { try { await navigator.clipboard.writeText(l.console); toast("Comando copiado: pégalo en la consola de CS2 (con sv_cheats 1)"); } catch { toast("No se pudo copiar"); } }
     else if (a === "fav" && l) { l.fav = !l.fav; await post("/api/lineups/fav", { key: l.key, on: l.fav }); render(); }
     else if (a === "csnades" && l) { post("/api/lineups/open", { what: "csnades", map: S.map, kind: l.kind }); toast("Abriendo csnades.gg en Chrome…"); }
+    else if (a === "shotsMap") startShots({ map: S.map });
+    else if (a === "shotsAll") startShots({ all: true });
+    else if (a === "shotOne" && l) startShots({ map: S.map, key: l.key });
+    else if (a === "shotsCancel") { await post("/api/lineups/shots/cancel"); pollJob(); }
+    else if (a === "shotZoom" || a === "shotWide") { S.wideView = a === "shotWide"; drawSide(); }
+    else if (a === "shotBig") { const im = $("#luSide .lu-shot img"); if (im) bigShot(im.src); }
     else if (a === "scan") { await post("/api/lineups/scan"); toast("Buscando demos nuevas en demos\\pro…"); setTimeout(loadSummary, 800); }
   }
 
@@ -249,6 +329,9 @@
       if (!v) { clearTimeout(S.poll); return; }
       if (!inited) { inited = true; bind(); }
       loadSummary();
+      pollJob();
     },
   };
+  // app.js muestra la vista antes de que cargue este archivo: al abrir la app ya en #lineups
+  if (location.hash === "#lineups") window.Lineups.visible(true);
 })();

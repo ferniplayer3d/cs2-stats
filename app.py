@@ -896,6 +896,55 @@ def lineups_forget():
     return jsonify(ok=True)
 
 
+@app.post("/api/lineups/shots")
+def lineups_shots_start():
+    """Capturas en CS2: las que faltan o se han quedado desfasadas de un mapa ({map}), de todos los mapas
+    ({all: true}), o solo una ({map, key}) aunque ya exista."""
+    from cs2stats import lineshots, lineups
+    b = request.get_json(silent=True) or {}
+    if b.get("all"):
+        maps = [m["map"] for m in lineups.summary()["maps"]]
+    else:
+        maps = [str(b.get("map") or "")]
+        if not maps[0].replace("_", "").isalnum():
+            abort(400)
+    items = []
+    for mp in maps:
+        ls = lineups.lineups(mp).get("lineups", [])
+        if b.get("key"):
+            ls = [l for l in ls if l["key"] == b["key"]]
+        else:
+            ls = [l for l in ls if not l.get("shot") or l.get("shot_old")]
+        items += [{"map": mp, "key": l["key"], "pos": l["pos"], "crouch": l["crouch"]} for l in ls]
+    try:
+        return jsonify(lineshots.start(items))
+    except RuntimeError as e:
+        return jsonify(error=str(e)), 409
+
+
+@app.get("/api/lineups/shots/status")
+def lineups_shots_status():
+    from cs2stats import lineshots
+    return jsonify(lineshots.status())
+
+
+@app.post("/api/lineups/shots/cancel")
+def lineups_shots_cancel():
+    from cs2stats import lineshots
+    return jsonify(lineshots.cancel())
+
+
+@app.get("/api/lineups/shot/<map_name>/<sid>/<kind>")
+def lineups_shot(map_name, sid, kind):
+    from cs2stats import lineshots
+    if not map_name.replace("_", "").isalnum() or not sid.isalnum() or kind not in ("zoom", "wide"):
+        abort(400)
+    p = lineshots.shot_path(map_name, sid, kind)
+    if not p.is_file():
+        abort(404)
+    return send_from_directory(p.parent, p.name, max_age=0)
+
+
 @app.post("/api/lineups/open")
 def lineups_open():
     """Abre la carpeta demos\\pro o una página fija (HLTV, csnades) en Chrome."""

@@ -1199,3 +1199,18 @@ html.rm *, html.rm *::before, html.rm *::after { animation-duration: .001ms !imp
 .lu-table td:first-child { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #luDemos .bad, .lu-table .bad { color: var(--bad); }
 @media (max-width: 1000px) { .lu-stage { grid-template-columns: 1fr; } .lu-side { max-height: none; } }
+
+/* Lineups: capturas del juego */
+.lu-shotsbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 10px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: rgba(183,102,255,.06); color: var(--text-2); }
+.lu-shotsbar .lu-working, .lu-shotsbar p { margin: 0; width: 100%; }
+.lu-shot { margin: 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: #07040c; }
+.lu-shot img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; cursor: zoom-in; }
+.lu-shot figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; }
+.lu-shot figcaption small { color: var(--text-2); flex: 1; }
+.lu-shot.empty { padding: 14px; display: grid; gap: 8px; justify-items: start; color: var(--text-2); }
+.lu-shot.empty p { margin: 0; }
+.lu-shot-old { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255,190,80,.45); background: rgba(255,190,80,.08); color: var(--text-2); font-size: .9em; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.seg.sm button { padding: 4px 10px; font-size: calc(12px * var(--fs)); }
+.lu-lightbox { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; background: rgba(5,2,10,.88); cursor: zoom-out; animation: luFade .15s ease; }
+.lu-lightbox img { max-width: 96vw; max-height: 94vh; border-radius: 10px; box-shadow: 0 0 40px rgba(183,102,255,.35); }
+@keyframes luFade { from { opacity: 0; } }

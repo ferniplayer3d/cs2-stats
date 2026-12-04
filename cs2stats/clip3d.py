@@ -426,9 +426,15 @@ def _open_obs():
         _set(step="Abriendo OBS…")
         bindir = od / "bin" / "64bit"
         # minimizado en la bandeja y sin el aviso de «OBS no se cerró bien» que bloquearía el arranque
-        pr = subprocess.Popen([str(bindir / "obs64.exe"), "--minimize-to-tray", "--disable-shutdown-check",
-                               "--disable-missing-files-check", "--disable-updater"],
-                              cwd=str(bindir), creationflags=0x00000008 | 0x00000200)   # DETACHED + NEW_PROCESS_GROUP
+        args = [str(bindir / "obs64.exe"), "--minimize-to-tray", "--disable-shutdown-check",
+                "--disable-missing-files-check", "--disable-updater"]
+        # fuera del «job» de Windows del servidor: si el servidor se cierra de golpe, OBS no muere con él
+        # (eso deja a OBS pidiendo el modo seguro al abrirlo la próxima vez, visto el 3 dic 2026)
+        try:
+            pr = subprocess.Popen(args, cwd=str(bindir),
+                                  creationflags=0x00000008 | 0x00000200 | 0x01000000)   # DETACHED + NEW_GROUP + BREAKAWAY
+        except OSError:
+            pr = subprocess.Popen(args, cwd=str(bindir), creationflags=0x00000008 | 0x00000200)
         _launched_obs = pr.pid
         _log("OBS abierto por la app, PID", pr.pid)
     else:
@@ -489,6 +495,28 @@ def _obs_main_window(pid):
     return found[0] if found else None
 
 
+def _obs_dialogs(pid, main):
+    """Avisos visibles de OBS (ventanas propias del proceso que no son la principal)."""
+    import ctypes
+    from ctypes import wintypes as W
+    u = ctypes.windll.user32
+    found = []
+
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def cb(h, _l):
+        p = W.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(p))
+        if p.value == pid and h != main and u.IsWindowVisible(h):
+            c = ctypes.create_unicode_buffer(256)
+            u.GetClassNameW(h, c, 256)
+            if "QWindowIcon" in c.value:
+                found.append(h)
+        return True
+
+    u.EnumWindows(cb, 0)
+    return found
+
+
 def _close_obs(timeout=20):
     """Cierra con normalidad el OBS que abrió la app: WM_CLOSE a su ventana principal, como la X (OBS guarda
     su configuración). taskkill sin /F no basta con OBS minimizado en la bandeja (probado el 3 dic 2026).
@@ -500,6 +528,11 @@ def _close_obs(timeout=20):
     if not h:
         _log("no encuentro la ventana de OBS: se deja abierto")
         return
+    # un aviso de OBS abierto (p. ej. «Errores de extensión» al arrancar) bloquea el cierre: se cierra
+    # antes, como pulsar «Descartar» (visto el 3 dic 2026)
+    for d in _obs_dialogs(pid, h):
+        ctypes.windll.user32.PostMessageW(d, 0x0010, 0, 0)
+        time.sleep(0.5)
     ctypes.windll.user32.PostMessageW(h, 0x0010, 0, 0)   # WM_CLOSE
     t = time.time()
     while time.time() - t < timeout and "obs64.exe" in procs.process_names():
