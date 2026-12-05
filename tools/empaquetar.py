@@ -12,7 +12,11 @@ Deja en src-tauri\\paquete\\app\\ lo que el instalador mete junto al .exe (carpe
 No se copia nada personal: ni data\\ (base de datos, token GSI, claves), ni demos\\, ni csstats\\.
 
 Uso:  .venv\\Scripts\\python.exe tools\\empaquetar.py
-Luego: cd src-tauri && cargo tauri build --config tauri.instalador.json
+Luego (PowerShell, desde src-tauri), sin rutas de este PC dentro del .exe (usuario de Windows, proyecto):
+  $u=$env:USERPROFILE; $env:CARGO_ENCODED_RUSTFLAGS=(@("--remap-path-prefix=$u=~",
+    "--remap-path-prefix=$u\\.cargo\\registry\\src=crates","--remap-path-prefix=$u\\.rustup=rustup",
+    "--remap-path-prefix=X:\\APP CS2=app") -join [char]0x1f)
+  cargo tauri build --config tauri.instalador.json --features instalador
 """
 import shutil
 import sqlite3

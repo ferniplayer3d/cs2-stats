@@ -10,12 +10,22 @@ se borran al actualizar ni al desinstalar.
 ---
 
 ## Instalar y actualizar
-- **Primera vez:** descarga el instalador completo de la release 1.0.0 (`CS2-STATS-instalador-1.0.0.exe`)
-  y ejecútalo. No hace falta instalar Python ni nada más. Al abrirla, la app te ofrece esta 1.1.
+- **Primera vez:** descarga `CS2-STATS-instalador-1.1.1.exe` (en «Assets», más abajo) y ejecútalo.
+  Ya trae la última versión y todo lo necesario: no hace falta instalar Python ni nada más.
 - **Si ya la tienes:** la app avisa sola de la versión nueva. Pulsa «Actualizar ahora»: descarga la
   actualización, comprueba su firma digital y se reinicia con la versión nueva.
 - La ventana se cierra a la bandeja del sistema (junto al reloj). Para salir del todo: «Salir» en la bandeja.
 - **Clips 3D:** necesitan además OBS Studio.
+
+## Feedback
+¿Algo falla, tienes una idea o quieres decir qué te parece? Rellena un formulario (necesitas una cuenta
+de GitHub, es gratis):
+- 🐞 **[Algo no funciona](https://github.com/ferniplayer3d/cs2-stats-actualizaciones/issues/new?template=error.yml)**
+- 💡 **[Sugerencia o idea](https://github.com/ferniplayer3d/cs2-stats-actualizaciones/issues/new?template=sugerencia.yml)**
+- 💬 **[Opinión general](https://github.com/ferniplayer3d/cs2-stats-actualizaciones/issues/new?template=opinion.yml)**
+
+También puedes ver lo que han propuesto otros en [Issues](https://github.com/ferniplayer3d/cs2-stats-actualizaciones/issues).
+Lo que escribas es público: no pegues tu clave de la Steam Web API, tu código de autenticación ni contraseñas.
 
 ## Seguridad (VAC)
 La app **no toca la memoria ni los archivos de CS2**, no simula clics ni teclas en el juego y no pide

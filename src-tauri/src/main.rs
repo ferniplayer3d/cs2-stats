@@ -53,8 +53,15 @@ fn find_root() -> Option<PathBuf> {
     if let Some(d) = exe.ancestors().find(|d| is_root(d)) {
         return Some(d.to_path_buf());
     }
-    let built = Path::new(env!("CARGO_MANIFEST_DIR")).parent()?;
-    is_root(built).then(|| built.to_path_buf())
+    // Solo en el .exe de este PC: el instalador (feature «instalador») no lleva la ruta del proyecto dentro
+    #[cfg(not(feature = "instalador"))]
+    {
+        let built = Path::new(env!("CARGO_MANIFEST_DIR")).parent()?;
+        if is_root(built) {
+            return Some(built.to_path_buf());
+        }
+    }
+    None
 }
 
 /// Carpeta de datos del usuario. Igual que cs2stats/config.py: CS2STATS_HOME; en la versión instalada
