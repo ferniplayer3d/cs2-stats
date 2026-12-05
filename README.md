@@ -1,4 +1,4 @@
-# CS2 STATS 1.1
+# CS2 STATS 1.1.1
 
 App de escritorio para Windows con tus estadísticas de Counter-Strike 2 calculadas **en tu propio PC**:
 datos en vivo mientras juegas, análisis de demos, repetición 2D, clips de vídeo, lineups, historial de
@@ -23,6 +23,11 @@ tu contraseña de Steam. Usa solo lo que Valve ofrece para esto: Game State Inte
 configuración oficial), las demos de tus partidas y las APIs públicas de Steam.
 
 ---
+
+## Novedades de la 1.1.1
+- **Carpetas de guardado:** la primera vez que guardas un clip 2D, un clip 3D o una tarjeta PNG eliges su
+  carpeta en Windows, y desde entonces se guarda ahí sola, sin más ventanas. Si quieres que salga
+  «Guardar como» cada vez, actívalo en ⚙ Configuración → Archivos guardados.
 
 ## Novedades de la 1.1
 - **Idiomas:** español e inglés (⚙ Configuración → Experiencia → Idioma). Se traduce toda la interfaz,
