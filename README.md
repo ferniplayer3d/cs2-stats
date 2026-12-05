@@ -12,6 +12,21 @@ se borran al actualizar ni al desinstalar.
 > aquí: cualquier copia publicada en otro sitio o por otra persona no es oficial, y solo esta recibe las
 > actualizaciones firmadas por el autor.
 
+![Estadísticas de CS2 STATS](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/01-estadisticas.png)
+
+---
+
+## Capturas
+
+| | |
+|---|---|
+| ![Replay 2D](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/04-replay-2d.png) **Replay 2D** de cada ronda | ![Probabilidad de victoria](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/06-probabilidad-de-victoria.png) **Probabilidad de victoria** por ronda |
+| ![Análisis post-partida](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/05-analisis-post-partida.png) **Análisis post-partida** | ![Mejores momentos](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/07-mejores-momentos.png) **Mejores momentos** |
+| ![Mapa de calor](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/02-mapa-de-calor.png) **Mapas de calor** | ![Zonas débiles](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/08-zonas-debiles.png) **Zonas débiles** por mapa |
+| ![Lineups](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/09-lineups.png) **Lineups** de profesionales | ![Clips](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/10-clips.png) **Clips** de tus jugadas |
+| ![Mapas y vetos](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/03-mapas-y-vetos.png) **Mapas y vetos** | ![Market cap](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/12-market-cap.png) **Market cap** de las skins |
+| ![Case Clicker](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/11-case-clicker.png) **Case Clicker** | |
+
 ---
 
 ## Instalar y actualizar
