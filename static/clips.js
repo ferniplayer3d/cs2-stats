@@ -909,11 +909,11 @@ async function startClipJob(moments) {
   // «Guardar como»: se elige antes de crear el vídeo; se crea en la carpeta de clips 2D y al acabar se mueve ahí
   let dest = null;
   try {
-    $("#csStatus").textContent = "Elige dónde guardarlo en la ventana «Guardar como» de Windows…";
+    $("#csStatus").textContent = "Elige dónde guardarlo en la ventana de Windows…";
     const a = await askSaveAs("clips2d", window.__clipName + ".mp4");
     if (a.cancelled) { clipJob = null; studio.innerHTML = `<div class="cs-status">No se ha creado el clip.</div>`; setTimeout(() => { studio.hidden = true; }, 1500); return; }
     dest = a.path || null;
-  } catch (e) { $("#csStatus").textContent = "No se pudo abrir «Guardar como»: " + (e.message || e); clipJob = null; return; }
+  } catch (e) { $("#csStatus").textContent = "No se pudo abrir la ventana de Windows: " + (e.message || e); clipJob = null; return; }
   if (job.cancelled) { clipJob = null; studio.hidden = true; return; }
   let res;
   try {
@@ -1061,11 +1061,11 @@ async function startClip3D(moments) {
     : `cs2-3d-${MAPS(m0.map).toLowerCase()}-ronda${m0.round}-${MOM_LABEL(m0).toLowerCase().replace(/\s+/g, "")}`;
   let dest = null;
   try {
-    $("#c3Status").textContent = "Elige dónde guardarlo en la ventana «Guardar como» de Windows…";
+    $("#c3Status").textContent = "Elige dónde guardarlo en la ventana de Windows…";
     const a = await askSaveAs("clips3d", name + ".mp4");
     if (a.cancelled) { studio.innerHTML = `<div class="cs-status">No se ha grabado el clip.</div>`; setTimeout(() => { studio.hidden = true; }, 1500); return; }
     dest = a.path || null;
-  } catch (e) { $("#c3Status").textContent = "No se pudo abrir «Guardar como»: " + (e.message || e); return; }
+  } catch (e) { $("#c3Status").textContent = "No se pudo abrir la ventana de Windows: " + (e.message || e); return; }
   const r = await fetch("/api/clip3d/start", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ items, name, hud: c3Opts.hud, q: clipOpts.q, fps: c3Opts.fps, dest }) });
   const j = await r.json().catch(() => ({}));

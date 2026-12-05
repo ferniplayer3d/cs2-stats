@@ -1825,5 +1825,12 @@
 "★ En favoritos": "★ In favourites",
 "☆ Añadir a favoritos": "☆ Add to favourites",
 "🎥 Grabar 3D": "🎥 Record 3D",
-"📂 Mostrar en la carpeta": "📂 Show in folder"
+"📂 Mostrar en la carpeta": "📂 Show in folder",
+"Elige la carpeta donde se guardarán {0} de CS2 STATS (solo se pregunta esta vez)": "Choose the folder where CS2 STATS will save {0} (you're only asked this once)",
+"Elige dónde guardarlo en la ventana de Windows…": "Choose where to save it in the Windows window…",
+"No se pudo abrir la ventana de Windows: {0}": "Couldn't open the Windows window: {0}",
+"No se pudo abrir la ventana de Windows: ": "Couldn't open the Windows window: ",
+"Guardando la tarjeta… (si sale una ventana de Windows, elige dónde)": "Saving the card… (if a Windows window appears, choose where)",
+"sin elegir: se pregunta la primera vez que guardes": "not chosen yet: you'll be asked the first time you save",
+"La primera vez que guardas cada tipo de archivo eliges su carpeta; después va directo ahí. Con esta opción, además, sale cada vez con la carpeta de abajo y un nombre ya puesto: puedes cambiar los dos o pulsar Guardar sin más. Desactivado, cada cosa va directa a su carpeta. En los clips se pregunta antes de crearlos (si cancelas, no se crean).": "The first time you save each type of file you choose its folder; after that it goes straight there. With this option it also appears every time with the folder below and a name already filled in: you can change both or just press Save. When off, everything goes straight to its folder. For clips it asks before creating them (if you cancel, they aren't created)."
 }

@@ -502,7 +502,7 @@ function cardTiles(k, tiles, y0) {
 // Tarjetas PNG: van a su carpeta (Configuración → Archivos guardados) o, si está activado, al «Guardar como»
 function cardDownload(c, name) {
   c.toBlob(async b => {
-    toast("Guardando la tarjeta… (si sale «Guardar como», elige dónde)", 60000);
+    toast("Guardando la tarjeta… (si sale una ventana de Windows, elige dónde)", 60000);
     try {
       const r = await fetch("/api/saves/png?name=" + encodeURIComponent(name), { method: "POST", body: b });
       const d = await r.json();

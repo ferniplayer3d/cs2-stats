@@ -4,7 +4,9 @@
 - Clips 3D  (setting clips3d_dir; sin elegir, la misma que los clips 2D, como antes)
 - Tarjetas PNG (setting png_dir; sin elegir, Imágenes\\CS2 FerniPlayer)
 
-Con «Preguntar dónde guardar» (setting save_ask, activado por defecto) cada vez que se guarda algo sale el
+La primera vez que se guarda algo de cada tipo (o tras «Volver a la carpeta por defecto») sale el selector
+de carpeta de Windows para elegirla; desde entonces se guarda ahí directamente.
+Con «Preguntar dónde guardar» (setting save_ask, desactivado por defecto) cada vez que se guarda algo sale el
 cuadro «Guardar como» de Windows con esa carpeta y un nombre propuesto. Los vídeos se crean en su carpeta
 y al terminar se mueven a donde elegiste (el codificador escribe mientras graba).
 
@@ -66,8 +68,13 @@ def set_folder(kind, path):
     return folder(kind)
 
 
+def first_time(kind):
+    """¿Todavía no se ha elegido la carpeta de este tipo? Entonces se pregunta al guardar."""
+    return not db.get_setting(KINDS[kind]["setting"])
+
+
 def ask_enabled():
-    return (db.get_setting("save_ask") or "1") == "1"
+    return (db.get_setting("save_ask") or "0") == "1"
 
 
 def set_ask(on):
@@ -91,14 +98,16 @@ _FORM = ("Add-Type -AssemblyName System.Windows.Forms;"
          "[Console]::OutputEncoding=[Text.Encoding]::UTF8;")
 
 
-def choose_folder(kind):
-    """Selector de carpeta de Windows. None si se cancela."""
+def choose_folder(kind, first=False):
+    """Selector de carpeta de Windows. None si se cancela. first: es la primera vez que se guarda."""
     cur = folder(kind)
     out = _ps(_FORM + "$d=New-Object System.Windows.Forms.FolderBrowserDialog;"
               "$d.Description=$env:CS2FP_TXT;$d.ShowNewFolderButton=$true;$d.SelectedPath=$env:CS2FP_DIR;"
               "if($d.ShowDialog($o) -eq 'OK'){$d.SelectedPath}",
               {"CS2FP_DIR": str(cur if cur.exists() else cur.parent),
-               "CS2FP_TXT": t(f"Carpeta donde se guardan {KINDS[kind]['what']} de CS2 STATS")})
+               "CS2FP_TXT": t(f"Elige la carpeta donde se guardarán {KINDS[kind]['what']} de CS2 STATS "
+                              "(solo se pregunta esta vez)" if first else
+                              f"Carpeta donde se guardan {KINDS[kind]['what']} de CS2 STATS")})
     return set_folder(kind, out) if out else None
 
 

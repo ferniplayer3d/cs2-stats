@@ -840,12 +840,15 @@ def saves_save_as():
     from cs2stats import saves
     import subprocess
     k, b = _kind(), request.get_json(silent=True) or {}
-    if not saves.ask_enabled():
-        return jsonify(ask=False)
     try:
+        if saves.first_time(k):   # primera vez: se elige la carpeta y el vídeo va ahí, sin más cuadros
+            d = saves.choose_folder(k, first=True)
+            return jsonify(ask=True, cancelled=True) if d is None else jsonify(ask=False, dir=str(d))
+        if not saves.ask_enabled():
+            return jsonify(ask=False)
         p = saves.save_as(k, b.get("name"))
     except (OSError, subprocess.SubprocessError) as e:
-        return jsonify(ok=False, message=f"No se pudo abrir «Guardar como»: {e}"), 500
+        return jsonify(ok=False, message=f"No se pudo abrir la ventana de Windows: {e}"), 500
     return jsonify(ask=True, cancelled=p is None, path=str(p) if p else None)
 
 
@@ -871,7 +874,10 @@ def saves_png():
         return jsonify(ok=False, message="No es una imagen PNG"), 400
     name = request.args.get("name") or "cs2.png"
     try:
-        if saves.ask_enabled():
+        first = saves.first_time("png")
+        if first and saves.choose_folder("png", first=True) is None:
+            return jsonify(ok=False, cancelled=True)
+        if saves.ask_enabled() and not first:
             p = saves.save_as("png", name)
             if p is None:
                 return jsonify(ok=False, cancelled=True)

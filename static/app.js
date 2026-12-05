@@ -33,11 +33,11 @@ async function renderSavesPage(d) {
   el.innerHTML = `
     <div class="item"><b>Al guardar</b>
       <label class="switch"><input type="checkbox" id="saveAsk" ${d.ask ? "checked" : ""}> Preguntar dónde guardar cada archivo (ventana «Guardar como» de Windows)</label>
-      <p class="aim-note">Sale con la carpeta de abajo y un nombre ya puesto: puedes cambiar los dos o pulsar Guardar sin más. Desactivado, cada cosa va directa a su carpeta. En los clips se pregunta antes de crearlos (si cancelas, no se crean).</p></div>
+      <p class="aim-note">La primera vez que guardas cada tipo de archivo eliges su carpeta; después va directo ahí. Con esta opción, además, sale cada vez con la carpeta de abajo y un nombre ya puesto: puedes cambiar los dos o pulsar Guardar sin más. Desactivado, cada cosa va directa a su carpeta. En los clips se pregunta antes de crearlos (si cancelas, no se crean).</p></div>
     ${d.kinds.map(k => `<div class="item save-dir"><b>${esc(k.label)}</b>
       <code title="${esc(k.dir)}">${esc(k.dir)}</code>
       <div class="save-btns"><button class="btn sm" data-pick="${k.id}">Cambiar…</button><button class="btn ghost sm" data-open="${k.id}">Abrir</button>
-        ${k.custom ? `<button class="btn ghost sm" data-reset="${k.id}" title="${esc(k.default)}">Por defecto</button>` : `<small class="muted">carpeta por defecto</small>`}</div></div>`).join("")}`;
+        ${k.custom ? `<button class="btn ghost sm" data-reset="${k.id}" title="${esc(k.default)}">Por defecto</button>` : `<small class="muted">sin elegir: se pregunta la primera vez que guardes</small>`}</div></div>`).join("")}`;
   $("#saveAsk").onchange = async e => { renderSavesPage(await post("/api/saves/ask", { on: e.target.checked })); toast(e.target.checked ? "Se preguntará dónde guardar cada archivo" : "Cada cosa irá directa a su carpeta"); };
   el.querySelectorAll("[data-pick]").forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = "Elige la carpeta en Windows…";
@@ -52,7 +52,7 @@ async function renderSavesPage(d) {
 // Devuelve {ask:false} (no hay que preguntar), {cancelled:true} o {path}. El cuadro lo abre el servidor (es el
 // de Windows) y puede tardar un segundo en salir; mientras, se avisa aquí.
 async function askSaveAs(kind, name) {
-  toast("Elige dónde guardarlo en la ventana «Guardar como» de Windows…", 60000);
+  toast("Elige dónde guardarlo en la ventana de Windows…", 60000);
   try {
     const r = await fetch("/api/saves/save-as", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, name }) });
     const d = await r.json();

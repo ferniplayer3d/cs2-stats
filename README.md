@@ -35,8 +35,9 @@ configuración oficial), las demos de tus partidas y las APIs públicas de Steam
 - **Probabilidad de victoria por ronda** en el análisis post-partida, para ver qué jugadas la cambiaron.
 - **Case Clicker:** las 42 cajas de armas reales de CS2 con sus skins e imágenes en HD; las cajas más
   antiguas (y caras) se desbloquean más adelante.
-- **Carpetas de guardado:** eliges dónde se guardan los clips 2D, los clips 3D y las tarjetas PNG, con
-  el diálogo «Guardar como» de Windows.
+- **Carpetas de guardado:** la primera vez que guardas un clip 2D, un clip 3D o una tarjeta PNG eliges su
+  carpeta, y desde entonces se guarda ahí sola. Se cambian en ⚙ Configuración → Archivos guardados, donde
+  también puedes activar que salga «Guardar como» de Windows cada vez.
 - **Paneles movibles:** arrastra cada panel por su cabecera (o Alt + ↑/↓) para ordenarlos a tu gusto.
   En Apariencia hay un botón para volver al orden original.
 - **Replay:** el selector de velocidad aplica de verdad la velocidad elegida.
