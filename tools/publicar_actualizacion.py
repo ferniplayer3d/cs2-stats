@@ -93,10 +93,10 @@ def main():
     from cs2stats import updater
     updater.verify_manifest((out / "actualizacion.json").read_bytes())   # comprobación final
 
+    files = " ".join(sorted(p.name for p in out.iterdir()))
     print(f"Actualización {v} lista en {out} ({n} archivos de código).")
-    print(f"Súbela a GitHub: https://github.com/{version.REPO}/releases/new")
-    print(f"  - Etiqueta: v{v}  ·  Título: CS2 STATS {v}")
-    print("  - Arrastra todos los archivos de esa carpeta y pulsa «Publish release».")
+    print("Publícala (GitHub CLI, ya con la sesión iniciada) desde esa carpeta:")
+    print(f'  gh release create v{v} --repo {version.REPO} --title "CS2 STATS {v}" --latest --notes "..." {files}')
 
 
 if __name__ == "__main__":
