@@ -34,3 +34,8 @@ desktop.ini
 src-tauri/paquete/
 instalador/
 publicar/
+
+# Notas personales y de trabajo (no se publican)
+Resumen.md
+PENDIENTES.md
+.claude/
