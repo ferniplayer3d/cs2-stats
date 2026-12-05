@@ -81,11 +81,14 @@ def make_seed():
         log(f"seed {t}: {len(rows)}")
     # Las rutas de las demos son de este PC: allí solo se ve el nombre del archivo (igual en las dos
     # tablas, para que «Quitar» siga funcionando). Sin favoritos: son de cada usuario.
-    pre = str(ROOT / "demos" / "pro") + "\\"
+    # Vale para demos de cualquier carpeta (no solo demos\pro): se queda solo el nombre del archivo.
+    dst.create_function("solo_nombre", 1, lambda s: s if s is None else str(s).replace("/", "\\").rsplit("\\", 1)[-1],
+                        deterministic=True)
     for t, col in (("pro_demos", "path"), ("nade_throws", "demo")):
-        dst.execute(f"UPDATE {t} SET {col} = substr({col}, ?) WHERE {col} LIKE ? || '%'", (len(pre) + 1, pre))
-    left = dst.execute("SELECT COUNT(*) FROM nade_throws WHERE demo LIKE '_:%'").fetchone()[0]
-    assert not left, f"quedan rutas de este PC en {left} lanzamientos"
+        dst.execute(f"UPDATE {t} SET {col} = solo_nombre({col}) WHERE {col} LIKE '%\\%' OR {col} LIKE '%/%'")
+        left = dst.execute(f"SELECT COUNT(*) FROM {t} WHERE {col} LIKE '%\\%' OR {col} LIKE '%/%' "
+                           f"OR {col} LIKE '_:%'").fetchone()[0]
+        assert not left, f"quedan rutas de este PC en {left} filas de {t}"
     dst.commit()
     dst.execute("VACUUM")
     dst.close()
