@@ -5,7 +5,7 @@ Al publicar una actualización (tools\\publicar_actualizacion.py):
 - sube RUNTIME solo si cambian Python, sus librerías (.venv) o la ventana (src-tauri): entonces no
   basta con cambiar el código y la app ofrece el instalador completo.
 """
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 RUNTIME = 1
 
 # Repositorio público de GitHub donde se publican las actualizaciones (solo las actualizaciones: ni el

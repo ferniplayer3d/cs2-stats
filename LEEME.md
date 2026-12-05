@@ -17,7 +17,7 @@ Para los clips 3D hace falta además OBS Studio.
   Si CS2 ya estaba abierto la primera vez, reinícialo.
 - **Demos:** cada minuto la app busca demos nuevas en `csgo\replays` (las que descargas desde *Ver → Tus partidas* en CS2)
   y en la carpeta `demos\` de este proyecto. También puedes usar el botón «Importar .dem».
-  Las demos dan: marcador completo, ADR, KAST, rating (aprox. HLTV 1.0), duelos iniciales, multikills,
+  Las demos dan: marcador completo, ADR, KAST, rating (HLTV 3.0), duelos iniciales, multikills,
   daño de utilidad, flashes, kills por arma y tu rating Premier antes/después.
 - **csstats.gg (historial antiguo):** abre tu perfil en csstats.gg en tu navegador, pulsa Ctrl+S →
   «Página web, completa» y guarda el `.html` en la carpeta `csstats\` (o usa el botón «Importar csstats»).

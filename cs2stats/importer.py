@@ -87,6 +87,10 @@ def import_demo(path):
             mid = twin["id"]
             m["source"] = "csstats+demo" if twin["source"] == "csstats" else "gsi+demo"
             m["played_at"] = twin["played_at"]  # la fecha de la demo es la de descarga
+            # y el final real es el que apuntó GSI (la demo solo trae la hora de inicio; antes se ponía esa y
+            # la partida «acababa» antes de empezar, y la lista en vivo de la siguiente se llenaba con sus jugadores)
+            if twin.get("ended_at") and twin["ended_at"] > (twin["played_at"] or ""):
+                m["ended_at"] = twin["ended_at"]
             if twin.get("premier_new") and not m.get("premier_new"):
                 m["premier_old"], m["premier_new"] = twin["premier_old"], twin["premier_new"]
             if m.get("mode") in (None, "unknown") and twin.get("mode") not in (None, "unknown"):
@@ -117,6 +121,12 @@ def import_demo(path):
     try:  # repetición 2D, guardada aparte para que no se pierda al borrar la demo
         from . import replay
         replay.ensure(mid)
+    except Exception:
+        traceback.print_exc()
+    try:  # rating 3.0 (necesita la repetición: probabilidad de ganar la ronda en cada momento)
+        from . import winprob
+        if winprob.apply(mid):
+            m["rating"] = (db.q1("SELECT rating FROM matches WHERE id=?", (mid,)) or {}).get("rating", m.get("rating"))
     except Exception:
         traceback.print_exc()
     try:  # aviso de Windows: solo para partidas recientes (no al importar demos antiguas)
@@ -265,6 +275,13 @@ def start_background(interval=60):
                 if Path(r["demo_file"]).exists() and not replay.available(r["id"]):
                     replay.ensure(r["id"])
                     print("[replay] listo:", r["id"])
+        except Exception:
+            traceback.print_exc()
+        try:  # partidas con demo que aún tienen el rating 1.0
+            from . import winprob
+            n = winprob.backfill()
+            if n:
+                print(f"[rating 3.0] {n} partidas recalculadas")
         except Exception:
             traceback.print_exc()
         while True:

@@ -741,12 +741,15 @@ def _wait_obs_file(obs, path, timeout=60):
         time.sleep(0.25)
 
 
-def _finalize(pieces, name):
-    """Une las grabaciones de OBS (si hay varias), las pasa a MP4 sin recodificar y las deja en tu carpeta."""
+def _finalize(pieces, name, chosen=None):
+    """Une las grabaciones de OBS (si hay varias), las pasa a MP4 sin recodificar y las deja en tu carpeta de
+    clips 3D (o donde elegiste en «Guardar como»)."""
+    from . import saves
     ff = clipenc.ffmpeg_path()
-    folder = clipenc.clips_dir()
+    folder = saves.folder("clips3d")
     folder.mkdir(parents=True, exist_ok=True)
-    dest = clipenc.unique_path(folder, name + ".mp4")
+    dest = Path(chosen).with_suffix(".mp4") if chosen else clipenc.unique_path(folder, name + ".mp4")
+    dest.parent.mkdir(parents=True, exist_ok=True)
     if ff:
         lst = config.DATA_DIR / "clips" / f"concat-{uuid.uuid4().hex[:8]}.txt"
         lst.write_text("".join(f"file '{Path(p).as_posix()}'\n" for p in pieces), encoding="utf-8")
@@ -767,25 +770,27 @@ def _finalize(pieces, name):
         raise _KeepPieces("No se pudo pasar a MP4. La grabación de OBS sigue en " + str(Path(pieces[0]).parent))
     if len(pieces) == 1:   # sin ffmpeg: se mueve tal cual (puede ser .mkv)
         src = Path(pieces[0])
-        dest = clipenc.unique_path(folder, name + src.suffix)
+        dest = Path(chosen).with_suffix(src.suffix) if chosen else clipenc.unique_path(folder, name + src.suffix)
         shutil.move(str(src), str(dest))
         return dest
     raise RuntimeError("No se pudieron unir las grabaciones (falta ffmpeg)")
 
 
-def _obs_prepare(obs, size):
+def _obs_prepare(obs, size, fps=60):
     """Ajustes temporales de OBS para el clip (se deshacen en _obs_restore):
-    - el lienzo y la salida de vídeo al tamaño de la calidad elegida (si OBS no está emitiendo ni grabando);
+    - el lienzo y la salida de vídeo al tamaño de la calidad elegida y los FPS elegidos (30 o 60)
+      (si OBS no está emitiendo ni grabando);
     - micrófonos y audio del escritorio silenciados: el clip lleva solo el sonido de CS2 (su propia
       captura de audio de aplicación en la escena de la app). Tus fuentes no se borran ni se cambian."""
     st = {"video": None, "muted": []}
     v = obs.call("GetVideoSettings")
-    if (v["baseWidth"], v["baseHeight"], v["outputWidth"], v["outputHeight"]) != (*size, *size):
+    keys = ("baseWidth", "baseHeight", "outputWidth", "outputHeight", "fpsNumerator", "fpsDenominator")
+    want = (*size, *size, fps, 1)
+    if tuple(v.get(k) for k in keys) != want:
         try:
-            obs.call("SetVideoSettings", {"baseWidth": size[0], "baseHeight": size[1],
-                                          "outputWidth": size[0], "outputHeight": size[1]})
-            st["video"] = {k: v[k] for k in ("baseWidth", "baseHeight", "outputWidth", "outputHeight")}
-            _log("OBS a", size, "antes", st["video"])
+            obs.call("SetVideoSettings", dict(zip(keys, want)))
+            st["video"] = {k: v[k] for k in keys}
+            _log("OBS a", size, f"{fps} fps", "antes", st["video"])
         except ObsError as e:   # p. ej. si estás emitiendo: se graba al tamaño que tenga OBS
             _log("no se pudo cambiar la resolución de OBS:", e)
     for name in (obs.call("GetSpecialInputs") or {}).values():
@@ -822,6 +827,7 @@ def _run(items, opts):
     restore = {}       # ajustes de CS2 cambiados para grabar → su valor anterior
     obs_state = None   # ajustes de OBS cambiados para grabar
     size = RESOLUTIONS.get(str(opts.get("q")), RESOLUTIONS["1080"])
+    fps = 30 if str(opts.get("fps")) == "30" else 60
     t_start = time.time()
     try:
         gsi.ignore_until(time.time() + 60)
@@ -833,7 +839,7 @@ def _run(items, opts):
         _set(step="Preparando OBS…")
         if ensure_scene(obs):
             _log("escena creada")
-        obs_state = _obs_prepare(obs, size)
+        obs_state = _obs_prepare(obs, size, fps)
         fit_capture(obs)
         cur = obs.call("GetCurrentProgramScene")
         prev_scene = cur.get("currentProgramSceneName") or cur.get("sceneName")
@@ -850,10 +856,20 @@ def _run(items, opts):
                 # control salía en el vídeo con el ratón encima de la ventana, 3 dic 2026). Además, que
                 # CS2 dibuje y suene aunque su ventana no tenga el foco (si no, la captura podía quedarse
                 # congelada ~25 s y el clip salía mudo)
+                # Fotogramas: los clips salían con ~40 imágenes distintas por segundo en un vídeo de 60
+                # (medido con mpdecimate el 5 dic 2026: alterna 1 y 2 fotogramas repetidos). Mientras graba,
+                # CS2 dibuja al doble de los fps elegidos y sin la pausa que mete cuando no tiene el foco.
+                # Estos tres solo se tocan si CS2 los reconoce (default None: si no responde, no se cambian)
                 for cv, val, default in (("demo_ui_mode", "0", "2"), ("r_always_render_all_windows", "1", "false"),
-                                        ("snd_mute_losefocus", "0", "true")):
+                                        ("snd_mute_losefocus", "0", "true"),
+                                        ("fps_max", str(fps * 2), None), ("fps_max_tools", str(fps * 2), None),
+                                        ("engine_no_focus_sleep", "0", None)):
                     if cv not in restore:
-                        restore[cv] = _cvar(nc, cv) or default
+                        before = _cvar(nc, cv) or default
+                        if before is None:
+                            _log("CS2 no tiene", cv)
+                            continue
+                        restore[cv] = before
                         nc.send(f"{cv} {val}")
                 _set(step=f"Jugada {i + 1} de {len(items)}: abriendo la demo en CS2…")
                 i0 = nc.mark()
@@ -900,7 +916,10 @@ def _run(items, opts):
             _wait_obs_file(obs, path)
             _log("pieza", path, os.path.getsize(path))
         _set(step="Guardando el vídeo en tu carpeta…", pct=0.99)
-        dest = _finalize(pieces, _job["name"])
+        dest = _finalize(pieces, _job["name"], opts.get("dest"))
+        if opts.get("dest"):
+            from . import saves
+            saves.remember(dest)
         pieces = []
         _set(state="done", step="¡Listo!", pct=1, name=dest.name, path=str(dest), size=dest.stat().st_size,
              seconds=round(time.time() - t_start))

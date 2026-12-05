@@ -259,7 +259,13 @@ def postmatch(mid=None):
     moments.sort(key=lambda h: -h["score"])
     timeline = [{"n": rn, "won": bool(r["won"]), "side": r.get("my_side"), "kills": len((facts.get(rn) or {}).get("kills", [])),
                  "died": bool(r.get("died")), "damage": r.get("damage")} for rn, r in sorted(rounds.items())]
-    return {"ok": True, "match": m, "compare": compare, "avg_n": avg["n"], "good": [t for _, t in good[:4]],
+    try:   # probabilidad de ganar cada ronda en cada momento y rating 3.0 desglosado
+        from . import winprob
+        wp = winprob.report(mid)
+    except Exception as e:
+        print("[post-partida] probabilidad:", e)
+        wp = None
+    return {"ok": True, "match": m, "compare": compare, "avg_n": avg["n"], "good": [t for _, t in good[:4]], "winprob": wp,
             "bad": [t for _, t in bad[:3]], "moments": moments[:3], "timeline": timeline, "sides": sides,
             "aim": aim, "aim_avg": aavg, "utility": {"thrown": len(mine_u), "flash": len(fl), "enemies_blinded": en_bl,
                                                       "team_blinded": team_bl},

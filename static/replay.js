@@ -47,7 +47,7 @@
       msg("Aún no hay partidas con repetición. Se crean solas al importar cada demo (la app descarga tus demos tras cada partida).");
       return;
     }
-    sel.innerHTML = S.list.map(m => `<option value="${m.id}">${new Date(m.played_at).toLocaleDateString("es-ES", { day: "numeric", month: "short" })} · ${esc(MAPS(m.map))} ${m.my_score}–${m.enemy_score} ${m.result === "W" ? "(V)" : m.result === "L" ? "(D)" : "(E)"}${m.ready ? "" : " · se preparará al abrirla"}</option>`).join("");
+    sel.innerHTML = S.list.map(m => `<option value="${m.id}">${new Date(m.played_at).toLocaleDateString("es-ES", { day: "numeric", month: "short" })} · ${esc(MAPS(m.map))} ${m.my_score}–${m.enemy_score} (${{ W: "V", L: "D", T: "E" }[m.result] && (I18N.lang === "es" ? { W: "V", L: "D", T: "E" } : { W: "W", L: "L", T: "D" })[m.result] || "?"})${m.ready ? "" : " · se preparará al abrirla"}</option>`).join("");
     if (S.mid) sel.value = String(S.mid);   // la lista se rehace: que siga marcada la partida abierta
     sel.onchange = () => openMatch(+sel.value);
     if (!S.mid || !S.list.some(m => m.id === S.mid)) openMatch(S.list[0].id);
@@ -343,11 +343,15 @@
     bt.style.visibility = left >= 0 ? "visible" : "hidden";
     setText(bt, "💣 " + Math.max(0, left).toFixed(1) + " s");
     const end = $("#rpEnd");
+    // Solo se toca el cartel cuando cambia: poner «hidden» en cada fotograma (aunque ya lo estuviera) avisaba
+    // 60 veces por segundo a la pastilla de los selectores, que nunca llegaba a moverse (la de la velocidad se
+    // quedaba en 1×), y la obligaba a recalcular la página en cada fotograma
     if (t >= rd.end_tick) {
-      end.hidden = false;
-      end.className = `rp-endbanner ${rd.winner === "T" ? "t" : "ct"}`;
-      end.innerHTML = `Gana ${rd.winner} · ${REASON[rd.reason] || esc(rd.reason || "")}`;
-    } else end.hidden = true;
+      const cls = `rp-endbanner ${rd.winner === "T" ? "t" : "ct"}`, html = `Gana ${rd.winner} · ${REASON[rd.reason] || esc(rd.reason || "")}`;
+      if (end.hidden) end.hidden = false;
+      if (end.className !== cls) end.className = cls;
+      if (end._h !== html) { end.innerHTML = html; end._h = html; }
+    } else if (!end.hidden) end.hidden = true;
     setText($("#rpTime"), `${fmtT((t - rd.start) / TR)} / ${fmtT((rd.end - rd.start) / TR)}`);
   }
 
@@ -465,7 +469,12 @@
   // ---------------------------------------------------------- reproducción
   function loop(now) {
     if (!S.visible) { S.raf = null; return; }
-    const dt = S.lastT ? Math.min(100, now - S.lastT) : 0; S.lastT = now;
+    // Tiempo real entre fotogramas. Antes se cortaba a 100 ms: si la ventana iba a menos de 10 fotogramas por
+    // segundo (más fácil a 4× u 8×, con más disparos y granadas que pintar), se perdía tiempo y la repetición
+    // iba más lenta que la velocidad elegida. Solo se descartan los saltos de más de 2,5 s (ventana minimizada
+    // o pestaña en segundo plano: ahí no se pinta nada), para no adelantar de golpe al volver.
+    const gap = S.lastT ? now - S.lastT : 0; S.lastT = now;
+    const dt = gap > 2500 || document.hidden ? 0 : gap;
     if (S.playing && S.rd) {
       S.tick += dt / 1000 * TR * S.speed;
       if (S.tick >= S.rd.end) {

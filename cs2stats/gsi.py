@@ -35,7 +35,52 @@ def _new_match(m, mode, steamid, name):
         # dinero del juego
         "prev_money": None, "money_team": None, "earned": 0, "spent": 0,
     })
+    _burst(mid, 180)
     return mid
+
+
+def _burst(mid, seconds):
+    """Los primeros minutos de la partida se lee la lista de Steam cada segundo (ver coplay.start_burst)."""
+    if seconds < 5:
+        return
+    try:
+        from . import coplay
+        coplay.start_burst(mid, int(seconds))
+    except Exception as e:
+        print("[gsi] coplay:", e)
+
+
+def _resume(m, mode, steamid, played):
+    """Tras reiniciar la app a mitad de partida, retoma la partida que estaba «live» en vez de crear otra.
+
+    Antes se cerraba como «incompleta» y empezaba una nueva (5 dic 2026: Cache quedó partida en la 571 y
+    la 572). Se retoma si es tu cuenta, el mismo mapa y modo, no ha bajado el número de rondas y la app
+    recibió datos de ella hace menos de 10 minutos."""
+    row = db.q1("SELECT * FROM matches WHERE status='live' AND source='gsi' ORDER BY id DESC LIMIT 1")
+    if not row or row["map"] != m.get("name") or row["mode"] != mode or str(row["my_steamid"] or "") != steamid:
+        return False
+    try:
+        idle = (datetime.now() - datetime.fromisoformat(row["ended_at"] or row["played_at"])).total_seconds()
+    except (TypeError, ValueError):
+        return False
+    if idle > 600 or played < (row["rounds"] or 0):
+        return False
+    _state.clear()
+    _state.update({
+        "match_id": row["id"], "map": row["map"], "mode": mode, "team": None,
+        "rounds_done": played, "round": None, "deaths_round_start": row["deaths"] or 0, "deaths": row["deaths"] or 0,
+        "finished": False,
+        "prev_kills": None, "prev_deaths": None, "prev_rhs": 0,
+        "last_pos": None, "pos_saved": None, "pos_saved_t": 0, "ammo": None,
+        # el dinero sigue sumando sobre lo ya apuntado; la primera lectura solo fija el punto de partida
+        "prev_money": None, "money_team": None, "earned": row["money_earned"] or 0, "spent": row["money_spent"] or 0,
+    })
+    print(f"[GSI] partida {row['id']} retomada tras reiniciar la app ({idle:.0f} s sin datos)")
+    try:   # si aún no han pasado 3 minutos desde que empezó, se sigue leyendo Steam cada segundo lo que falte
+        _burst(row["id"], 180 - (datetime.now() - datetime.fromisoformat(row["played_at"])).total_seconds())
+    except (TypeError, ValueError):
+        pass
+    return True
 
 
 START_MONEY = 800       # inicio de partida y de la segunda mitad
@@ -216,12 +261,15 @@ def _handle(p):
         # CS2 también envía datos, pero del jugador observado)
         if not is_me:
             return
-        _new_match(m, mode, me, player.get("name") if is_me else None)
+        if not (cur is None and _resume(m, mode, me, played)):
+            _new_match(m, mode, me, player.get("name") if is_me else None)
         _state["rounds_done"] = played
         _open_round(played + 1)
 
     mid = _state["match_id"]
     upd = {"ended_at": _now()}
+    if not is_me and player.get("steamid"):
+        _seen(mid, player)
 
     if is_me:
         if player.get("team") in ("CT", "T"):
@@ -284,6 +332,38 @@ def _handle(p):
             analysis.tilt_check_async()
         except Exception as e:
             print("[tilt]", e)
+
+
+def _seen(mid, player):
+    """Jugadores a los que miras (muerto o de espectador): CS2 manda su SteamID, nombre y equipo.
+
+    Completa la lista de «jugadores recientes» de Steam, que no siempre apunta a tus compañeros (5 dic 2026:
+    faltaban 2 de 4 compañeros en una partida y 1 de 4 en otra; los rivales salían todos)."""
+    sid = str(player["steamid"])
+    key = f"gsi_seen_{mid}"
+    seen = _state.setdefault("seen", None)
+    if seen is None:
+        import json
+        try:
+            seen = json.loads(db.get_setting(key) or "{}")
+        except ValueError:
+            seen = {}
+        _state["seen"] = seen
+    mate = 1 if player.get("team") and player.get("team") == _state.get("team") else 0
+    if sid in seen and seen[sid].get("mate") == mate:
+        return
+    import json
+    seen[sid] = {"name": player.get("name"), "mate": mate}
+    db.set_setting(key, json.dumps(seen))
+
+
+def seen_players(mid):
+    """{steamid: {"name", "mate"}} de los jugadores que has observado en esa partida."""
+    import json
+    try:
+        return json.loads(db.get_setting(f"gsi_seen_{mid}") or "{}")
+    except ValueError:
+        return {}
 
 
 def live_status():

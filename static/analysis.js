@@ -27,7 +27,7 @@ function goSection(key) {
 }
 
 // ============================================================ Menú lateral: apartados de Análisis
-document.querySelectorAll(".side-sub a").forEach(a => a.addEventListener("click", e => {
+document.querySelectorAll(".side-sub a[data-sub]").forEach(a => a.addEventListener("click", e => {
   e.preventDefault();
   goSection(a.dataset.sub);
 }));
@@ -84,17 +84,84 @@ async function loadPostmatch() {
     </div>
     <h3 class="sess-h">Ronda a ronda <small>número = tus bajas · ✝ = moriste · la línea marca el cambio de lado</small></h3>
     <div class="pm-rounds">${tl}</div>
+    ${r.winprob ? `<div id="pmWin"></div>` : ""}
     <div class="pm-bottom">
       <div><h3 class="sess-h">Puntería <small>esta partida frente a tu media</small></h3>
         ${aimRow("acc", "Precisión", " %")}${aimRow("first_acc", "Primera bala", " %")}${aimRow("still", "Disparando quieto", " %")}${aimRow("hs_hits", "Impactos a la cabeza", " %")}
         ${r.utility ? `<div class="pm-aim"><span>Granadas lanzadas</span><b>${r.utility.thrown}</b><small class="muted">${r.utility.enemies_blinded} rivales cegados</small></div>` : ""}</div>
       <div><h3 class="sess-h">Momentos de la partida</h3>${r.moments.length ? r.moments.map(momentCard).join("") : `<p class="muted">Ninguna ronda de 3 o más bajas ni clutch esta vez.</p>`}</div>
     </div>`;
+  if (r.winprob) renderWinProb($("#pmWin"), r.winprob, m.id);
   $("#pmPick").onchange = e => { postId = +e.target.value; loadPostmatch(); };
   $("#pmReplay").onclick = () => window.Replay && Replay.open(m.id, 1);
   $("#pmCard").onclick = async () => exportMatchCard(await api("/api/match/" + m.id));
   bindMomentButtons(box);
   enhanceAllSelects(box);
+}
+
+// ---------- Probabilidad de victoria (modelo de cs2stats/winprob.py) ----------
+const WP_PARTS = [["kill", "Kills", "ajustadas por economía: matar a alguien mucho peor equipado cuenta menos"],
+  ["dmg", "Daño", "ADR"], ["surv", "Supervivencia", "rondas que acabas vivo"], ["kast", "KAST", "rondas con kill, asistencia, supervivencia o intercambio"],
+  ["multi", "Multikills", "rondas con 2 o más bajas"], ["swing", "Round swing", "cuánto mueven tus acciones la probabilidad de ganar la ronda"]];
+const pctS = v => (v > 0 ? "+" : v < 0 ? "−" : "") + dec(Math.abs(v), 1) + " %";
+const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+function wpEventText(e) {
+  if (e.k === "kill") return `${esc(e.a || "El mundo")} → ${esc(e.v || "?")}${e.w ? " " + wIcon(e.w) : ""}`;
+  return { plant: `Bomba plantada${e.a ? " por " + esc(e.a) : ""}`, defuse: `Bomba desactivada${e.a ? " por " + esc(e.a) : ""}`, explode: "La bomba explota" }[e.k] || esc(e.k);
+}
+function renderWinProb(el, w, mid) {
+  let sel = w.rounds.reduce((b, r) => Math.abs(r.my_swing) > Math.abs(b.my_swing) ? r : b, w.rounds[0])?.n;
+  const maxSw = Math.max(10, ...w.rounds.map(r => Math.abs(r.my_swing)));
+  const parts = w.parts ? WP_PARTS.map(([k, l, t]) => {
+    const v = w.parts[k], pc = Math.min(100, v / 2 * 100);
+    return `<div class="wp-part" title="${esc(t)}"><span>${l}</span><i><b style="width:${pc}%" class="${v >= 1.05 ? "up" : v <= .95 ? "down" : ""}"></b><em></em></i><small>${dec(v, 2)}</small></div>`;
+  }).join("") : "";
+  const strip = w.rounds.map((r, i) => {
+    const h = Math.round(Math.min(1, Math.abs(r.my_swing) / maxSw) * 26), half = i > 0 && r.side && w.rounds[i - 1].side && r.side !== w.rounds[i - 1].side;
+    return `<button class="wp-r ${r.won ? "W" : r.won === false ? "L" : ""}${half ? " half" : ""}" data-n="${r.n}" title="Ronda ${r.n} · ${r.won ? "ganada" : "perdida"} · tu swing ${pctS(r.my_swing)} · al empezar ${dec(r.p0, 0)} %">
+      <span class="wp-bar ${r.my_swing >= 0 ? "pos" : "neg"}" style="height:${h}px"></span><small>${r.n}</small></button>`;
+  }).join("");
+  el.innerHTML = `
+    <h3 class="sess-h">Probabilidad de victoria <small>en cada momento de la ronda, según quién sigue vivo, el equipo de cada uno y la bomba · modelo ajustado con las rondas de tus demos</small></h3>
+    <div class="wp-top">
+      <div class="wp-rating"><div class="l">Rating 3.0</div><div class="v">${ratingNum(w.rating)}</div>
+        <div class="s">Round swing: <b class="${w.swing >= 0 ? "up" : "down"}">${pctS(w.swing)}</b> por ronda</div>
+        <div class="wp-parts">${parts}</div>
+        <p class="aim-note">1,00 = jugador medio de tus partidas. HLTV no publica su fórmula: este usa las mismas piezas.</p></div>
+      <div class="wp-main">
+        <div class="wp-strip" role="tablist" aria-label="Rondas">${strip}</div>
+        <div class="wp-chart"></div>
+      </div>
+    </div>
+    ${w.moments.length ? `<h3 class="sess-h">Tus jugadas que más cambiaron la ronda</h3><div class="wp-moments">${w.moments.map(x => `
+      <div class="wp-mom"><b class="${x.d >= 0 ? "up" : "down"}">${pctS(x.d)}</b><span>Ronda ${x.round} · ${clock(x.s)} · ${wpEventText(x)}</span>
+        <button class="btn sm mom-go" data-mid="${mid}" data-r="${x.round}" data-t="${x.tick - 4 * 64}" title="Verlo en la Replay">▶</button></div>`).join("")}</div>` : ""}
+    ${w.upsets.length || w.throws.length ? `<p class="muted wp-note">${w.upsets.length ? `Remontadas (ganadas con un 15 % o menos en algún momento): rondas ${w.upsets.join(", ")}. ` : ""}${w.throws.length ? `Se escaparon (perdidas con un 85 % o más en algún momento): rondas ${w.throws.join(", ")}.` : ""}</p>` : ""}`;
+  const draw = () => {
+    const r = w.rounds.find(x => x.n === sel); if (!r) return;
+    el.querySelectorAll(".wp-r").forEach(b => { b.classList.toggle("cur", +b.dataset.n === sel); b.setAttribute("aria-selected", String(+b.dataset.n === sel)); });
+    const W = 640, H = 190, L = 34, R = 10, T = 10, B = 22, dur = Math.max(r.dur, ...r.points.map(p => p.s), 10);
+    const X = s => L + (W - L - R) * s / dur, Y = p => T + (H - T - B) * (1 - p / 100);
+    let d = `M${X(0)},${Y(r.points[0].p)}`;
+    r.points.slice(1).forEach(p => { d += `H${X(p.s)}V${Y(p.p)}`; });
+    d += `H${X(dur)}`;
+    const dots = r.points.slice(1).map(p => {
+      const col = p.k === "kill" ? (p.mine ? "var(--good)" : "var(--bad)") : "var(--neon)";
+      return `<circle cx="${X(p.s)}" cy="${Y(p.p)}" r="${p.me ? 6 : 3.5}" fill="${col}" ${p.me ? `stroke="#fff" stroke-width="2"` : ""}><title>${clock(p.s)} · ${p.k === "kill" ? `${p.a || "?"} mata a ${p.v || "?"}` : p.k === "plant" ? "Bomba plantada" : p.k === "defuse" ? "Bomba desactivada" : "Explota"} · ${dec(p.p, 0)} %${p.d ? ` · tú ${pctS(p.d)}` : ""}</title></circle>`;
+    }).join("");
+    const ticks = [];
+    for (let s = 0; s <= dur; s += 15) ticks.push(`<text x="${X(s)}" y="${H - 6}" text-anchor="middle">${clock(s)}</text>`);
+    el.querySelector(".wp-chart").innerHTML = `
+      <div class="wp-ch-h"><b>Ronda ${r.n}</b> <span class="muted">${r.side || ""} · ${r.won ? "ganada" : "perdida"} · al empezar ${dec(r.p0, 0)} %${r.eq ? ` (equipo medio ${thou(r.eq.mine)} $ contra ${thou(r.eq.enemy)} $)` : ""} · tu swing <b class="${r.my_swing >= 0 ? "up" : "down"}">${pctS(r.my_swing)}</b></span></div>
+      <svg viewBox="0 0 ${W} ${H}" class="wp-svg" role="img" aria-label="Probabilidad de que gane tu equipo durante la ronda ${r.n}">
+        ${[0, 50, 100].map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="${v === 50 ? "mid" : ""}"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${v} %</text>`).join("")}
+        ${ticks.join("")}
+        <path d="${d}" class="ln"/>${dots}
+      </svg>
+      <ol class="wp-evs">${r.points.slice(1).map(p => `<li class="${p.me ? "me" : ""}"><span class="muted">${clock(p.s)}</span> ${wpEventText(p)} <b>${dec(p.p, 0)} %</b>${p.d ? ` <small class="${p.d >= 0 ? "up" : "down"}">tú ${pctS(p.d)}</small>` : ""}</li>`).join("") || `<li class="muted">Sin bajas: la ronda se decidió por tiempo.</li>`}</ol>`;
+  };
+  el.querySelectorAll(".wp-r").forEach(b => b.onclick = () => { sel = +b.dataset.n; draw(); });
+  draw();
 }
 
 // ---------- Mejores momentos ----------
@@ -432,11 +499,17 @@ function cardTiles(k, tiles, y0) {
     if (sub) { g.fillStyle = "#8d82a0"; g.font = "16px 'Segoe UI', system-ui, sans-serif"; g.fillText(sub, x + 22, y + 104); }
   });
 }
+// Tarjetas PNG: van a su carpeta (Configuración → Archivos guardados) o, si está activado, al «Guardar como»
 function cardDownload(c, name) {
-  c.toBlob(b => {
-    const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = name;
-    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    toast("Tarjeta descargada: " + name, 4000);
+  c.toBlob(async b => {
+    toast("Guardando la tarjeta… (si sale «Guardar como», elige dónde)", 60000);
+    try {
+      const r = await fetch("/api/saves/png?name=" + encodeURIComponent(name), { method: "POST", body: b });
+      const d = await r.json();
+      if (d.cancelled) { toast("No se ha guardado la tarjeta"); return; }
+      if (!r.ok || !d.ok) throw new Error(d.message || r.status);
+      toast("Tarjeta guardada en " + d.path, 6000);
+    } catch (e) { toast("No se pudo guardar la tarjeta: " + (e.message || e), 6000); }
   }, "image/png");
 }
 function exportSeasonCard() {

@@ -574,6 +574,37 @@ def live():
     return jsonify(gsi.live_status())
 
 
+@app.get("/api/jugadores")
+def jugadores():
+    """Jugadores de la partida (la indicada o la última con demo) con su índice de sospecha."""
+    from cs2stats import sospecha
+    return jsonify(sospecha.roster(request.args.get("match", type=int), force=bool(request.args.get("force"))))
+
+
+@app.get("/api/jugadores/ultima")
+def jugadores_ultima():
+    """Jugadores de tu partida más reciente: con demo, exactos; sin ella, según Steam y GSI."""
+    from cs2stats import sospecha
+    return jsonify(sospecha.latest(force=bool(request.args.get("force")), match_id=request.args.get("match", type=int)))
+
+
+@app.get("/api/jugadores/partidas")
+def jugadores_partidas():
+    """Tus 10 últimas partidas jugadas, para elegir cuál revisar en la tarjeta Jugadores."""
+    from cs2stats import sospecha
+    return jsonify(sospecha.recent_matches(10))
+
+
+@app.get("/api/jugadores/vivo")
+def jugadores_vivo():
+    """Jugadores de la partida en curso según Steam («jugadores recientes»), con su índice de sospecha."""
+    from cs2stats import sospecha
+    mid = request.args.get("match", type=int)
+    if not mid:
+        return jsonify(players=[], error="Falta la partida")
+    return jsonify(sospecha.live_roster(mid, force=bool(request.args.get("force"))))
+
+
 @app.get("/api/status")
 def status():
     d = config.cs2_game_dir()
@@ -754,6 +785,127 @@ def clips_save():
         return jsonify(ok=False, message=str(e)), 500
 
 
+# Dónde se guarda cada cosa (clips 2D, clips 3D, tarjetas PNG) y el «Guardar como» de Windows (cs2stats/saves.py)
+@app.get("/api/saves")
+def saves_get():
+    from cs2stats import saves
+    return jsonify(saves.info())
+
+
+@app.post("/api/saves/ask")
+def saves_set_ask():
+    from cs2stats import saves
+    saves.set_ask(bool((request.get_json(silent=True) or {}).get("on")))
+    return jsonify(saves.info())
+
+
+def _kind():
+    from cs2stats import saves
+    k = request.args.get("kind") or (request.get_json(silent=True) or {}).get("kind")
+    if k not in saves.KINDS:
+        abort(400)
+    return k
+
+
+@app.post("/api/saves/folder/choose")
+def saves_folder_choose():
+    from cs2stats import saves
+    import subprocess
+    k = _kind()
+    try:
+        d = saves.choose_folder(k)
+    except (OSError, subprocess.SubprocessError) as e:
+        return jsonify(ok=False, message=f"No se pudo abrir el selector: {e}"), 500
+    return jsonify(ok=bool(d), dir=str(d or saves.folder(k)), info=saves.info())
+
+
+@app.post("/api/saves/folder/reset")
+def saves_folder_reset():
+    from cs2stats import saves
+    k = _kind()
+    return jsonify(ok=True, dir=str(saves.set_folder(k, None)), info=saves.info())
+
+
+@app.post("/api/saves/folder/open")
+def saves_folder_open():
+    from cs2stats import saves
+    saves.open_folder(_kind())
+    return jsonify(ok=True)
+
+
+@app.post("/api/saves/save-as")
+def saves_save_as():
+    """Antes de crear un vídeo: «Guardar como» de Windows (si está activado). {ask: false} si no hay que
+    preguntar; {cancelled: true} si cerraste el cuadro."""
+    from cs2stats import saves
+    import subprocess
+    k, b = _kind(), request.get_json(silent=True) or {}
+    if not saves.ask_enabled():
+        return jsonify(ask=False)
+    try:
+        p = saves.save_as(k, b.get("name"))
+    except (OSError, subprocess.SubprocessError) as e:
+        return jsonify(ok=False, message=f"No se pudo abrir «Guardar como»: {e}"), 500
+    return jsonify(ask=True, cancelled=p is None, path=str(p) if p else None)
+
+
+@app.post("/api/saves/place")
+def saves_place():
+    """Tras crear un vídeo 2D: lo mueve de su carpeta a la ruta elegida en «Guardar como»."""
+    from cs2stats import saves
+    b = request.get_json(silent=True) or {}
+    try:
+        p = saves.place(_kind(), b.get("src") or "", b.get("dest"))
+    except (ValueError, OSError) as e:
+        return jsonify(ok=False, message=str(e)), 400
+    return jsonify(ok=True, path=str(p), name=p.name, size=p.stat().st_size)
+
+
+@app.post("/api/saves/png")
+def saves_png():
+    """Tarjeta PNG hecha en la página: «Guardar como» (si está activado) o directa a su carpeta."""
+    from cs2stats import saves
+    import subprocess
+    data = request.get_data(cache=False)
+    if not data.startswith(b"\x89PNG") or len(data) > 40 << 20:
+        return jsonify(ok=False, message="No es una imagen PNG"), 400
+    name = request.args.get("name") or "cs2.png"
+    try:
+        if saves.ask_enabled():
+            p = saves.save_as("png", name)
+            if p is None:
+                return jsonify(ok=False, cancelled=True)
+        else:
+            d = saves.folder("png")
+            d.mkdir(parents=True, exist_ok=True)
+            p = saves.unique_path(d, name, (".png",))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        saves.remember(p)
+    except (OSError, subprocess.SubprocessError) as e:
+        return jsonify(ok=False, message=str(e)), 500
+    return jsonify(ok=True, path=str(p), name=p.name)
+
+
+@app.get("/api/saves/file")
+def saves_file():
+    from flask import send_file
+    from cs2stats import saves
+    p = request.args.get("path", "")
+    if not saves.allowed(p):
+        abort(404)
+    ext = Path(p).suffix.lower()
+    return send_file(p, mimetype={".webm": "video/webm", ".mkv": "video/x-matroska", ".png": "image/png"}.get(ext, "video/mp4"),
+                     conditional=True, max_age=0)
+
+
+@app.post("/api/saves/reveal")
+def saves_reveal():
+    from cs2stats import saves
+    saves.reveal((request.get_json(silent=True) or {}).get("path"))
+    return jsonify(ok=True)
+
+
 # Clips 3D: CS2 reproduce la demo (modo herramientas, VConsole) y OBS graba
 @app.get("/api/clip3d/check")
 def clip3d_check():
@@ -774,7 +926,9 @@ def clip3d_start():
     try:
         items = [{"match_id": int(x["match_id"]), "round": int(x.get("round") or 0),
                   "t0": int(x["t0"]), "t1": int(x["t1"])} for x in b.get("items") or []]
-        return jsonify(clip3d.start(items, b.get("name") or "cs2-3d", {"hud": b.get("hud"), "q": str(b.get("q") or "1080"), "pre": 1}))
+        return jsonify(clip3d.start(items, b.get("name") or "cs2-3d", {"hud": b.get("hud"), "q": str(b.get("q") or "1080"),
+                                                                     "fps": str(b.get("fps") or "60"), "pre": 1,
+                                                                     "dest": b.get("dest") or None}))
     except (KeyError, TypeError, ValueError) as e:
         return jsonify(ok=False, message=f"Datos no válidos: {e}"), 400
     except RuntimeError as e:

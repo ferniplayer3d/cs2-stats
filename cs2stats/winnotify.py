@@ -3,6 +3,11 @@ import subprocess
 
 
 def toast(title, body):
+    try:  # en el idioma elegido en la app (Configuración → Idioma)
+        from .i18n import t
+        title, body = t(title), t(body)
+    except Exception:
+        pass
     esc = lambda s: str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "''")
     ps = f"""
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null

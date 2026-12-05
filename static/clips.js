@@ -6,7 +6,7 @@
 // =====================================================================
 const CLIP_KEY = "cs2fp.clipOpts";
 const clipOpts = Object.assign({ fmt: "16:9", q: "2160", cam: "follow", slow: true, title: true, names: true, n: 5,
-  enc: "auto", rc: "qp", qp: 16, mbps: 0, gop: "1", chroma: "444" },
+  enc: "auto", rc: "qp", qp: 16, mbps: 0, gop: "1", chroma: "444", order: "best" },
   (() => { try { return JSON.parse(localStorage.getItem(CLIP_KEY) || "{}"); } catch { return {}; } })());
 const saveClipOpts = () => { try { localStorage.setItem(CLIP_KEY, JSON.stringify(clipOpts)); } catch { } };
 let clipData = null, clipSel = new Set(), clipJob = null, clipLastUrl = null;
@@ -147,14 +147,14 @@ function drawTitleCard(g, L, T, seg, p) {   // p: 0..1 de la tarjeta
   g.restore();
   g.globalAlpha = a; drawBrand(g, L.W > L.H ? 60 : 40, L.H - 50, T, 30); g.globalAlpha = 1;
 }
-function drawIntro(g, L, T, p, n) {
+function drawIntro(g, L, T, p, n, who) {
   drawBackdrop(g, L, T);
   const a = Math.min(1, p * 4, (1 - p) * 4), cx = L.W / 2, cy = L.H / 2;
   g.save(); g.globalAlpha = a; g.textAlign = "center";
   g.font = `800 ${L.W > L.H ? 52 : 56}px 'Segoe UI', system-ui, sans-serif`; g.fillStyle = "#c9bedb"; g.fillText("MEJORES MOMENTOS", cx, cy - 70);
   g.translate(cx, cy + 40); const sc = 0.92 + 0.08 * easeOut(p * 2.5); g.scale(sc, sc);
   g.font = `900 ${L.W > L.H ? 150 : 140}px 'Segoe UI', system-ui, sans-serif`;
-  g.fillStyle = T.rgb(T.neon); g.shadowColor = T.rgb(T.acc, .95); g.shadowBlur = 40; g.fillText("FerniPlayer", 0, 0); g.shadowBlur = 0;
+  g.fillStyle = T.rgb(T.neon); g.shadowColor = T.rgb(T.acc, .95); g.shadowBlur = 40; g.fillText((who || "CS2").slice(0, 16), 0, 0); g.shadowBlur = 0;
   g.restore(); g.save(); g.globalAlpha = a; g.textAlign = "center";
   g.font = "500 30px 'Segoe UI', system-ui, sans-serif"; g.fillStyle = "#8d82a0"; g.fillText(`${n} jugadas · CS2`, cx, cy + 130);
   g.restore();
@@ -308,7 +308,7 @@ async function renderClips(moments, { canvas, onProgress, onStatus, isCancelled 
     const sc = scenes[si];
     g.setTransform(scale, 0, 0, scale, 0, 0);
     g.globalAlpha = 1; g.textAlign = "left"; g.textBaseline = "alphabetic"; g.shadowBlur = 0;
-    if (sc.k === "intro") drawIntro(g, L, T, sceneT / sc.dur, segs.length);
+    if (sc.k === "intro") drawIntro(g, L, T, sceneT / sc.dur, segs.length, segs.find(x => x.me?.name)?.me.name);
     else if (sc.k === "title") drawTitleCard(g, L, T, sc.seg, sceneT / sc.dur);
     else if (sc.k === "outro") { drawBackdrop(g, L, T); g.globalAlpha = Math.max(0, Math.min(1, sceneT * 3, (sc.dur - sceneT) * 3)); drawBrand(g, L.W / 2 - 170, L.H / 2 + 20, T, 64); g.globalAlpha = 1; }
     else {
@@ -636,8 +636,67 @@ async function loadClips() {
   loadClips3D();
 }
 const clipKey = h => `${h.match_id}:${h.round}`;
+// Orden de la lista: «Mejores» (por puntuación, como llega) o «Por partida» (la más reciente primero y, dentro
+// de cada partida, las rondas en orden) para elegir los clips de una partida sin buscarla por la fecha.
+function clipGroups(items) {
+  if (clipOpts.order !== "recent") return [{ m: null, items }];
+  const by = new Map();
+  items.forEach(h => { if (!by.has(h.match_id)) by.set(h.match_id, []); by.get(h.match_id).push(h); });
+  return [...by.values()].map(a => ({ m: a[0], items: a.sort((x, y) => x.round - y.round) }))
+    .sort((a, b) => String(b.m.played_at).localeCompare(String(a.m.played_at)));
+}
+const clipOrdered = items => clipGroups(items).flatMap(g => g.items);   // el montaje sigue el orden de la lista
+function clipMatchHead(g) {
+  const m = g.m, all = g.items.every(h => clipSel.has(clipKey(h)));
+  return `<div class="clip-match"><b>${new Date(m.played_at).toLocaleString("es-ES", { day: "numeric", month: "short", year: new Date(m.played_at).getFullYear() === new Date().getFullYear() ? undefined : "numeric", hour: "2-digit", minute: "2-digit" })} · ${esc(MAPS(m.map))}</b>
+    <span class="res ${m.result}">${resLabel(m.result)}</span> <span class="muted">${esc(m.score_line || "")} · ${g.items.length} ${g.items.length === 1 ? "jugada" : "jugadas"}</span>
+    <button type="button" class="linkbtn clip-pickm" data-m="${m.match_id}">${all ? "Quitar la partida" : "Elegir toda la partida"}</button></div>`;
+}
+// La lista enseña como mucho 3 partidas (en «Mejores», unas 4 filas); el resto, bajando con la barra de la
+// derecha. La lista se vuelve a pintar al elegir una jugada: se guarda por dónde ibas para no volver arriba.
+const clipScroll = {}, clipRO = {};
+function fitClipList(list, key) {
+  if (!list) return;
+  const fit = () => {
+    if (!list.children.length || !list.offsetParent) return;   // pestaña oculta: ya se ajustará al verse
+    // Posiciones dentro de la lista entera (no de lo que se ve): sirve aunque esté bajada. Se mide con las
+    // jugadas, nunca con las cabeceras, que se quedan pegadas arriba al bajar.
+    const lt = list.getBoundingClientRect().top - list.scrollTop;
+    const bottom = el => el.getBoundingClientRect().bottom - lt;
+    const heads = list.querySelectorAll(".clip-match");
+    let end = null;   // la última jugada que se ve sin bajar
+    if (heads.length) { if (heads.length > 3) end = heads[3].previousElementSibling; }
+    else {
+      const its = [...list.querySelectorAll(".clip-it")], t0 = its[0].getBoundingClientRect().top;
+      const cols = its.filter(x => Math.abs(x.getBoundingClientRect().top - t0) < 2).length || 1;
+      if (its.length > cols * 4) end = its[cols * 4 - 1];
+    }
+    const want = end ? Math.round(bottom(end) + 4) + "px" : "";
+    if (list.style.maxHeight !== want) list.style.maxHeight = want;
+    list.classList.toggle("scroll", !!want);
+    // Volver a donde ibas en cuanto la lista ya se puede bajar (antes, el navegador lo ignora)
+    if (restore != null && list.scrollHeight > list.clientHeight) { list.scrollTop = restore; restore = null; }
+  };
+  let restore = clipScroll[key] || null;
+  list.onscroll = () => { if (restore == null) clipScroll[key] = list.scrollTop; };
+  fit();
+  clipRO[key]?.disconnect();                                  // la lista anterior ya no está
+  (clipRO[key] = new ResizeObserver(() => fit())).observe(list);
+}
+function bindMatchPick(box, items) {
+  box.querySelectorAll(".clip-pickm").forEach(b => b.onclick = e => {
+    e.preventDefault();
+    const hs = items.filter(h => String(h.match_id) === b.dataset.m), all = hs.every(h => clipSel.has(clipKey(h)));
+    hs.forEach(h => all ? clipSel.delete(clipKey(h)) : clipSel.add(clipKey(h)));
+    renderClipsUI();
+  });
+}
+const clipOrderSeg = () => `<div class="seg clip-order" id="coOrder">${[["best", "Mejores"], ["recent", "Por partida"]].map(([v, l]) =>
+  `<button data-v="${v}"${clipOpts.order === v ? ' class="on"' : ""}>${l}</button>`).join("")}</div>`;
 function renderClipsUI() {
   const box = $("#clips2d"), d = clipData;
+  const prevList = box.querySelector(".clip-list.scroll");   // por dónde ibas (antes de volver a pintarla)
+  if (prevList) clipScroll.c2 = prevList.scrollTop;
   if (!d.items.length) { box.innerHTML = `<div class="empty">Aún no hay momentos destacados con estos filtros. Se crean solos con cada demo (3 o más bajas, clutch o mucho daño en una ronda).</div>`; return; }
   const seg = (id, key, opts) => `<div class="seg" id="${id}">${opts.map(([v, l]) => `<button data-v="${v}"${clipOpts[key] === v ? ' class="on"' : ""}>${l}</button>`).join("")}</div>`;
   const sel = d.items.filter(h => clipSel.has(clipKey(h)));
@@ -665,20 +724,20 @@ function renderClipsUI() {
         <input type="range" id="coRate"><small class="muted" id="coRateHint"></small></label>
       <label class="clip-o"><span>Puntos de salto</span>${seg("coGop", "gop", [["1", "Cada 1 s"], ["0.5", "Cada 0,5 s"], ["0", "Todos (editar)"]])}
         <small class="muted" id="coGopHint"></small></label>
-      <div class="clip-o clip-dir"><span>Carpeta de los clips</span>
+      <div class="clip-o clip-dir"><span>Carpeta de los clips 2D <small class="muted">(las demás, en Configuración → Archivos guardados)</small></span>
         <code id="coDir" title="Los vídeos se guardan aquí directamente">…</code>
         <small><button type="button" class="linkbtn" id="coDirPick">Cambiar…</button> · <button type="button" class="linkbtn" id="coDirOpen">Abrir</button>
           · <button type="button" class="linkbtn" id="coDirReset">Por defecto</button></small></div>
     </div>
     <div class="clip-bar">
-      <div><b>${sel.length}</b> ${sel.length === 1 ? "jugada elegida" : "jugadas elegidas"} <span class="muted">· ${d.items.length} disponibles</span></div>
+      <div class="clip-bar-l">${clipOrderSeg()}<span><b>${sel.length}</b> ${sel.length === 1 ? "jugada elegida" : "jugadas elegidas"} <span class="muted">· ${d.items.length} disponibles</span></span></div>
       <div class="clip-actions">
         <button class="btn ghost" id="clTop">Elegir las 5 mejores</button>
         <button class="btn ghost" id="clNone">Quitar todas</button>
         <button class="btn primary" id="clMontage"${sel.length ? "" : " disabled"}>${sel.length > 1 ? `Crear montaje (${sel.length})` : "Crear clip"}</button>
       </div>
     </div>
-    <div class="clip-list">${d.items.map(h => {
+    <div class="clip-list">${clipGroups(d.items).map(g => (g.m ? clipMatchHead(g) : "") + g.items.map(h => {
       const k = clipKey(h), on = clipSel.has(k);
       return `<label class="clip-it${on ? " on" : ""}" data-k="${k}">
         <input type="checkbox"${on ? " checked" : ""}>
@@ -686,7 +745,7 @@ function renderClipsUI() {
         <span class="clip-txt"><b>${esc(MAPS(h.map))} · ronda ${h.round}</b><small>${h.tags.map(esc).join(" · ")} · ${shortDate(h.played_at)}</small></span>
         <button class="btn clip-one" data-k="${k}" title="Crear y descargar solo esta jugada">⬇ Clip</button>
       </label>`;
-    }).join("")}</div>
+    }).join("")).join("")}</div>
     <p class="aim-note">El vídeo se crea fotograma a fotograma (60 por segundo, sin saltos) y suele tardar menos que lo que dura. Puedes cambiar de pestaña o minimizar el navegador mientras tanto. Nada sale de tu PC.</p>`;
   const bindSeg = (id, key) => $("#" + id).onclick = e => { const b = e.target.closest("button"); if (!b) return; e.preventDefault(); clipOpts[key] = b.dataset.v; saveClipOpts(); $("#" + id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); };
   bindSeg("coFmt", "fmt"); bindSeg("coQ", "q"); bindSeg("coCam", "cam"); bindSeg("coRc", "rc"); bindSeg("coGop", "gop"); bindSeg("coChroma", "chroma");
@@ -717,7 +776,10 @@ function renderClipsUI() {
   box.querySelectorAll(".clip-one").forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); startClipJob([d.items.find(h => clipKey(h) === b.dataset.k)]); });
   $("#clTop").onclick = () => { clipSel = new Set(d.items.slice(0, 5).map(clipKey)); renderClipsUI(); };
   $("#clNone").onclick = () => { clipSel.clear(); renderClipsUI(); };
-  $("#clMontage").onclick = () => startClipJob(d.items.filter(h => clipSel.has(clipKey(h))));
+  $("#clMontage").onclick = () => startClipJob(clipOrdered(d.items).filter(h => clipSel.has(clipKey(h))));
+  $("#coOrder").onclick = e => { const b = e.target.closest("button"); if (!b) return; e.preventDefault(); clipOpts.order = b.dataset.v; saveClipOpts(); document.querySelectorAll(".clip-list").forEach(l => l.classList.remove("scroll")); clipScroll.c2 = clipScroll.c3 = 0; renderClipsUI(); };
+  bindMatchPick(box, d.items);
+  fitClipList(box.querySelector(".clip-list"), "c2");
   renderClips3D();
 }
 
@@ -844,6 +906,15 @@ async function startClipJob(moments) {
   const m0 = moments[0];   // nombre del archivo en la carpeta de clips
   window.__clipName = moments.length > 1 ? `cs2-mejores-momentos-${isoDay(new Date())}`
     : `cs2-${MAPS(m0.map).toLowerCase()}-ronda${m0.round}-${MOM_LABEL(m0).toLowerCase().replace(/\s+/g, "")}`;
+  // «Guardar como»: se elige antes de crear el vídeo; se crea en la carpeta de clips 2D y al acabar se mueve ahí
+  let dest = null;
+  try {
+    $("#csStatus").textContent = "Elige dónde guardarlo en la ventana «Guardar como» de Windows…";
+    const a = await askSaveAs("clips2d", window.__clipName + ".mp4");
+    if (a.cancelled) { clipJob = null; studio.innerHTML = `<div class="cs-status">No se ha creado el clip.</div>`; setTimeout(() => { studio.hidden = true; }, 1500); return; }
+    dest = a.path || null;
+  } catch (e) { $("#csStatus").textContent = "No se pudo abrir «Guardar como»: " + (e.message || e); clipJob = null; return; }
+  if (job.cancelled) { clipJob = null; studio.hidden = true; return; }
   let res;
   try {
     res = await renderClips(moments, {
@@ -866,6 +937,16 @@ async function startClipJob(moments) {
       Object.assign(res, { savedName: d.name, savedPath: d.path, size: d.size, url: `/api/clips/file?name=${encodeURIComponent(d.name)}` });
     } catch (e) { $("#csStatus").textContent = "No se pudo guardar el vídeo en la carpeta: " + (e.message || e); return; }
   }
+  if (dest && res.savedPath) {   // a donde elegiste en «Guardar como»
+    try {
+      const r = await fetch("/api/saves/place", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "clips2d", src: res.savedPath, dest }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.message || r.status);
+      Object.assign(res, { savedName: d.name, savedPath: d.path, size: d.size });
+    } catch (e) { toast("El vídeo se quedó en la carpeta de clips: no se pudo mover (" + (e.message || e) + ")", 7000); }
+  }
+  if (res.savedPath) res.url = savedUrl(res.savedPath);
   const mb = (res.size / 1048576).toFixed(1).replace(".", ",");
   studio.innerHTML = `
     <div class="cs-head"><h3>¡Listo! <small class="muted">${res.seconds} s · ${mb} MB · ${res.ext.toUpperCase()}${res.enc ? ` · ${esc(res.enc)} · ${res.qp != null ? `QP ${res.qp}` : `${res.mbps} Mbps`} · ${res.keys} puntos de salto` : ""}</small></h3>
@@ -876,7 +957,7 @@ async function startClipJob(moments) {
       <span class="muted">Guardado en ${esc(res.savedPath)}</span>
       ${res.ext === "webm" ? `<span class="aim-note" style="margin:0">Tu navegador solo graba WebM: se ve en Chrome, VLC y Discord; para WhatsApp o Instagram conviértelo a MP4.</span>` : ""}</div>`;
   $("#csClose").onclick = () => { studio.hidden = true; };
-  $("#csReveal").onclick = () => fetch("/api/clips/reveal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: res.savedName }) });
+  $("#csReveal").onclick = () => revealSaved(res.savedPath);
   studio.querySelector("video").onerror = e => { e.target.closest(".cs-stage").hidden = true; $("#csNoPrev").hidden = false; };
   toast(`Vídeo guardado: ${res.savedName}`, 5000);
 }
@@ -886,7 +967,7 @@ async function startClipJob(moments) {
 // comandos por VConsole) y OBS graba la pantalla del juego. Solo con CS2 cerrado o en el menú.
 // =====================================================================
 const C3_KEY = "cs2fp.clip3d";
-const c3Opts = Object.assign({ hud: "full" }, (() => { try { return JSON.parse(localStorage.getItem(C3_KEY) || "{}"); } catch { return {}; } })());
+const c3Opts = Object.assign({ hud: "full", fps: "60" }, (() => { try { return JSON.parse(localStorage.getItem(C3_KEY) || "{}"); } catch { return {}; } })());
 let c3Check = null, c3Poll = null;
 
 async function loadClips3D() {
@@ -899,6 +980,8 @@ async function loadClips3D() {
 function renderClips3D() {
   const box = $("#clips3d"), c = c3Check, d = clipData;
   if (!box || !c) return;
+  const prevList = box.querySelector(".clip-list.scroll");
+  if (prevList) clipScroll.c3 = prevList.scrollTop;
   const ok = v => v ? `<span class="up">✓</span>` : `<span class="down">✗</span>`;
   const o = c.obs, cs = c.cs2;
   const obsTxt = !o.installed ? `${ok(false)} OBS Studio no está instalado (gratis en obsproject.com)`
@@ -913,7 +996,7 @@ function renderClips3D() {
           : `${ok(true)} CS2 cerrado (la app lo abrirá por Steam al grabar)`;
   const ready = o.installed && o.ws_enabled && cs.installed && !cs.in_match && !(cs.running && !cs.console) && c.steam;
   const items = (d?.items || []).filter(h => c.demos.includes(h.match_id));
-  const sel = items.filter(h => clipSel.has(clipKey(h)));
+  const sel = clipOrdered(items).filter(h => clipSel.has(clipKey(h)));
   $("#c3Tag").textContent = `con CS2 y OBS · ${items.length} jugadas con demo`;
   box.innerHTML = `
     <div class="c3-check">
@@ -929,26 +1012,32 @@ function renderClips3D() {
         <button data-v="killfeed"${c3Opts.hud === "killfeed" ? ' class="on"' : ""}>Solo bajas (killfeed)</button></div></label>
       <label class="clip-o"><span>Calidad <small class="muted">(la misma que en Clips 2D)</small></span><div class="seg" id="c3Q">
         ${[["2160", "4K"], ["1080", "1080p"], ["720", "720p"]].map(([v, l]) => `<button data-v="${v}"${clipOpts.q === v ? ' class="on"' : ""}>${l}</button>`).join("")}</div></label>
+      <label class="clip-o"><span>Fotogramas</span><div class="seg" id="c3Fps">
+        ${[["60", "60 fps"], ["30", "30 fps"]].map(([v, l]) => `<button data-v="${v}"${c3Opts.fps === v ? ' class="on"' : ""}>${l}</button>`).join("")}</div></label>
       ${clipOpts.q === "2160" ? `<p class="muted" style="margin:0;font-size:.85em">Windows no deja abrir la ventana de CS2 más grande que tu monitor: en 4K, CS2 se ve a la resolución del monitor y OBS la amplía a 4K.</p>` : ""}
     </div>
     ${items.length ? `
     <div class="clip-bar">
-      <div><b>${sel.length}</b> ${sel.length === 1 ? "jugada elegida" : "jugadas elegidas"} con demo <span class="muted">· se eligen en la lista de Clips 2D</span></div>
+      <div class="clip-bar-l">${clipOrderSeg().replace('id="coOrder"', 'id="c3Order"')}<span><b>${sel.length}</b> ${sel.length === 1 ? "jugada elegida" : "jugadas elegidas"} con demo <span class="muted">· se eligen en la lista de Clips 2D</span></span></div>
       <div class="clip-actions"><button class="btn primary" id="c3Montage"${sel.length && ready ? "" : " disabled"}>${sel.length > 1 ? `Grabar montaje 3D (${sel.length})` : "Grabar clip 3D"}</button></div>
     </div>
-    <div class="clip-list">${items.map(h => `<div class="clip-it c3-it">
+    <div class="clip-list">${clipGroups(items).map(g => (g.m ? clipMatchHead(g) : "") + g.items.map(h => `<div class="clip-it c3-it">
         <span class="clip-big ${h.type}">${esc(MOM_LABEL(h).replace(" DAÑO", ""))}</span>
         <span class="clip-txt"><b>${esc(MAPS(h.map))} · ronda ${h.round}</b><small>${h.tags.map(esc).join(" · ")} · ${shortDate(h.played_at)}</small></span>
-        <button class="btn c3-one" data-k="${clipKey(h)}"${ready ? "" : " disabled"}>🎥 Grabar 3D</button></div>`).join("")}</div>`
+        <button class="btn c3-one" data-k="${clipKey(h)}"${ready ? "" : " disabled"}>🎥 Grabar 3D</button></div>`).join("")).join("")}</div>`
       : `<div class="empty">Ninguno de tus momentos tiene la demo en el disco (se guardan las 10 últimas).</div>`}
     <p class="aim-note">La app abre CS2 por Steam en su modo oficial de herramientas (<code>-tools</code>, necesita el DLC gratuito «Counter-Strike 2 Workshop Tools»), con la ventana del juego a la calidad elegida y sin el Asset Browser, le manda los comandos por VConsole, carga la demo en el instante de la jugada, pone la cámara en ti y OBS graba en tiempo real con la escena «CS2 STATS» (se crea sola; tus escenas no se tocan).
-      Mientras graba, OBS se pone a esa resolución, tu micrófono y el audio del escritorio se silencian (el clip lleva solo el sonido de CS2) y CS2 suena aunque esté en segundo plano; al acabar todo vuelve a como estaba. El sonido se normaliza al guardar.
+      Mientras graba, OBS se pone a esa resolución y a los fotogramas elegidos, tu micrófono y el audio del escritorio se silencian (el clip lleva solo el sonido de CS2) y CS2 suena aunque esté en segundo plano; al acabar todo vuelve a como estaba. El sonido se normaliza al guardar.
       No inyecta nada ni toca la memoria o los archivos de CS2. En modo herramientas no se pueden jugar partidas oficiales, así que al acabar la app cierra CS2 con normalidad. Mientras graba, no uses el ratón ni el teclado en CS2. El vídeo final va a tu carpeta de clips.</p>`;
   $("#c3Re").onclick = () => { box.querySelector(".c3-check").style.opacity = .5; loadClips3D(); };
   $("#c3Q").onclick = e => { const b = e.target.closest("button"); if (!b) return; clipOpts.q = b.dataset.v; saveClipOpts(); renderClips3D(); };
+  $("#c3Fps").onclick = e => { const b = e.target.closest("button"); if (!b) return; c3Opts.fps = b.dataset.v; try { localStorage.setItem(C3_KEY, JSON.stringify(c3Opts)); } catch { } renderClips3D(); };
   $("#c3Hud").onclick = e => { const b = e.target.closest("button"); if (!b) return; c3Opts.hud = b.dataset.v; try { localStorage.setItem(C3_KEY, JSON.stringify(c3Opts)); } catch { } renderClips3D(); };
   box.querySelectorAll(".c3-one").forEach(b => b.onclick = () => startClip3D([items.find(h => clipKey(h) === b.dataset.k)]));
+  fitClipList(box.querySelector(".clip-list"), "c3");
   const mb = $("#c3Montage"); if (mb) mb.onclick = () => startClip3D(sel);
+  const co = $("#c3Order"); if (co) co.onclick = e => { const b = e.target.closest("button"); if (!b) return; clipOpts.order = b.dataset.v; saveClipOpts(); document.querySelectorAll(".clip-list").forEach(l => l.classList.remove("scroll")); clipScroll.c2 = clipScroll.c3 = 0; renderClipsUI(); };
+  bindMatchPick(box, items);
 }
 
 async function startClip3D(moments) {
@@ -970,8 +1059,15 @@ async function startClip3D(moments) {
   const m0 = moments[0];
   const name = moments.length > 1 ? `cs2-3d-mejores-momentos-${isoDay(new Date())}`
     : `cs2-3d-${MAPS(m0.map).toLowerCase()}-ronda${m0.round}-${MOM_LABEL(m0).toLowerCase().replace(/\s+/g, "")}`;
+  let dest = null;
+  try {
+    $("#c3Status").textContent = "Elige dónde guardarlo en la ventana «Guardar como» de Windows…";
+    const a = await askSaveAs("clips3d", name + ".mp4");
+    if (a.cancelled) { studio.innerHTML = `<div class="cs-status">No se ha grabado el clip.</div>`; setTimeout(() => { studio.hidden = true; }, 1500); return; }
+    dest = a.path || null;
+  } catch (e) { $("#c3Status").textContent = "No se pudo abrir «Guardar como»: " + (e.message || e); return; }
   const r = await fetch("/api/clip3d/start", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ items, name, hud: c3Opts.hud, q: clipOpts.q }) });
+    body: JSON.stringify({ items, name, hud: c3Opts.hud, q: clipOpts.q, fps: c3Opts.fps, dest }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { $("#c3Status").textContent = j.message || "No se pudo empezar"; return; }
   c3Watch();
@@ -996,11 +1092,11 @@ function c3Watch() {
     if (s.state === "done") {
       const mb = (s.size / 1048576).toFixed(1).replace(".", ",");
       studio.innerHTML = `<div class="cs-head"><h3>¡Listo! <small class="muted">${s.seconds} s de trabajo · ${mb} MB</small></h3><button class="btn ghost" id="c3Close">Cerrar</button></div>
-        <div class="cs-stage h"><video src="/api/clips/file?name=${encodeURIComponent(s.name)}" controls muted playsinline></video></div>
+        <div class="cs-stage h"><video src="${savedUrl(s.path)}" controls muted playsinline></video></div>
         <p class="aim-note" id="c3NoPrev" hidden>Este vídeo no se puede ver aquí, pero VLC sí: ábrelo desde la carpeta.</p>
         <div class="cs-done"><button class="btn primary" id="c3Reveal">📂 Mostrar en la carpeta</button><span class="muted">Guardado en ${esc(s.path)}</span></div>`;
       $("#c3Close").onclick = () => { studio.hidden = true; };
-      $("#c3Reveal").onclick = () => fetch("/api/clips/reveal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: s.name }) });
+      $("#c3Reveal").onclick = () => revealSaved(s.path);
       studio.querySelector("video").onerror = e => { e.target.closest(".cs-stage").hidden = true; $("#c3NoPrev").hidden = false; };
       toast(`Vídeo 3D guardado: ${s.name}`, 5000);
     } else {

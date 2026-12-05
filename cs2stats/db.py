@@ -70,6 +70,7 @@ MIGRATIONS = {
         "has_banned": "INTEGER",
         "money_earned": "INTEGER",    # $ del juego ganados (recompensas), registrado en vivo
         "money_spent": "INTEGER",     # $ del juego gastados en compras, registrado en vivo
+        "rating_v": "INTEGER",        # versión del rating de la demo: 3 = rating 3.0 (winprob.py); vacío = 1.0
     },
     "rounds": {
         "my_equip": "INTEGER",        # valor de tu equipo al acabar la compra (demo)

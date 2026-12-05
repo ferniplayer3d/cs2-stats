@@ -31,7 +31,8 @@ def _records(df):
 
 
 def rating1(kills, deaths, rounds, mk):
-    """HLTV Rating 1.0 (fórmula pública)."""
+    """HLTV Rating 1.0 (fórmula pública). Es el provisional: al tener la repetición se cambia por el 3.0
+    (winprob.apply)."""
     if not rounds:
         return None
     kr = kills / rounds / 0.679

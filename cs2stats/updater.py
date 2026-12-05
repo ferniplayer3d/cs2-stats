@@ -11,7 +11,7 @@ Cómo: busca al arrancar y cada 6 h, y solo avisa (la página enseña «Hay una 
 tools\\actualizar.py fuera de la app: cierra la ventana («--salir»), espera a que se cierre, copia los
 archivos (guardando los anteriores en data\\updates\\anterior para volver atrás si algo falla) y la abre.
 
-Solo en la versión instalada: en la del proyecto (X:\\APP CS2, con Git) solo se informa.
+Solo en la versión instalada: en la copia del proyecto (con Git) solo se informa.
 """
 import hashlib
 import json

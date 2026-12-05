@@ -108,6 +108,7 @@ def default_dir():
 
 
 def clips_dir():
+    """Carpeta de los clips 2D (ver saves.py)."""
     d = Path(db.get_setting("clips_dir") or default_dir())
     try:
         if not DIR_FILE.is_file() or DIR_FILE.read_text(encoding="utf-8") != str(d):

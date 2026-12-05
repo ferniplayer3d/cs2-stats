@@ -25,6 +25,43 @@ function toast(msg, ms = 3500) {
   const t = $("#toast"); t.textContent = msg; t.hidden = false;
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
 }
+// Configuración → Archivos guardados: una carpeta para cada cosa que crea la app y el «Guardar como»
+async function renderSavesPage(d) {
+  const el = $("#savesPage"); if (!el) return;
+  try { d = d || await api("/api/saves"); } catch { el.innerHTML = `<div class="item err">No se pudo leer dónde se guardan los archivos.</div>`; return; }
+  const post = (u, b) => fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b || {}) }).then(r => r.json());
+  el.innerHTML = `
+    <div class="item"><b>Al guardar</b>
+      <label class="switch"><input type="checkbox" id="saveAsk" ${d.ask ? "checked" : ""}> Preguntar dónde guardar cada archivo (ventana «Guardar como» de Windows)</label>
+      <p class="aim-note">Sale con la carpeta de abajo y un nombre ya puesto: puedes cambiar los dos o pulsar Guardar sin más. Desactivado, cada cosa va directa a su carpeta. En los clips se pregunta antes de crearlos (si cancelas, no se crean).</p></div>
+    ${d.kinds.map(k => `<div class="item save-dir"><b>${esc(k.label)}</b>
+      <code title="${esc(k.dir)}">${esc(k.dir)}</code>
+      <div class="save-btns"><button class="btn sm" data-pick="${k.id}">Cambiar…</button><button class="btn ghost sm" data-open="${k.id}">Abrir</button>
+        ${k.custom ? `<button class="btn ghost sm" data-reset="${k.id}" title="${esc(k.default)}">Por defecto</button>` : `<small class="muted">carpeta por defecto</small>`}</div></div>`).join("")}`;
+  $("#saveAsk").onchange = async e => { renderSavesPage(await post("/api/saves/ask", { on: e.target.checked })); toast(e.target.checked ? "Se preguntará dónde guardar cada archivo" : "Cada cosa irá directa a su carpeta"); };
+  el.querySelectorAll("[data-pick]").forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = "Elige la carpeta en Windows…";
+    try { const r = await post("/api/saves/folder/choose", { kind: b.dataset.pick }); if (r.ok) toast("Se guardará en " + r.dir, 4000); renderSavesPage(r.info); }
+    catch { toast("No se pudo abrir el selector de carpetas"); renderSavesPage(); }
+  });
+  el.querySelectorAll("[data-open]").forEach(b => b.onclick = () => post("/api/saves/folder/open", { kind: b.dataset.open }));
+  el.querySelectorAll("[data-reset]").forEach(b => b.onclick = async () => { const r = await post("/api/saves/folder/reset", { kind: b.dataset.reset }); toast("Carpeta por defecto: " + r.dir, 4000); renderSavesPage(r.info); });
+}
+
+// «Guardar como» de Windows antes de guardar algo (si está activado en Configuración → Archivos guardados).
+// Devuelve {ask:false} (no hay que preguntar), {cancelled:true} o {path}. El cuadro lo abre el servidor (es el
+// de Windows) y puede tardar un segundo en salir; mientras, se avisa aquí.
+async function askSaveAs(kind, name) {
+  toast("Elige dónde guardarlo en la ventana «Guardar como» de Windows…", 60000);
+  try {
+    const r = await fetch("/api/saves/save-as", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, name }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.message || r.status);
+    return d;
+  } finally { $("#toast").hidden = true; }
+}
+const savedUrl = p => "/api/saves/file?path=" + encodeURIComponent(p);
+const revealSaved = p => fetch("/api/saves/reveal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: p }) });
 function qs() {
   const p = new URLSearchParams();
   if ($("#fMode").value) p.set("mode", $("#fMode").value);
@@ -83,9 +120,9 @@ function premierTier(v) {
 }
 function renderKpis(k) {
   const tiles = [
-    ["Partidas", k.matches, `${k.wins}V · ${k.losses}D${k.ties ? ` · ${k.ties}E` : ""}`],
+    ["Partidas", k.matches, `${k.wins}${RL.W} · ${k.losses}${RL.L}${k.ties ? ` · ${k.ties}${RL.T}` : ""}`],
     ["% Victorias", k.winrate != null ? fmt(k.winrate, 1) + "%" : "—", ""],
-    ["Rating", fmt(k.rating, 2), "demos: HLTV 1.0 · csstats: el suyo"],
+    ["Rating", fmt(k.rating, 2), "demos: 3.0 (como HLTV) · csstats: el suyo"],
     ["K/D", fmt(k.kd, 2), `${k.kills ?? 0} / ${k.deaths ?? 0}`],
     ["ADR", fmt(k.adr, 1), "daño medio por ronda"],
     ["HS %", k.hs != null ? fmt(k.hs, 1) + "%" : "—", ""],
@@ -308,7 +345,8 @@ function ratingNum(v) {
   const cls = v < 1 ? "rt-low" : v < 1.5 ? "rt-mid" : v <= 2 ? "rt-good" : "rt-elite";
   return `<span class="rt ${cls}">${fmt(v, 2)}</span>`;
 }
-const resLabel = r => ({ W: "V", L: "D", T: "E" }[r] || "…");
+const RL = I18N.lang === "es" ? { W: "V", L: "D", T: "E" } : { W: "W", L: "L", T: "D" };   // victoria/derrota/empate
+const resLabel = r => (I18N.lang === "es" ? { W: "V", L: "D", T: "E" } : { W: "W", L: "L", T: "D" })[r] || "…";
 
 function renderMaps(maps) {
   if (!maps.length) { $("#maps").innerHTML = `<div class="empty">Sin partidas todavía.</div>`; return; }
@@ -671,7 +709,7 @@ async function loadSpatial(id, d, box = $("#heatBox")) {
   const rows = d.players.map(p => ({ p, a: s.aim[p.steamid] || {} }))
     .sort((x, y) => (y.p.my_team - x.p.my_team) || ((y.p.rating || 0) - (x.p.rating || 0)));
   box.querySelector(".aim-table").innerHTML = `<table><thead><tr><th>Jugador</th><th class="n">Rating</th>${AIM_HEAD}</tr></thead><tbody>` +
-    rows.map(({ p, a }) => `<tr class="${p.is_me ? "me" : ""}" title="Impactos: ${Object.entries(a.groups || {}).map(([k, v]) => (GROUPS[k] || k) + " " + v).join(", ")}">` +
+    rows.map(({ p, a }) => `<tr class="${p.is_me ? "me" : ""}" title="${I18N.t("Impactos")}: ${Object.entries(a.groups || {}).map(([k, v]) => I18N.t(GROUPS[k] || k) + " " + v).join(", ")}">` +
       `<td>${p.my_team ? "" : '<span class="tag">rival</span> '}${esc(p.name)}</td><td class="n">${fmt(p.rating, 2)}</td>${aimCells(a)}</tr>`).join("") + `</tbody></table>`;
 }
 
@@ -717,6 +755,11 @@ async function loadHeatAll() {
 
 // ---------- En vivo ----------
 let lastLiveId = null, lastLiveStatus = null;
+async function loadPlayers(det, mid) {
+  det._t = Date.now(); det._busy = true;
+  try { det._fast = !!(await Jugadores.loadLive(det.querySelector(".jg"), mid))?.burst; }
+  finally { det._busy = false; det._t = Date.now(); }
+}
 async function pollLive() {
   try {
     const l = await api("/api/live");
@@ -729,8 +772,16 @@ async function pollLive() {
       el.hidden = false;
       if (el.dataset.mid !== String(m.id)) {
         el.dataset.mid = m.id;
-        el.innerHTML = `<div class="live-grid"></div>`;
+        el.innerHTML = `<div class="live-grid"></div>
+          <details class="live-players"><summary>Jugadores de la partida <small class="muted">· índice de sospecha de trampas</small></summary><div class="jg"></div></details>`;
+        const det = el.querySelector(".live-players");
+        det.ontoggle = () => { if (det.open) loadPlayers(det, m.id); };
       }
+      // abierto, se actualiza cada 30 s (Steam se consulta como mucho cada 2 min; lo que ves por GSI, al momento).
+      // Los 3 primeros minutos de la partida la app lee Steam cada segundo y aquí se refresca cada 2 s
+      const det = el.querySelector(".live-players");
+      if (det?.open && !det._busy && Date.now() - (det._t || 0) > (det._fast ? 2000 : 30000)
+          && !det.querySelector(".jg-more:not([hidden])")) loadPlayers(det, m.id);
       el.querySelector(".live-grid").innerHTML = `
         <div><span class="res live">EN VIVO</span> <b>${esc(MAPS(m.map))}</b> · ${esc(MODES[m.mode] || m.mode || "")}
           ${l.watching ? `<span class="watching" title="Los datos de esta tarjeta siguen siendo los tuyos">👁 observando a ${esc(l.watching)}</span>` : ""}</div>
@@ -797,9 +848,11 @@ const SET_PAGES = [
   { id: "webapi", group: "Demos", icon: "key", label: "Steam Web API" },
   { id: "carpetas", group: "Demos", icon: "folder", label: "Carpetas y errores" },
   { id: "dinero", group: "Datos", icon: "euro", label: "Dinero en partida" },
+  { id: "guardado", group: "Datos", icon: "folder", label: "Archivos guardados" },
   { id: "descanso", group: "Comodidades", icon: "coffee", label: "Aviso de descanso" },
   { id: "atajos", group: "Comodidades", icon: "keyboard", label: "Atajos de teclado" },
   { id: "apariencia", group: "Experiencia", icon: "palette", label: "Apariencia" },
+  { id: "idioma", group: "Experiencia", icon: "globe", label: "Idioma" },
   { id: "actualizaciones", group: "Experiencia", icon: "refresh", label: "Actualizaciones" },
 ];
 let settingsPage = "cuenta";
@@ -814,6 +867,7 @@ const SET_ICONS = {
   refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.5L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4.5L21 15"/><path d="M21 20v-5h-5"/>',
   coffee: '<path d="M4 9h13v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17M8 2.5c-.6 1 .6 2 0 3M12 2.5c-.6 1 .6 2 0 3"/>',
   keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7 14h10"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.4A4.6 4.6 0 0 0 21 9.8C21 6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15.5" cy="7.5" r="1.2"/>',
 };
 const setIcon = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SET_ICONS[n]}</svg>`;
@@ -889,6 +943,10 @@ function lookPageHTML() {
       <label class="switch"><input type="checkbox" id="lookCompact"${o.compact ? " checked" : ""}> Modo compacto: menos espacio entre elementos para ver más de un vistazo</label>
       <label class="switch"><input type="checkbox" id="lookMotion"${o.motion ? " checked" : ""}> Reducir animaciones: los cambios de pestaña, desplegables y ventanas aparecen al instante</label>
     </div>
+    <div class="item"><b>Orden de las secciones</b>
+      <p class="aim-note">Arrastra la cabecera de cualquier sección para moverla dentro de su pestaña (o enfócala y pulsa Alt+↑ / Alt+↓). El orden se guarda solo.</p>
+      <button class="btn ghost sm" id="panelsReset"${Panels.custom() ? "" : " disabled"}>Volver al orden original</button>
+    </div>
     <div class="item look-reset"><b>Volver a lo de siempre</b>
       <button class="btn ghost" id="lookReset">Restablecer apariencia</button>
       <span class="aim-note" style="margin:0">Morado neón, letra de 14px, tema como Windows, brillo 100 % y animaciones normales.</span>
@@ -938,6 +996,7 @@ function setupLookPage() {
   glow.onchange = commit;
   $("#lookCompact").onchange = e => { cur.compact = e.target.checked; commit(); syncAllPills(false); };
   $("#lookMotion").onchange = e => { cur.motion = e.target.checked; commit(); };
+  $("#panelsReset").onclick = e => { Panels.reset(); e.currentTarget.disabled = true; toast("Las secciones vuelven a su orden original"); };
   $("#lookReset").onclick = () => {
     cur = { ...cs2Look.DEF }; commit(); fs.value = LOOK_FS.indexOf(cur.fs);
     document.querySelectorAll(".look-ticks span").forEach((t, i) => t.classList.toggle("on", i === +fs.value));
@@ -970,6 +1029,11 @@ async function openSettings() {
     <div class="set-main">
       <button class="close set-close" title="Cerrar (Esc)" aria-label="Cerrar" onclick="this.closest('dialog').close()">✕</button>
       ${P("apariencia")}${lookPageHTML()}${E}
+      ${P("idioma")}
+      <div class="item"><b>Idioma de la app · App language</b>
+        <div class="seg" id="langSeg" translate="no">${Object.entries(I18N.langs).map(([k, l]) => `<button data-l="${k}"${I18N.lang === k ? ' class="on"' : ""}>${l}</button>`).join("")}</div>
+        <p class="aim-note">Cambia los textos de toda la app; la página se recarga al elegir. Los nombres de jugadores, mapas y skins no se traducen.</p>
+      </div>${E}
       ${P("actualizaciones")}${updPageHTML(upd)}${E}
       ${P("descanso")}
       <div class="item"><b>Aviso de descanso (tilt)</b>
@@ -1048,6 +1112,7 @@ async function openSettings() {
         <div style="color:var(--muted);font-size:calc(12px * var(--fs));margin-top:4px">Última señal del juego: ${s.gsi_last ? date(s.gsi_last) : "nunca"}</div></div>${E}
       ${P("cuenta")}
       <div class="item"><b>Tus cuentas (detectadas en este PC)</b>${Object.entries(s.accounts).map(([id, n]) => `${esc(n)} <code>${id}</code>`).join("<br>") || "—"}</div>${E}
+      ${P("guardado")}<div id="savesPage"><div class="item muted">Cargando…</div></div>${E}
       ${P("carpetas")}
       <div class="item"><b>Carpetas donde busco demos (cada 10 minutos)</b>${s.demo_folders.map(f => `<code>${esc(f)}</code>`).join("<br>")}</div>
       ${s.errors.length ? `<div class="item"><b>Demos con error (${s.errors.length})</b>${s.errors.map(e => `<div class="err">${esc(e.path.split(/[\\/]/).pop())}: ${esc(e.message)}</div>`).join("")}
@@ -1055,7 +1120,9 @@ async function openSettings() {
       ${E}
     </div></div>`;
   setupSettingsNav(prevScroll);
+  renderSavesPage();
   setupLookPage();
+  $("#langSeg").onclick = e => { const b = e.target.closest("button"); if (!b || b.dataset.l === I18N.lang) return; $("#langSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); I18N.set(b.dataset.l); };
   setupUpdPage();
   const tiltSave = async b => { const r = await fetch("/api/tilt", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }).then(x => x.json()); if (typeof loadTilt === "function") loadTilt(); return r; };
   $("#tiltOn").onchange = async e => { await tiltSave({ enabled: e.target.checked }); toast(e.target.checked ? "Aviso de descanso activado" : "Aviso de descanso desactivado"); openSettings(); };
@@ -1115,7 +1182,7 @@ async function loadCsProfile() {
   $("#csDate").textContent = "importado el " + date(p.imported_at);
   const s = p.summary;
   const tiles = [
-    ["Partidas", s.Played, `${s.Won}V · ${s.Lost}D · ${s.Tied}E`], ["% Victorias", s["Win Rate"], ""],
+    ["Partidas", s.Played, `${s.Won}${RL.W} · ${s.Lost}${RL.L} · ${s.Tied}${RL.T}`], ["% Victorias", s["Win Rate"], ""],
     ["Rating csstats", s["HLTV Rating"], ""], ["K/D", s["K/D"], `${s.Kills} / ${s.Deaths}`],
     ["ADR", s.ADR, ""], ["HS %", s["HS%"], `${s.Headshots} headshots`], ["KAST", s.KAST, ""],
     ["Rondas", s.Rounds, `${Number(s.Damage || 0).toLocaleString("es-ES")} de daño`],
@@ -1577,8 +1644,19 @@ folds.forEach(d => {
     updateToggleAll();
     if (d.open && d.dataset.key === "grafico") renderChart(); // el SVG necesita su ancho real
     if (d.open && d.dataset.key === "partidas") fitMatchList();
+    if (d.open && d.dataset.key === "jugadores") Jugadores.loadLatest($("#jugadoresBox"));
   });
 });
+if ($("#jugadoresCard").open) Jugadores.loadLatest($("#jugadoresBox"));
+// Se actualiza sola cada 2 min mientras se ve (no si tienes abierto el detalle de algún jugador); en los
+// 3 primeros minutos de una partida en curso, cada 3 s
+setInterval(() => {
+  const c = $("#jugadoresCard"), box = $("#jugadoresBox");
+  if (Date.now() - (+box.dataset.t || 0) < (box.dataset.fast ? 3000 : 120000) || box._busy) return;
+  if (c.open && !$("#viewStats").hidden && !document.hidden && !box.querySelector(".jg-more:not([hidden])")) {
+    box._busy = true; Jugadores.loadLatest(box).finally(() => box._busy = false);
+  }
+}, 3000);
 function updateToggleAll() {
   $("#btnToggleAll").textContent = folds.some(d => d.open && !d.hidden) ? "Plegar todo" : "Desplegar todo";
 }
@@ -1587,6 +1665,161 @@ $("#btnToggleAll").onclick = () => {
   folds.forEach(d => animateDetails(d, open));
 };
 updateToggleAll();
+// ---------- Mover las secciones: se arrastra la cabecera (o Alt+↑/↓ con ella enfocada) y se recuerda el orden ----------
+// Mientras arrastras, todas las secciones de esa pestaña se ven solo con su cabecera (las largas no estorban) y al
+// soltar vuelven a abrirse con la que moviste en el mismo sitio. Las «half» (Mapas, Bajas por arma) van de dos en
+// dos lado a lado; si una se queda sin pareja ocupa todo el ancho.
+const ORDER_KEY = "cs2fp.order";
+const Panels = (() => {
+  const cardsOf = m => [...m.querySelectorAll(":scope > details.fold[data-key]")];
+  const keysOf = m => cardsOf(m).map(d => d.dataset.key);
+  const mains = [...document.querySelectorAll("main")].filter(m => cardsOf(m).length > 1);
+  const defaults = new Map(mains.map(m => [m.id, keysOf(m)]));
+  const read = () => { try { return JSON.parse(localStorage.getItem(ORDER_KEY)) || {}; } catch { return {}; } };
+  function save(m) {
+    const o = read(), k = keysOf(m);
+    if (k.join() === defaults.get(m.id).join()) delete o[m.id]; else o[m.id] = k;
+    try { Object.keys(o).length ? localStorage.setItem(ORDER_KEY, JSON.stringify(o)) : localStorage.removeItem(ORDER_KEY); } catch { }
+  }
+  function apply(m, order) {
+    const cards = new Map(cardsOf(m).map(d => [d.dataset.key, d])), def = defaults.get(m.id);
+    const want = (order || []).filter(k => cards.has(k));
+    def.forEach((k, i) => {          // secciones nuevas (o que no estaban guardadas): detrás de la que las precedía
+      if (want.includes(k)) return;
+      const prev = def.slice(0, i).reverse().find(x => want.includes(x));
+      want.splice(prev ? want.indexOf(prev) + 1 : 0, 0, k);
+    });
+    want.forEach(k => m.appendChild(cards.get(k)));
+    pair(m);
+  }
+  function pair(m) {
+    let alone = null;
+    for (const c of m.children) {
+      if (c.hidden) continue;
+      if (!c.classList.contains("half")) { alone = null; continue; }
+      if (alone) { alone.classList.remove("solo"); c.classList.remove("solo"); alone = null; }
+      else { alone = c; c.classList.add("solo"); }
+    }
+  }
+  // Posición sin transformaciones (las animaciones no confunden dónde está cada una)
+  function lay(d, m) {
+    const mr = m.getBoundingClientRect();
+    const x = d.offsetParent === m ? d.offsetLeft + m.clientLeft : d.offsetLeft - m.offsetLeft;
+    const y = d.offsetParent === m ? d.offsetTop + m.clientTop : d.offsetTop - m.offsetTop;
+    return { left: mr.left + x, top: mr.top + y, width: d.offsetWidth, height: d.offsetHeight,
+      right: mr.left + x + d.offsetWidth, bottom: mr.top + y + d.offsetHeight };
+  }
+  // Mueve y anima el resto desde donde estaban
+  function flip(m, mutate, skip) {
+    const others = cardsOf(m).filter(d => d !== skip && !d.hidden), before = new Map(others.map(d => [d, d.getBoundingClientRect()]));
+    mutate(); pair(m);
+    if (reduceMotion()) return;
+    others.forEach(d => {
+      const a = before.get(d), b = d.getBoundingClientRect(), dx = a.left - b.left, dy = a.top - b.top;
+      if (dx || dy) d.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(.2, .8, .2, 1)" });
+    });
+  }
+
+  let drag = null, eatClick = false;
+  const SUM = "main.panels > details.fold > summary";
+  document.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || drag) return;
+    const sum = e.target.closest(SUM);
+    if (!sum || e.target.closest("button, a, input, select, textarea, label")) return;
+    drag = { card: sum.parentElement, m: sum.parentElement.parentElement, x0: e.clientX, y0: e.clientY, px: e.clientX, py: e.clientY, id: e.pointerId, on: false };
+  });
+  addEventListener("pointermove", e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.px = e.clientX; drag.py = e.clientY;
+    if (!drag.on) { if (Math.hypot(drag.px - drag.x0, drag.py - drag.y0) < 6) return; start(); }
+    e.preventDefault(); move();
+  });
+  addEventListener("pointerup", e => { if (drag && e.pointerId === drag.id) end(false); });
+  addEventListener("pointercancel", e => { if (drag && e.pointerId === drag.id) end(true); });
+  addEventListener("blur", () => { if (drag) end(true); });
+  // El clic que llega al soltar no debe plegar la sección
+  addEventListener("click", e => { if (eatClick && e.target.closest(SUM)) { e.preventDefault(); e.stopPropagation(); } eatClick = false; }, true);
+
+  function start() {
+    const { card, m } = drag;
+    drag.on = true; drag.orig = keysOf(m);
+    const r0 = card.getBoundingClientRect(), grab = drag.y0 - r0.top;
+    m.classList.add("sorting"); card.classList.add("dragging"); document.documentElement.classList.add("panel-drag");
+    const r1 = lay(card, m), gy = Math.min(grab, r1.height - 8);   // ya solo cabeceras: que siga bajo el ratón
+    scrollBy({ top: r1.top - (drag.y0 - gy), behavior: "instant" });
+    const r2 = lay(card, m);
+    drag.ax = drag.x0 - r2.left; drag.ay = gy;
+    const loop = () => {
+      if (!drag || !drag.on) return;
+      const top = 130, bot = innerHeight - 60;   // la barra de arriba tapa unos 110 px
+      const v = drag.py < top ? -Math.min(24, (top - drag.py) / 3) : drag.py > bot ? Math.min(24, (drag.py - bot) / 3) : 0;
+      if (v) { scrollBy({ top: v, behavior: "instant" }); move(); }
+      drag.raf = requestAnimationFrame(loop);
+    };
+    drag.raf = requestAnimationFrame(loop);
+  }
+  function move() {
+    const { card, m, px, py } = drag;
+    for (const d of cardsOf(m)) {
+      if (d === card || d.hidden) continue;
+      const r = lay(d, m);
+      if (py < r.top - 9 || py > r.bottom + 9) continue;   // el hueco entre secciones cuenta para la más cercana
+      const side = d.classList.contains("half") && !d.classList.contains("solo");
+      if (side && (px < r.left || px > r.right)) continue;
+      const before = side ? px < r.left + r.width / 2 : py < r.top + r.height / 2;
+      const ref = before ? d : d.nextElementSibling;
+      if (ref !== card && card.nextElementSibling !== ref) flip(m, () => m.insertBefore(card, ref), card);
+      break;
+    }
+    const r = lay(card, m);
+    card.style.transform = `translate(${px - drag.ax - r.left}px, ${py - drag.ay - r.top}px)`;
+  }
+  function end(cancel) {
+    const d = drag; drag = null;
+    if (!d || !d.on) return;
+    cancelAnimationFrame(d.raf);
+    eatClick = true; setTimeout(() => eatClick = false, 400);
+    const { card, m } = d;
+    if (cancel) apply(m, d.orig);
+    const seen = card.getBoundingClientRect();
+    card.style.transform = "";
+    const top0 = lay(card, m).top;
+    m.classList.remove("sorting"); card.classList.remove("dragging"); document.documentElement.classList.remove("panel-drag");
+    scrollBy({ top: lay(card, m).top - top0, behavior: "instant" });   // al abrirse todo, la tuya sigue donde la soltaste
+    pair(m); save(m);
+    const now = card.getBoundingClientRect();
+    if (!reduceMotion()) card.animate([{ transform: `translate(${seen.left - now.left}px, ${seen.top - now.top}px)` }, { transform: "none" }], { duration: 220, easing: "cubic-bezier(.2, .8, .2, 1)" });
+    if (card.dataset.key === "grafico" || card.classList.contains("half")) requestAnimationFrame(() => { if (card.open && card.dataset.key === "grafico") renderChart(); });
+    syncAllPills(false);
+  }
+  document.addEventListener("keydown", e => {
+    if (drag?.on && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); end(true); return; }
+    if (!e.altKey || e.ctrlKey || e.shiftKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+    const sum = e.target.closest?.(SUM); if (!sum) return;
+    e.preventDefault();
+    const card = sum.parentElement, m = card.parentElement, list = cardsOf(m).filter(d => !d.hidden);
+    const j = list.indexOf(card) + (e.key === "ArrowUp" ? -1 : 1);
+    if (j < 0 || j >= list.length) return;
+    flip(m, () => m.insertBefore(card, e.key === "ArrowUp" ? list[j] : list[j].nextElementSibling));
+    save(m); sum.focus(); sum.scrollIntoView({ block: "nearest" });
+  }, true);
+
+  const saved = read();
+  mains.forEach(m => {
+    m.classList.add("panels");
+    cardsOf(m).forEach(d => {
+      const s = d.querySelector(":scope > summary");
+      s.insertAdjacentHTML("afterbegin", '<span class="pn-grip" aria-hidden="true"></span>');
+      s.title ||= "Clic: plegar o desplegar · arrastra: mover la sección (también Alt+↑/↓)";
+    });
+    apply(m, saved[m.id]);
+  });
+  return {
+    custom: () => Object.keys(read()).length > 0,
+    reset() { try { localStorage.removeItem(ORDER_KEY); } catch { } mains.forEach(m => flip(m, () => apply(m, null))); syncAllPills(false); },
+    pair: () => mains.forEach(pair),
+  };
+})();
 // Ventana de ayuda: cómo guardar el historial de csstats.gg (la página solo trae las partidas cargadas)
 $("#btnCs").onclick = async () => {
   const st = await api("/api/status").catch(() => null);
@@ -1641,25 +1874,29 @@ document.querySelectorAll("dialog").forEach(d => d.addEventListener("click", e =
 addEventListener("resize", () => { clearTimeout(renderChart._t); renderChart._t = setTimeout(renderChart, 150); });
 
 // ---------- Pestañas: Estadísticas / Noticias ----------
-const VIEWS = { stats: "#viewStats", extras: "#viewExtras", analysis: "#viewAnalysis", replay: "#viewReplay", lineups: "#viewLineups", clips: "#viewClips", news: "#viewNews" };
-const VIEW_TITLES = { stats: "Estadísticas", extras: "Extras", analysis: "Análisis", replay: "Replay", lineups: "Lineups", clips: "Clips", news: "Noticias" };
+const VIEWS = { stats: "#viewStats", extras: "#viewExtras", analysis: "#viewAnalysis", replay: "#viewReplay", lineups: "#viewLineups", clips: "#viewClips", games: "#viewGames", news: "#viewNews" };
+const VIEW_TITLES = { stats: "Estadísticas", extras: "Extras", analysis: "Análisis", replay: "Replay", lineups: "Lineups", clips: "Clips", games: "Minijuegos", news: "Noticias" };
 let curView = null, viewTimer = null;
 // Apariencia → «Reducir animaciones» (clase rm) o la opción de Windows
 const reduceMotion = () => document.documentElement.classList.contains("rm") || matchMedia("(prefers-reduced-motion: reduce)").matches;
 function showView() {
-  const v = { "#noticias": "news", "#extras": "extras", "#replay": "replay", "#lineups": "lineups", "#analisis": "analysis", "#clips": "clips" }[location.hash] || "stats";
+  const game = location.hash.startsWith("#minijuegos") ? location.hash.split("/")[1] || "" : null;
+  const v = game !== null ? "games" : { "#noticias": "news", "#extras": "extras", "#replay": "replay", "#lineups": "lineups", "#analisis": "analysis", "#clips": "clips" }[location.hash] || "stats";
   const prev = curView;
   curView = v;
   // La pastilla del menú lateral se desliza ya; la página sale y entra con una transición corta
   $("#tabs").querySelectorAll("a[data-view]").forEach(a => a.classList.toggle("on", a.dataset.view === v));
   $("#side").classList.toggle("an-open", v === "analysis");
   $("#side").classList.toggle("clips-open", v === "clips");
-  $("#pageTitle").textContent = VIEW_TITLES[v];
-  document.title = `${VIEW_TITLES[v]} · CS2 STATS`;
+  $("#side").classList.toggle("games-open", v === "games");
+  // Minijuegos: cada juego es su propia página; se monta al entrar y se desmonta (guardando) al salir
+  const title = v === "games" ? Minijuegos.show(game) : (Minijuegos.hide(), VIEW_TITLES[v]);
+  $("#pageTitle").textContent = title;
+  document.title = `${title} · CS2 STATS`;
   const apply = () => {
     Object.entries(VIEWS).forEach(([k, sel]) => { $(sel).hidden = k !== v; $(sel).classList.remove("view-out"); });
     const fb = $("#filtersBar"), fbWas = fb.hidden;
-    fb.hidden = v === "news" || v === "replay" || v === "lineups";
+    fb.hidden = v === "news" || v === "replay" || v === "lineups" || v === "games";
     if (window.Replay) Replay.visible(v === "replay");
     if (window.Lineups) Lineups.visible(v === "lineups");
     document.body.dataset.view = v;
@@ -1677,7 +1914,7 @@ function showView() {
   clearTimeout(viewTimer);
   if (prev && prev !== v && !reduceMotion()) {
     $(VIEWS[prev]).classList.add("view-out");
-    if (!$("#filtersBar").hidden && (v === "news" || v === "replay" || v === "lineups")) $("#filtersBar").classList.add("view-out");
+    if (!$("#filtersBar").hidden && (v === "news" || v === "replay" || v === "lineups" || v === "games")) $("#filtersBar").classList.add("view-out");
     viewTimer = setTimeout(() => { $("#filtersBar").classList.remove("view-out"); apply(); }, 140);
   } else apply();
 }
@@ -1733,17 +1970,27 @@ function syncPill(g, animate = true) {
   if (!animate || reduceMotion()) { void pill.offsetWidth; pill.style.transition = ""; }
   pillLast.set(key, box);
 }
-let pillRaf = 0;
+// Una sola colocación por fotograma. Antes cada aviso cancelaba la anterior: con avisos en todos los
+// fotogramas (la Replay) nunca llegaba a hacerse y la pastilla se quedaba donde estaba.
+let pillRaf = 0, pillAnim = true;
 function syncAllPills(animate = true) {
-  cancelAnimationFrame(pillRaf);
-  pillRaf = requestAnimationFrame(() => document.querySelectorAll(".seg, .tabs").forEach(g => syncPill(g, animate)));
+  if (pillRaf) { pillAnim = pillAnim && animate; return; }
+  pillAnim = animate;
+  pillRaf = requestAnimationFrame(() => {
+    pillRaf = 0;
+    const a = pillAnim;
+    document.querySelectorAll(".seg, .tabs").forEach(g => syncPill(g, a));
+  });
 }
-new MutationObserver(muts => {
+// ¿Cambió de verdad? Poner un atributo con el mismo valor también avisa
+const realChange = m => m.type !== "attributes" || m.oldValue !== m.target.getAttribute(m.attributeName);
+new MutationObserver(all => {
+  const muts = all.filter(realChange);
   // Algo que estaba oculto aparece (pestaña, sección desplegada): colocar sin animar
   if (muts.some(m => m.type === "attributes" && (m.attributeName === "hidden" || m.attributeName === "open"))) { syncAllPills(false); return; }
   if (muts.some(m => m.type === "childList" ? [...m.addedNodes].some(n => n.nodeType === 1 && (n.matches?.(".seg, .tabs, .seg *, .tabs *") || n.querySelector?.(".seg, .tabs")))
     : m.target.parentElement?.matches?.(".seg, .tabs"))) syncAllPills(true);
-}).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "hidden", "open"] });
+}).observe(document.body, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ["class", "hidden", "open"] });
 addEventListener("resize", () => syncAllPills(false));
 document.fonts?.ready.then(() => syncAllPills(false));
 
@@ -1950,7 +2197,7 @@ async function loadNews() {
   try { newsData = await api("/api/news"); } catch { newsLoaded = 0; $("#newsTop").innerHTML = `<div class="empty">No se pudieron cargar las noticias.</div>`; return; }
   renderNews();
 }
-let newsData = null, newsOriginal = false;
+let newsData = null, newsOriginal = I18N.lang !== "es";   // en inglés, las notas de Valve tal cual
 function renderNews() {
   const d = newsData;
   const tr = n => newsOriginal && n.html_en ? { ...n, title: n.title_en, html: n.html_en } : n;
@@ -1987,7 +2234,7 @@ function renderNews() {
           : `<div class="empty">Sin cambios de jugabilidad, mapas o armas en el último mes.</div>`}
       </div>
     </div>
-    <p class="note">${translated
+    <p class="note">${I18N.lang !== "es" ? "Notas oficiales de Valve." : translated
       ? `Notas oficiales de Valve ${newsOriginal ? "en su idioma original (inglés)" : "traducidas al español en tu PC (traducción automática)"} · <a href="#" id="newsLang">${newsOriginal ? "ver en español" : "ver original en inglés"}</a>`
       : "Notas oficiales de Valve (en inglés: no se pudo cargar el traductor)."}
       · Se actualiza sola cada 6 horas${d.refreshed ? ` · última vez ${new Date(d.refreshed).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}</p>` : ""}
