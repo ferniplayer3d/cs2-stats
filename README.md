@@ -7,6 +7,11 @@ csstats.gg y minijuegos. Interfaz en **español o inglés**.
 Tus datos se quedan en tu PC (`%LOCALAPPDATA%\CS2 STATS (datos)`): no se suben a ningún servidor y no
 se borran al actualizar ni al desinstalar.
 
+> **Versión oficial:** la única fuente oficial de CS2 STATS es
+> [github.com/ferniplayer3d/cs2-stats](https://github.com/ferniplayer3d/cs2-stats). Descárgala solo de
+> aquí: cualquier copia publicada en otro sitio o por otra persona no es oficial, y solo esta recibe las
+> actualizaciones firmadas por el autor.
+
 ---
 
 ## Instalar y actualizar
@@ -122,6 +127,19 @@ más adelante.
   en Apariencia hay un botón para volver al orden original.
 - Tema neón morado, números con punto de millar y precios en euros.
 - **Actualizaciones automáticas firmadas:** la app solo acepta actualizaciones firmadas por el autor.
+
+---
+
+## Licencia
+© 2026 FerniPlayer. **Todos los derechos reservados.** Puedes descargar CS2 STATS de la fuente oficial
+y usarla gratis para uso personal, pero no copiarla, modificarla, redistribuirla ni presentarla como
+tuya sin permiso. Condiciones completas en [LICENSE](LICENSE).
+
+Los componentes de terceros (FFmpeg, Python y sus librerías, Tauri, datos de CSGO-API…) siguen sus
+propias licencias: ver [AVISOS-DE-TERCEROS.md](AVISOS-DE-TERCEROS.md).
+
+**CS2 STATS es un proyecto no oficial y no tiene relación con Valve Corporation.** Counter-Strike,
+Counter-Strike 2, CS2 y Steam son marcas de Valve Corporation.
 
 ---
 

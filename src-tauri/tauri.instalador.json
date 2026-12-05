@@ -1,5 +1,6 @@
 {
   "bundle": {
-    "resources": { "paquete/app/": "app/" }
+    "resources": { "paquete/app/": "app/" },
+    "licenseFile": "paquete/LICENSE.txt"
   }
 }

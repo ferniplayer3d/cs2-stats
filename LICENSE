@@ -1,0 +1,59 @@
+CS2 STATS - Licencia de uso
+Copyright (c) 2026 FerniPlayer (ferniplayer3d en GitHub). Todos los derechos reservados.
+
+Versión oficial: la única fuente oficial de CS2 STATS es https://github.com/ferniplayer3d/cs2-stats
+Cualquier copia publicada en otro lugar o por otra persona no es oficial.
+
+1. Lo que SÍ puedes hacer
+   - Descargar CS2 STATS de la fuente oficial, instalarla y usarla gratis para uso personal.
+   - Ver el código en GitHub y abrir Issues con errores, ideas u opiniones.
+   - Hacer lo que las Condiciones de uso de GitHub permiten con un repositorio público (verlo y hacer
+     un fork dentro de GitHub), sin más derechos que esos.
+
+2. Lo que NO puedes hacer sin permiso previo y por escrito del autor
+   - Copiar, modificar, traducir, adaptar o crear obras derivadas del código, la interfaz, los textos,
+     el nombre o el logo de CS2 STATS.
+   - Publicar, redistribuir, sublicenciar, vender o alquilar la app o cualquier parte de ella, tanto
+     original como modificada, recompilada o empaquetada de otra forma.
+   - Presentar CS2 STATS, o una versión modificada, como obra propia o como versión oficial.
+   - Usar el nombre «CS2 STATS», el logo o el nombre del autor para promocionar otro producto.
+   - Quitar o cambiar los avisos de copyright, de versión oficial o de licencias de terceros.
+
+3. Componentes de terceros
+   La app incluye o usa componentes de terceros (ffmpeg, Python y sus librerías, Tauri, datos de
+   CSGO-API…) que siguen sus propias licencias, recogidas en AVISOS-DE-TERCEROS.md. Esta licencia no
+   limita los derechos que esas licencias te dan sobre esos componentes.
+
+4. Valve
+   CS2 STATS es un proyecto no oficial y no tiene relación con Valve Corporation. Counter-Strike,
+   Counter-Strike 2, CS2 y Steam son marcas de Valve Corporation.
+
+5. Sin garantía
+   La app se ofrece «tal cual», sin garantías de ningún tipo. El autor no responde de daños ni de
+   pérdidas de datos derivados de su uso. Úsala bajo tu responsabilidad.
+
+Para pedir permiso para cualquier uso no incluido en el punto 1, abre un Issue en
+https://github.com/ferniplayer3d/cs2-stats/issues
+
+-------------------------------------------------------------------------------------------------
+
+CS2 STATS - License (English translation; the Spanish text above prevails)
+Copyright (c) 2026 FerniPlayer (ferniplayer3d on GitHub). All rights reserved.
+
+Official version: the only official source of CS2 STATS is https://github.com/ferniplayer3d/cs2-stats
+Any copy published elsewhere or by anyone else is not official.
+
+1. You MAY download CS2 STATS from the official source, install it and use it for free for personal
+   use; view the code on GitHub and open Issues; and do what the GitHub Terms of Service allow for a
+   public repository (view it and fork it within GitHub), with no rights beyond those.
+2. You may NOT, without the author's prior written permission: copy, modify, translate, adapt or create
+   derivative works of the code, interface, texts, name or logo; publish, redistribute, sublicense,
+   sell or rent the app or any part of it, original or modified, rebuilt or repackaged; present it, or
+   a modified version, as your own work or as the official version; use the name, logo or the author's
+   name to promote another product; or remove or change the copyright, official-version or third-party
+   license notices.
+3. Third-party components keep their own licenses (see AVISOS-DE-TERCEROS.md); this license does not
+   limit the rights those licenses grant you.
+4. CS2 STATS is an unofficial project, not affiliated with Valve Corporation. Counter-Strike,
+   Counter-Strike 2, CS2 and Steam are trademarks of Valve Corporation.
+5. The app is provided "as is", without warranty of any kind. Use it at your own risk.

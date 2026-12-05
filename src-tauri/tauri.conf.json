@@ -16,6 +16,8 @@
     "active": true,
     "targets": ["nsis"],
     "shortDescription": "Tus estadísticas de CS2 en tu PC",
+    "publisher": "FerniPlayer",
+    "copyright": "© 2026 FerniPlayer. Todos los derechos reservados.",
     "windows": {
       "nsis": {
         "installMode": "currentUser",

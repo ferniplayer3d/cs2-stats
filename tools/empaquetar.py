@@ -3,7 +3,8 @@
 Deja en src-tauri\\paquete\\app\\ lo que el instalador mete junto al .exe (carpeta «app»):
 - el código (app.py, cs2stats, static, tools\\vigilante.pyw), sin las páginas de csstats guardadas;
 - Python 3.12 con las librerías del .venv (copia del Python instalado: no se descarga nada);
-- ffmpeg (clips con la tarjeta gráfica);
+- ffmpeg (clips con la tarjeta gráfica), con su licencia GPL v3 y la lista de fuentes de gyan.dev;
+- LICENSE y AVISOS-DE-TERCEROS.md;
 - seed\\: los lineups de demos pro ya procesados (lineups.db) y sus capturas recomprimidas a JPEG 75
   (las originales ocupan ~2 GB y los instaladores NSIS no pueden pasar de 2 GB);
 - instalada.txt: marca la versión instalada. Con ella los datos de cada usuario van a
@@ -36,6 +37,8 @@ def log(*a):
 def copy_code():
     shutil.copy2(ROOT / "app.py", OUT / "app.py")
     shutil.copy2(ROOT / "LEEME.md", OUT / "LEEME.md")
+    for f in ("LICENSE", "AVISOS-DE-TERCEROS.md"):   # licencia de la app y de lo de terceros
+        shutil.copy2(ROOT / f, OUT / f)
     skip = shutil.ignore_patterns("__pycache__", "*.pyc", "Player statistics*")
     shutil.copytree(ROOT / "cs2stats", OUT / "cs2stats", ignore=skip)
     shutil.copytree(ROOT / "static", OUT / "static", ignore=skip)
@@ -68,6 +71,12 @@ def copy_ffmpeg():
         sys.exit("No encuentro ffmpeg en el PATH")
     (OUT / "tools" / "ffmpeg").mkdir(parents=True)
     shutil.copy2(ff, OUT / "tools" / "ffmpeg" / "ffmpeg.exe")
+    # GPL v3: el texto de la licencia y la lista de fuentes de la compilación van junto al programa
+    build = Path(ff).resolve().parent.parent
+    for src, dst in (("LICENSE", "LICENSE.txt"), ("README.txt", "README.txt")):
+        if not (build / src).is_file():
+            sys.exit(f"Falta {src} de la compilación de ffmpeg ({build}): hace falta por su licencia GPL")
+        shutil.copy2(build / src, OUT / "tools" / "ffmpeg" / dst)
     log("ffmpeg:", ff)
 
 
@@ -123,6 +132,8 @@ def main():
         shutil.rmtree(OUT.parent)
     OUT.mkdir(parents=True)
     copy_code()
+    # Página de licencia del instalador: UTF-8 con BOM para que NSIS muestre bien las tildes
+    (OUT.parent / "LICENSE.txt").write_text((ROOT / "LICENSE").read_text(encoding="utf-8"), encoding="utf-8-sig")
     copy_python()
     copy_ffmpeg()
     make_seed()

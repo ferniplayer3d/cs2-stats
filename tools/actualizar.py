@@ -20,7 +20,8 @@ from datetime import datetime
 from pathlib import Path
 
 # Lo que se sustituye en una actualización de código (todo lo demás de la carpeta se queda)
-CODE = ["app.py", "LEEME.md", "cs2stats", "static", "tools/vigilante.pyw", "tools/actualizar.py"]
+CODE = ["app.py", "LEEME.md", "LICENSE", "AVISOS-DE-TERCEROS.md", "cs2stats", "static", "tools/vigilante.pyw",
+        "tools/actualizar.py"]
 DETACHED = 0x00000008 | 0x00000200   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 
 

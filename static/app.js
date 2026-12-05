@@ -855,6 +855,7 @@ const SET_PAGES = [
   { id: "apariencia", group: "Experiencia", icon: "palette", label: "Apariencia" },
   { id: "idioma", group: "Experiencia", icon: "globe", label: "Idioma" },
   { id: "actualizaciones", group: "Experiencia", icon: "refresh", label: "Actualizaciones" },
+  { id: "acerca", group: "Experiencia", icon: "info", label: "Acerca de" },
 ];
 let settingsPage = "cuenta";
 const SET_ICONS = {
@@ -865,6 +866,7 @@ const SET_ICONS = {
   key: '<circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.8-8.8"/><path d="m16.5 6.5 3 3"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   euro: '<path d="M18 6.5A7 7 0 1 0 18 17.5"/><path d="M4 10h10M4 14h10"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.5L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4.5L21 15"/><path d="M21 20v-5h-5"/>',
   coffee: '<path d="M4 9h13v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17M8 2.5c-.6 1 .6 2 0 3M12 2.5c-.6 1 .6 2 0 3"/>',
   keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7 14h10"/>',
@@ -1010,6 +1012,28 @@ function setupLookPage() {
   show();
 }
 
+// Configuración → Acerca de: versión, fuente oficial, licencia y avisos (ver LICENSE y AVISOS-DE-TERCEROS.md)
+const OFFICIAL_REPO = "ferniplayer3d/cs2-stats";
+function aboutPageHTML(upd) {
+  const gh = p => `https://github.com/${OFFICIAL_REPO}${p}`;
+  const repo = (upd && upd.repo) || "";
+  return `<div class="item"><b>CS2 STATS ${esc((upd && upd.current) || "")}</b>
+      <p>© 2026 FerniPlayer. Todos los derechos reservados.</p>
+      <p><b>Versión oficial:</b> la única fuente oficial es <a href="${gh("")}" target="_blank" rel="noopener">github.com/${OFFICIAL_REPO}</a>. Cualquier copia publicada en otro sitio o por otra persona no es oficial.</p>
+      ${repo && repo !== OFFICIAL_REPO ? `<p class="err">Esta copia busca las actualizaciones en <code>${esc(repo)}</code>, que no es la fuente oficial.</p>` : ""}
+    </div>
+    <div class="item"><b>Licencia</b>
+      <p class="aim-note">Puedes usar CS2 STATS gratis para uso personal, pero no copiarla, modificarla, redistribuirla ni presentarla como tuya sin permiso del autor.</p>
+      <div class="save-btns"><a class="btn sm" href="${gh("/blob/main/LICENSE")}" target="_blank" rel="noopener">Ver la licencia</a>
+        <a class="btn ghost sm" href="${gh("/blob/main/AVISOS-DE-TERCEROS.md")}" target="_blank" rel="noopener">Licencias de terceros</a>
+        <a class="btn ghost sm" href="${gh("/issues")}" target="_blank" rel="noopener">Feedback</a></div>
+      <p class="aim-note">Incluye componentes de terceros con sus propias licencias: FFmpeg (GPL v3), Python y sus librerías, Tauri y los datos de cajas de CSGO-API (MIT).</p>
+    </div>
+    <div class="item"><b>Valve</b>
+      <p class="aim-note">CS2 STATS es un proyecto no oficial y no tiene relación con Valve Corporation. Counter-Strike, Counter-Strike 2, CS2 y Steam son marcas de Valve Corporation.</p>
+    </div>`;
+}
+
 async function openSettings() {
   const [s, ad, money, as, tilt, upd] = await Promise.all([api("/api/status"), api("/api/autodemo"), api("/api/money"), api("/api/autostart"), api("/api/tilt"), api("/api/update")]);
   const st = ad.status, w = ad.webapi;
@@ -1036,6 +1060,7 @@ async function openSettings() {
         <p class="aim-note">Cambia los textos de toda la app; la página se recarga al elegir. Los nombres de jugadores, mapas y skins no se traducen.</p>
       </div>${E}
       ${P("actualizaciones")}${updPageHTML(upd)}${E}
+      ${P("acerca")}${aboutPageHTML(upd)}${E}
       ${P("descanso")}
       <div class="item"><b>Aviso de descanso (tilt)</b>
         <label class="switch"><input type="checkbox" id="tiltOn" ${tilt.enabled ? "checked" : ""}> Avisarme con una notificación de Windows cuando lleve una mala racha</label>

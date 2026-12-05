@@ -29,7 +29,8 @@ from cs2stats import ed25519, version  # noqa: E402
 
 KEY = ROOT / "data" / "firma_actualizaciones.key"
 # Lo que lleva una actualización de código (igual que CODE en tools/actualizar.py)
-CODE = ["app.py", "LEEME.md", "cs2stats", "static", "tools/vigilante.pyw", "tools/actualizar.py"]
+CODE = ["app.py", "LEEME.md", "LICENSE", "AVISOS-DE-TERCEROS.md", "cs2stats", "static", "tools/vigilante.pyw",
+        "tools/actualizar.py"]
 
 
 def sha256(p):

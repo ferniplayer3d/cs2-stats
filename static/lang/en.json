@@ -1867,5 +1867,20 @@
 "Primero elige la carpeta de las copias de seguridad": "First choose the backup folder",
 "Copia guardada en {0}: {1}": "Backup saved in {0}: {1}",
 "No se pudo hacer la copia: {0}": "Couldn't make the backup: {0}",
-"Tiene que quedar al menos una cuenta": "At least one account has to remain"
+"Tiene que quedar al menos una cuenta": "At least one account has to remain",
+", que no es la fuente oficial.": ", which is not the official source.",
+". Cualquier copia publicada en otro sitio o por otra persona no es oficial.": ". Any copy published elsewhere or by anyone else is not official.",
+"Acerca de": "About",
+"CS2 STATS es un proyecto no oficial y no tiene relación con Valve Corporation. Counter-Strike, Counter-Strike 2, CS2 y Steam son marcas de Valve Corporation.": "CS2 STATS is an unofficial project and is not affiliated with Valve Corporation. Counter-Strike, Counter-Strike 2, CS2 and Steam are trademarks of Valve Corporation.",
+"Esta copia busca las actualizaciones en": "This copy looks for updates in",
+"Incluye componentes de terceros con sus propias licencias: FFmpeg (GPL v3), Python y sus librerías, Tauri y los datos de cajas de CSGO-API (MIT).": "It includes third-party components under their own licenses: FFmpeg (GPL v3), Python and its libraries, Tauri and the case data from CSGO-API (MIT).",
+"Licencias de terceros": "Third-party licenses",
+"Ver la licencia": "View the license",
+"Versión oficial:": "Official version:",
+"la única fuente oficial es": "the only official source is",
+"© 2026 FerniPlayer. Todos los derechos reservados.": "© 2026 FerniPlayer. All rights reserved.",
+"Puedes usar CS2 STATS gratis para uso personal, pero no copiarla, modificarla, redistribuirla ni presentarla como tuya sin permiso del autor.": "You can use CS2 STATS for free for personal use, but you may not copy, modify, redistribute or present it as your own without the author's permission.",
+"Licencia": "License",
+"Valve": "Valve",
+"Feedback": "Feedback"
 }
