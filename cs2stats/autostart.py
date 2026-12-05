@@ -2,6 +2,7 @@
 import os
 import socket
 import subprocess
+import sys
 from pathlib import Path
 
 from .config import DATA_DIR, ROOT
@@ -9,7 +10,7 @@ from .config import DATA_DIR, ROOT
 STARTUP = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
 LINK = STARTUP / "CS2 FerniPlayer (vigilante).lnk"
 SCRIPT = ROOT / "tools" / "vigilante.pyw"
-PYTHONW = ROOT / ".venv" / "Scripts" / "pythonw.exe"
+PYTHONW = Path(sys.executable).with_name("pythonw.exe")   # el del .venv o el de la versión instalada
 OFF = DATA_DIR / "vigilante.off"
 NO_WINDOW = 0x08000000
 

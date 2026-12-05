@@ -1215,3 +1215,22 @@ html.rm *, html.rm *::before, html.rm *::after { animation-duration: .001ms !imp
 .lu-lightbox { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; background: rgba(5,2,10,.88); cursor: zoom-out; animation: luFade .15s ease; }
 .lu-lightbox img { max-width: 96vw; max-height: 94vh; border-radius: 10px; box-shadow: 0 0 40px rgba(183,102,255,.35); }
 @keyframes luFade { from { opacity: 0; } }
+
+/* Ventana de ayuda de «Importar csstats» */
+#csHelp { width: min(640px, calc(100vw - 32px)); }
+.cs-steps { margin: 0 0 14px; padding-left: 22px; display: grid; gap: 10px; line-height: 1.5; }
+.cs-steps li::marker { color: var(--neon); font-weight: 700; }
+.cs-steps .btn { margin-left: 6px; }
+.cs-steps .muted { display: block; font-size: .92em; }
+.cs-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
+.cs-note { font-size: calc(13px * var(--fs)); margin: 0; }
+
+/* Actualizaciones */
+.upd-bar { height: 8px; border-radius: 6px; background: rgba(255,255,255,.08); overflow: hidden; margin: 8px 0 4px; }
+.upd-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--neon)); transition: width .4s; }
+.upd-notes { margin: 8px 0; padding-left: 20px; line-height: 1.5; }
+.upd-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 8px; }
+.upd-new { border-color: var(--accent) !important; }
+#updBanner { position: fixed; right: 18px; bottom: 18px; z-index: 50; width: min(340px, calc(100vw - 36px)); display: grid; gap: 4px;
+  padding: 12px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--accent); box-shadow: var(--glow); animation: luFade .25s ease both; }
+#updBanner small { color: var(--text-2); }

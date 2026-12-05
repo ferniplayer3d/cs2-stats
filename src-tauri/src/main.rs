@@ -46,6 +46,10 @@ fn find_root() -> Option<PathBuf> {
         }
     }
     let exe = std::env::current_exe().ok()?;
+    // Versión instalada con todo dentro: el código va en «app» junto al .exe (recursos de Tauri)
+    if let Some(d) = exe.parent().map(|d| d.join("app")).filter(|d| is_root(d)) {
+        return Some(d);
+    }
     if let Some(d) = exe.ancestors().find(|d| is_root(d)) {
         return Some(d.to_path_buf());
     }
@@ -53,22 +57,44 @@ fn find_root() -> Option<PathBuf> {
     is_root(built).then(|| built.to_path_buf())
 }
 
+/// Carpeta de datos del usuario. Igual que cs2stats/config.py: CS2STATS_HOME; en la versión instalada
+/// (lleva instalada.txt) %LOCALAPPDATA%\CS2 STATS (datos); si no, la del proyecto.
+pub fn data_dir(root: &Path) -> PathBuf {
+    let home = if let Some(h) = std::env::var_os("CS2STATS_HOME") {
+        PathBuf::from(h)
+    } else if root.join("instalada.txt").is_file() {
+        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| root.to_path_buf());
+        base.join("CS2 STATS (datos)")
+    } else {
+        root.to_path_buf()
+    };
+    home.join("data")
+}
+
+/// Python: el del .venv (proyecto) o el que lleva la versión instalada (carpeta «python»)
+fn python_exe(root: &Path) -> Option<PathBuf> {
+    [root.join(".venv").join("Scripts").join("python.exe"), root.join("python").join("python.exe")]
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
 /// Deja anotado dónde está este .exe (data\desktop_app.json): el vigilante lo lee para abrir la app
 /// de escritorio en vez de la página en Chrome.
 fn register_exe(root: &Path, clip_ws_port: Option<u16>) {
     if let Ok(exe) = std::env::current_exe() {
         let info = serde_json::json!({ "exe": exe, "version": env!("CARGO_PKG_VERSION"), "clip_ws_port": clip_ws_port });
-        let _ = std::fs::write(root.join("data").join("desktop_app.json"), info.to_string());
+        let d = data_dir(root);
+        let _ = std::fs::create_dir_all(&d);
+        let _ = std::fs::write(d.join("desktop_app.json"), info.to_string());
     }
 }
 
 fn spawn_server(root: &Path, port: u16) -> Result<Child, String> {
     use std::os::windows::process::CommandExt;
-    let python = root.join(".venv").join("Scripts").join("python.exe");
-    if !python.is_file() {
-        return Err(format!("No encuentro Python en {}.\nAbre iniciar.bat una vez para crear el entorno.", python.display()));
-    }
-    let data = root.join("data");
+    let python = python_exe(root).ok_or_else(|| {
+        format!("No encuentro Python en {}.\nAbre iniciar.bat una vez para crear el entorno.", root.display())
+    })?;
+    let data = data_dir(root);
     let _ = std::fs::create_dir_all(&data);
     let log = std::fs::File::create(data.join("servidor-escritorio.log")).map_err(|e| e.to_string())?;
     let log2 = log.try_clone().map_err(|e| e.to_string())?;
@@ -193,18 +219,31 @@ fn hidden_arg<S: AsRef<str>>(args: &[S]) -> bool {
     args.iter().any(|a| a.as_ref() == "--oculta")
 }
 
+/// «--salir»: cierra la app que ya está abierta (lo usa el actualizador antes de cambiar los archivos)
+fn quit_arg<S: AsRef<str>>(args: &[S]) -> bool {
+    args.iter().any(|a| a.as_ref() == "--salir")
+}
+
 fn main() {
     let start_hidden = hidden_arg(&std::env::args().collect::<Vec<_>>());
+    if quit_arg(&std::env::args().collect::<Vec<_>>()) && !server_up(port()) {
+        return; // no había ninguna abierta: no hay nada que cerrar
+    }
     tauri::Builder::default()
         // Una sola instancia: abrirla otra vez trae al frente la que ya está (salvo que la pidan oculta)
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if !hidden_arg(&args) {
+            if quit_arg(&args) {
+                app.exit(0) // el servidor se cierra con ella (job de Windows)
+            } else if !hidden_arg(&args) {
                 show_main(app)
             }
         }))
         .plugin(tauri_plugin_opener::init())
         .manage(Server(Mutex::new(None)))
         .setup(move |app| {
+            if quit_arg(&std::env::args().collect::<Vec<_>>()) {
+                std::process::exit(0); // «--salir» sin otra ventana abierta: nada que cerrar
+            }
             let handle = app.handle().clone();
             if let Some(root) = find_root() {
                 // Codificador de clips en Rust (fase 5): la página lo encuentra a través del servidor

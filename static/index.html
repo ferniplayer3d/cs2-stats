@@ -104,7 +104,7 @@ window.cs2Look = (() => {
   <div class="actions">
     <button id="btnScan" class="btn">Buscar demos nuevas</button>
     <label class="btn primary">Importar .dem<input id="fileIn" type="file" accept=".dem" hidden></label>
-    <label class="btn" title="Página de tu perfil de csstats.gg guardada con Ctrl+S">Importar csstats<input id="csIn" type="file" accept=".html,.htm" hidden></label>
+    <button id="btnCs" class="btn" title="Tu historial de partidas desde csstats.gg (te explica cómo guardarlo)">Importar csstats</button><input id="csIn" type="file" accept=".html,.htm" hidden>
     <button id="btnToggleAll" class="btn ghost" title="Plegar o desplegar todas las secciones">Plegar todo</button>
   </div>
   </div>
@@ -356,6 +356,7 @@ window.cs2Look = (() => {
 </main>
 
 <dialog id="detail"><div id="detailBody"></div></dialog>
+<dialog id="csHelp" aria-labelledby="csHelpT"><div id="csHelpBody"></div></dialog>
 <dialog id="settings"><div id="settingsBody"></div></dialog>
 <dialog id="palette" aria-label="Buscar en la app">
   <div class="pal-box">

@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-DATA = ROOT / "data"
+from cs2stats.config import DATA_DIR as DATA  # noqa: E402  (en la versión instalada, los datos van aparte)
 OFF = DATA / "vigilante.off"
 LOG = DATA / "vigilante.log"
 LOCK_PORT = 30399      # solo un vigilante a la vez

@@ -64,6 +64,29 @@ CREATE TABLE IF NOT EXISTS nade_ids (
 with db.transaction() as _c:
     _c.executescript(SCHEMA)
 
+
+def _seed():
+    r"""Versión instalada: la primera vez copia los lineups ya procesados que trae (seed\lineups.db),
+    para que no haga falta bajar demos de HLTV. Las capturas se leen directamente de seed\lineups\."""
+    from .config import SEED_DIR
+    src = SEED_DIR / "lineups.db"
+    if not src.is_file() or db.q1("SELECT COUNT(*) n FROM nade_throws")["n"]:
+        return
+    with db.transaction() as c:
+        c.execute("ATTACH DATABASE ? AS seed", (str(src),))
+        try:
+            for t in ("nade_throws", "nade_places", "nade_ids", "pro_demos"):
+                c.execute(f"INSERT OR IGNORE INTO {t} SELECT * FROM seed.{t}")
+        finally:
+            c.commit()
+            c.execute("DETACH DATABASE seed")
+
+
+try:
+    _seed()
+except Exception as _e:   # noqa: BLE001 — sin lineups de serie la app funciona igual
+    print("[lineups] no se pudieron copiar los lineups de serie:", _e)
+
 GRID_XY, GRID_Z = 96, 160
 
 status = {"running": False, "current": None, "done": 0, "total": 0, "last_error": None, "last_run": None}

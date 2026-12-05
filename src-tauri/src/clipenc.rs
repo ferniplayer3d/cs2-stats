@@ -214,7 +214,7 @@ fn ffmpeg_path() -> Option<PathBuf> {
 
 /// La carpeta elegida en la app (el servidor la deja en data\clips_dir.txt); si no, Vídeos\CS2 FerniPlayer
 fn clips_dir(root: &Path) -> PathBuf {
-    if let Ok(t) = std::fs::read_to_string(root.join("data").join("clips_dir.txt")) {
+    if let Ok(t) = std::fs::read_to_string(crate::data_dir(root).join("clips_dir.txt")) {
         if !t.trim().is_empty() {
             return PathBuf::from(t.trim());
         }
@@ -249,7 +249,8 @@ struct Cfg {
 }
 
 fn spawn(cfg: &Value, root: &Path) -> Result<(Job, Cfg, ChildStdin), String> {
-    let ff = ffmpeg_path().ok_or("No encuentro ffmpeg")?;
+    let bundled = root.join("tools").join("ffmpeg").join("ffmpeg.exe"); // el de la versión instalada
+    let ff = ffmpeg_path().or_else(|| bundled.is_file().then_some(bundled)).ok_or("No encuentro ffmpeg")?;
     let w = cfg["width"].as_u64().unwrap_or(0) as usize;
     let h = cfg["height"].as_u64().unwrap_or(0) as usize;
     if !(16..=4096).contains(&w) || !(16..=4096).contains(&h) || w % 2 == 1 || h % 2 == 1 {
@@ -263,7 +264,7 @@ fn spawn(cfg: &Value, root: &Path) -> Result<(Job, Cfg, ChildStdin), String> {
     let dir = clips_dir(root);
     std::fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear {}: {e}", dir.display()))?;
     let path = unique_path(&dir, cfg["name"].as_str().unwrap_or("clip"));
-    let logdir = root.join("data").join("clips");
+    let logdir = crate::data_dir(root).join("clips");
     let _ = std::fs::create_dir_all(&logdir);
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let log = logdir.join(format!("rust-{stamp}.log"));

@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 import numpy as np
 
 from . import db
-from .config import DATA_DIR
+from .config import DATA_DIR, ROOT
 
 LOG_DIR = DATA_DIR / "clips"   # registros de ffmpeg (los vídeos van a la carpeta que elijas)
 DIR_FILE = DATA_DIR / "clips_dir.txt"   # la carpeta elegida, también para el codificador en Rust de la app
@@ -53,7 +53,7 @@ def ffmpeg_path():
     if la:
         cands += sorted(glob.glob(os.path.join(la, "Microsoft", "WinGet", "Packages", "*FFmpeg*", "**", "bin", "ffmpeg.exe"),
                                   recursive=True), reverse=True)
-    cands.append(str(DATA_DIR.parent / "tools" / "ffmpeg" / "ffmpeg.exe"))
+    cands.append(str(ROOT / "tools" / "ffmpeg" / "ffmpeg.exe"))   # el que lleva la versión instalada
     _ffmpeg = next((c for c in cands if c and Path(c).is_file()), None)
     return _ffmpeg
 

@@ -29,3 +29,8 @@ src-tauri/gen/
 Thumbs.db
 desktop.ini
 *.log
+
+# Versión instalable con todo dentro (tools/empaquetar.py)
+src-tauri/paquete/
+instalador/
+publicar/

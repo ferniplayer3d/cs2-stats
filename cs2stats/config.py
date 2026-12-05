@@ -5,13 +5,29 @@ import secrets
 import winreg
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data"
-DATA_DIR.mkdir(exist_ok=True)
+ROOT = Path(__file__).resolve().parent.parent   # el código (app.py, cs2stats, static, tools)
+# Versión instalada (la empaqueta tools\empaquetar.py): el código va en la carpeta del programa y lleva
+# este archivo. Los datos de cada usuario de Windows (su base de datos, sus demos…) van aparte, en
+# %LOCALAPPDATA%\CS2 STATS (datos): así cada uno empieza en blanco y desinstalar o actualizar no los borra.
+INSTALLED = (ROOT / "instalada.txt").is_file()
+SEED_DIR = ROOT / "seed"   # solo en la versión instalada: lineups de demos pro ya procesados
+
+
+def _home():
+    if os.environ.get("CS2STATS_HOME"):
+        return Path(os.environ["CS2STATS_HOME"])
+    if INSTALLED:
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "CS2 STATS (datos)"
+    return ROOT
+
+
+HOME = _home()
+DATA_DIR = HOME / "data"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "cs2stats.db"
-UPLOAD_DIR = ROOT / "demos"
+UPLOAD_DIR = HOME / "demos"
 UPLOAD_DIR.mkdir(exist_ok=True)
-CSSTATS_DIR = ROOT / "csstats"  # páginas de csstats.gg guardadas con Ctrl+S
+CSSTATS_DIR = HOME / "csstats"  # páginas de csstats.gg guardadas con Ctrl+S
 CSSTATS_DIR.mkdir(exist_ok=True)
 TOKEN_FILE = DATA_DIR / "gsi_token.txt"
 

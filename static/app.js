@@ -800,6 +800,7 @@ const SET_PAGES = [
   { id: "descanso", group: "Comodidades", icon: "coffee", label: "Aviso de descanso" },
   { id: "atajos", group: "Comodidades", icon: "keyboard", label: "Atajos de teclado" },
   { id: "apariencia", group: "Experiencia", icon: "palette", label: "Apariencia" },
+  { id: "actualizaciones", group: "Experiencia", icon: "refresh", label: "Actualizaciones" },
 ];
 let settingsPage = "cuenta";
 const SET_ICONS = {
@@ -810,6 +811,7 @@ const SET_ICONS = {
   key: '<circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.8-8.8"/><path d="m16.5 6.5 3 3"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   euro: '<path d="M18 6.5A7 7 0 1 0 18 17.5"/><path d="M4 10h10M4 14h10"/>',
+  refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.5L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4.5L21 15"/><path d="M21 20v-5h-5"/>',
   coffee: '<path d="M4 9h13v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17M8 2.5c-.6 1 .6 2 0 3M12 2.5c-.6 1 .6 2 0 3"/>',
   keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7 14h10"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.4A4.6 4.6 0 0 0 21 9.8C21 6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15.5" cy="7.5" r="1.2"/>',
@@ -949,7 +951,7 @@ function setupLookPage() {
 }
 
 async function openSettings() {
-  const [s, ad, money, as, tilt] = await Promise.all([api("/api/status"), api("/api/autodemo"), api("/api/money"), api("/api/autostart"), api("/api/tilt")]);
+  const [s, ad, money, as, tilt, upd] = await Promise.all([api("/api/status"), api("/api/autodemo"), api("/api/money"), api("/api/autostart"), api("/api/tilt"), api("/api/update")]);
   const st = ad.status, w = ad.webapi;
   const AD_ST = { ok: ["descargada", "up"], caducada: ["caducada en Valve", ""], error: ["error", "down"], pendiente: ["Valve aún la prepara", ""] };
   const errN = s.errors.length;
@@ -968,6 +970,7 @@ async function openSettings() {
     <div class="set-main">
       <button class="close set-close" title="Cerrar (Esc)" aria-label="Cerrar" onclick="this.closest('dialog').close()">✕</button>
       ${P("apariencia")}${lookPageHTML()}${E}
+      ${P("actualizaciones")}${updPageHTML(upd)}${E}
       ${P("descanso")}
       <div class="item"><b>Aviso de descanso (tilt)</b>
         <label class="switch"><input type="checkbox" id="tiltOn" ${tilt.enabled ? "checked" : ""}> Avisarme con una notificación de Windows cuando lleve una mala racha</label>
@@ -1053,6 +1056,7 @@ async function openSettings() {
     </div></div>`;
   setupSettingsNav(prevScroll);
   setupLookPage();
+  setupUpdPage();
   const tiltSave = async b => { const r = await fetch("/api/tilt", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }).then(x => x.json()); if (typeof loadTilt === "function") loadTilt(); return r; };
   $("#tiltOn").onchange = async e => { await tiltSave({ enabled: e.target.checked }); toast(e.target.checked ? "Aviso de descanso activado" : "Aviso de descanso desactivado"); openSettings(); };
   $("#tiltLosses").onchange = e => tiltSave({ losses: +e.target.value });
@@ -1583,6 +1587,30 @@ $("#btnToggleAll").onclick = () => {
   folds.forEach(d => animateDetails(d, open));
 };
 updateToggleAll();
+// Ventana de ayuda: cómo guardar el historial de csstats.gg (la página solo trae las partidas cargadas)
+$("#btnCs").onclick = async () => {
+  const st = await api("/api/status").catch(() => null);
+  const acc = Object.entries((st && st.accounts) || {});
+  const links = acc.length
+    ? acc.map(([id, n]) => `<a class="btn primary sm" href="https://csstats.gg/player/${id}" target="_blank" rel="noopener">Abrir el perfil de ${esc(n)}</a>`).join(" ")
+    : `<a class="btn primary sm" href="https://csstats.gg/" target="_blank" rel="noopener">Abrir csstats.gg</a> <small class="muted">(no he encontrado tu cuenta de Steam en este PC: búscate por tu nombre)</small>`;
+  $("#csHelpBody").innerHTML = `<div class="dhead"><div><h3 id="csHelpT">Importar tu historial de csstats.gg</h3>
+      <div class="sub">Así tendrás también las partidas que jugaste antes de instalar la app.</div></div>
+      <button class="close" onclick="this.closest('dialog').close()" aria-label="Cerrar">✕</button></div>
+    <ol class="cs-steps">
+      <li><b>Abre tu perfil de csstats.gg</b> en el navegador. ${links}</li>
+      <li><b>Ve a la pestaña «Matches»</b> (debajo de tus estadísticas).</li>
+      <li><b>Baja hasta el final y pulsa «Load more»</b> una y otra vez hasta que no aparezca más.
+        <span class="muted">La página solo guarda las partidas que estén cargadas: si no pulsas, solo tendrás las últimas.</span></li>
+      <li><b>Pulsa Ctrl + S</b> y elige <b>«Página web, completa»</b>. Guárdala donde quieras (por ejemplo en Descargas).</li>
+      <li><b>Pulsa «Elegir el archivo .html»</b> aquí abajo y selecciona la página que guardaste.</li>
+    </ol>
+    <p class="muted cs-note">Para actualizarlo más adelante, repite los pasos: las partidas que ya tenías no se duplican, y las que también registró la app o tienen demo se unen en una sola.</p>
+    <div class="cs-actions"><button class="btn primary" id="csPick">Elegir el archivo .html</button>
+      <button class="btn ghost" onclick="this.closest('dialog').close()">Cerrar</button></div>`;
+  $("#csPick").onclick = () => { $("#csHelp").close(); $("#csIn").click(); };
+  $("#csHelp").showModal();
+};
 $("#csIn").onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   const fd = new FormData(); fd.append("page", f);
@@ -2123,3 +2151,76 @@ refresh(); pollLive(); pollStatus(); pollProcessing();
 setInterval(pollProcessing, 3000);
 setInterval(pollLive, 2000);
 setInterval(pollStatus, 4000);
+
+
+// ---------- Actualizaciones (cs2stats/updater.py) ----------
+let UPD = null;
+const UPD_PHASE = { descargando: "Descargando", preparando: "Preparando", reiniciando: "Reiniciando la app" };
+function updNotes(lt) {
+  const n = Array.isArray(lt.notas) ? lt.notas : String(lt.notas || "").split("\n").filter(Boolean);
+  return n.length ? `<ul class="upd-notes">${n.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
+}
+function updSize(lt) {
+  const f = lt.kind === "instalador" ? lt.instalador : lt.codigo, b = f && f.size;
+  return b ? (b > 2 ** 30 ? `${(b / 2 ** 30).toFixed(2)} GB` : `${Math.max(1, Math.round(b / 2 ** 20))} MB`) : "";
+}
+function updPageHTML(u) {
+  if (!u) return `<div class="item">No se pudo leer el estado de las actualizaciones.</div>`;
+  const cur = `<div class="item"><b>Versión instalada</b>CS2 STATS ${esc(u.current)}${u.installed ? "" : ` <small class="muted">(versión del proyecto: se actualiza con Git)</small>`}</div>`;
+  if (!u.repo) return cur + `<div class="item"><b>Buscar actualizaciones</b>Todavía no están configuradas (falta el repositorio de GitHub donde se publican).</div>`;
+  const when = u.checked_at ? date(u.checked_at) : "todavía no";
+  let body;
+  if (u.phase && u.phase !== "error") {
+    body = `<div class="item"><b>${UPD_PHASE[u.phase] || "Actualizando"}…</b><div class="upd-bar"><i style="width:${Math.round((u.pct || 0) * 100)}%"></i></div>
+      ${u.message ? `<div class="muted">${esc(u.message)}</div>` : ""}</div>`;
+  } else if (u.latest) {
+    const lt = u.latest, big = lt.kind === "instalador";
+    body = `<div class="item upd-new"><b>Hay una versión nueva: ${esc(lt.version)}</b>
+      <div class="muted">${lt.fecha ? esc(lt.fecha) + " · " : ""}${big ? "Actualización grande: se descarga el instalador completo" : "Actualización pequeña: solo cambia la app"}${updSize(lt) ? ` (${updSize(lt)})` : ""}.</div>
+      ${updNotes(lt)}
+      <div class="upd-actions"><button class="btn primary" id="updGo"${u.installed ? "" : " disabled"}>${big ? "Descargar e instalar" : "Actualizar ahora"}</button>
+      <span class="muted">${u.installed ? "La app se cerrará y volverá a abrirse sola. Tus partidas y ajustes no se tocan." : "En la versión del proyecto se actualiza con Git."}</span></div>
+      ${u.phase === "error" ? `<div class="bad">No se pudo actualizar: ${esc(u.message || "")}</div>` : ""}</div>`;
+  } else {
+    body = `<div class="item"><b>${u.error ? "No se pudo comprobar" : "Tienes la última versión ✓"}</b>${u.error ? `<span class="bad">${esc(u.error)}</span>` : ""}</div>`;
+  }
+  return cur + body + `<div class="item"><b>Buscar actualizaciones</b>Se comprueba sola al abrir la app y cada 6 horas; nunca se instala sin que lo pidas. Última comprobación: ${when}.
+    <div style="margin-top:6px"><button class="btn" id="updCheck">Buscar ahora</button></div></div>`;
+}
+function setupUpdPage() {
+  const c = $("#updCheck");
+  if (c) c.onclick = async () => { c.disabled = true; c.textContent = "Buscando…"; UPD = await api("/api/update/check", { method: "POST" }); showUpdBanner(); openSettings(); };
+  const g = $("#updGo");
+  if (g) g.onclick = () => installUpdate();
+  if (UPD && UPD.phase && UPD.phase !== "error") setTimeout(() => { if ($("#settings").open && settingsPage === "actualizaciones") openSettings(); }, 1500);
+}
+async function installUpdate() {
+  const r = await fetch("/api/update/install", { method: "POST" }).then(x => x.json());
+  if (r.error) { toast(r.error, 6000); return; }
+  UPD = r; showUpdBanner(); pollUpdate();
+}
+async function pollUpdate() {
+  try { UPD = await api("/api/update"); } catch { UPD = { ...(UPD || {}), phase: "reiniciando" }; }   // el servidor ya se cerró
+  showUpdBanner();
+  if ($("#settings").open && settingsPage === "actualizaciones") openSettings();
+  if (UPD.phase && UPD.phase !== "error") setTimeout(pollUpdate, 1000);
+}
+function showUpdBanner() {
+  let b = $("#updBanner");
+  const u = UPD;
+  if (!u || (!u.latest && !(u.phase && u.phase !== "error")) || sessionStorage.getItem("cs2fp.updHide") === (u.latest && u.latest.version) && !u.phase) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement("div"); b.id = "updBanner"; b.setAttribute("role", "status"); document.body.appendChild(b); }
+  if (u.phase && u.phase !== "error") {
+    b.innerHTML = `<b>${UPD_PHASE[u.phase] || "Actualizando"}…</b><div class="upd-bar"><i style="width:${Math.round((u.pct || 0) * 100)}%"></i></div><small>${esc(u.message || "No cierres la app.")}</small>`;
+    return;
+  }
+  b.innerHTML = `<b>Hay una versión nueva: ${esc(u.latest.version)}</b><small>Tienes la ${esc(u.current)}.</small>
+    <div class="upd-actions"><button class="btn primary sm" id="updBView">Ver novedades</button><button class="btn ghost sm" id="updBLater">Más tarde</button></div>`;
+  $("#updBView").onclick = () => { settingsPage = "actualizaciones"; openSettings(); };
+  $("#updBLater").onclick = () => { sessionStorage.setItem("cs2fp.updHide", u.latest.version); b.remove(); };
+}
+async function loadUpdate() {
+  try { UPD = await api("/api/update"); showUpdBanner(); } catch { /* sin servidor */ }
+}
+setTimeout(loadUpdate, 30000);         // el servidor busca a los 20 s de arrancar
+setInterval(loadUpdate, 30 * 60000);

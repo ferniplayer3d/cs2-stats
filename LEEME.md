@@ -5,6 +5,12 @@ Tus estadísticas de CS2 calculadas en tu PC, sin webs externas.
 ## Arrancar
 Doble clic en `iniciar.bat`. Se abre el navegador en http://127.0.0.1:3030.
 
+## Instalarla en otro PC
+Ejecuta el instalador completo (`CS2 STATS - instalador completo.exe`): no hace falta nada más.
+Cada usuario de Windows empieza en blanco con su propia cuenta de Steam; sus datos se guardan en
+`%LOCALAPPDATA%\CS2 STATS (datos)` y no se borran al desinstalar o actualizar.
+Para los clips 3D hace falta además OBS Studio.
+
 ## De dónde salen los datos
 - **En vivo (GSI):** al arrancar, la app copia `gamestate_integration_cs2stats.cfg` en la carpeta `cfg` de CS2.
   Mientras la app esté abierta y juegues, cada partida se guarda sola (K/D/A, MVPs, HS, rondas ganadas/perdidas).

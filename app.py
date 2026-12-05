@@ -922,6 +922,27 @@ def lineups_shots_start():
         return jsonify(error=str(e)), 409
 
 
+@app.get("/api/update")
+def update_status():
+    from cs2stats import updater
+    return jsonify(updater.status())
+
+
+@app.post("/api/update/check")
+def update_check():
+    from cs2stats import updater
+    return jsonify(updater.check())
+
+
+@app.post("/api/update/install")
+def update_install():
+    from cs2stats import updater
+    try:
+        return jsonify(updater.start_install())
+    except RuntimeError as e:
+        return jsonify(error=str(e)), 409
+
+
 @app.get("/api/lineups/shots/status")
 def lineups_shots_status():
     from cs2stats import lineshots
@@ -939,8 +960,8 @@ def lineups_shot(map_name, sid, kind):
     from cs2stats import lineshots
     if not map_name.replace("_", "").isalnum() or not sid.isalnum() or kind not in ("zoom", "wide"):
         abort(400)
-    p = lineshots.shot_path(map_name, sid, kind)
-    if not p.is_file():
+    p = lineshots.find_shot(map_name, sid, kind)
+    if not p:
         abort(404)
     return send_from_directory(p.parent, p.name, max_age=0)
 
@@ -993,6 +1014,8 @@ if __name__ == "__main__":
         utils_extra.start_background()        # alertas de precio (cada hora) y copia semanal de la base de datos
         from cs2stats import lineups
         lineups.start_background()            # demos de profesionales en demos\pro (cada 30 s)
+        from cs2stats import updater
+        updater.start_background()            # busca versión nueva al arrancar y cada 6 h (solo avisa)
         try:  # arranque con CS2: si está activado y el vigilante no corre, se pone en marcha
             from cs2stats import autostart
             if autostart.status()["enabled"] and not autostart.watcher_running():
