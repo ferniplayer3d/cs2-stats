@@ -330,7 +330,7 @@ def autostart_set():
 def utils_status():
     from cs2stats import utils_extra as u
     return jsonify({"notify": u.notifications_on(), "backups": u.list_backups(), "last_backup": db.get_setting("last_backup"),
-                    "backup_dir": str(u.BACKUP_DIR), "alerts": u.alerts(), "items": u.inventory_items()})
+                    "backup_dir": str(u.backup_dir() or ""), "db_path": str(config.DB_PATH), "alerts": u.alerts(), "items": u.inventory_items()})
 
 
 @app.post("/api/utils/notify")
@@ -347,9 +347,17 @@ def utils_notify():
 
 @app.post("/api/utils/backup")
 def utils_backup():
-    from cs2stats import utils_extra as u
-    r = u.make_backup()
-    return jsonify({"ok": True, "message": f"Copia guardada: {r['name']}", **r})
+    from cs2stats import saves, utils_extra as u
+    import sqlite3
+    import subprocess
+    try:
+        if u.backup_dir() is None:   # la primera vez se elige la carpeta (no hay ninguna por defecto)
+            if saves.choose_folder("backups", first=True) is None:
+                return jsonify({"ok": False, "cancelled": True, "message": "No se ha hecho la copia"})
+        r = u.make_backup()
+    except (OSError, ValueError, subprocess.SubprocessError, sqlite3.Error) as e:
+        return jsonify({"ok": False, "message": f"No se pudo hacer la copia: {e}"}), 500
+    return jsonify({"ok": True, "message": f"Copia guardada en {u.backup_dir()}: {r['name']}", **r})
 
 
 @app.get("/api/utils/backup/<name>")
@@ -607,10 +615,17 @@ def jugadores_vivo():
 
 @app.get("/api/status")
 def status():
+    if request.args.get("redetect"):
+        config.redetect()
+    det = config.cs2_detection()
     d = config.cs2_game_dir()
     cfg = d / "cfg" / config.GSI_CFG_NAME if d else None
+    ex = importer.excluded_ids()
     return jsonify({
         "cs2_dir": str(d) if d else None,
+        "cs2_how": det["how"],
+        "upload_dir": str(config.UPLOAD_DIR),
+        "excluded": {i: n for i, n in config.local_steam_accounts().items() if i in ex},
         "gsi_installed": bool(cfg and cfg.exists()),
         "gsi_last": gsi.live["last"],
         "accounts": importer.accounts(),
@@ -620,6 +635,24 @@ def status():
         "pending": len(importer.pending_demos()),
         "errors": db.q("SELECT path, message, at FROM imported_files WHERE status='error' ORDER BY at DESC"),
     })
+
+
+@app.post("/api/accounts/exclude")
+def accounts_exclude():
+    """Quitar una cuenta de la app (sus partidas nuevas se ignoran) o volver a añadirla."""
+    b = request.get_json(silent=True) or {}
+    sid, on = str(b.get("id") or ""), bool(b.get("exclude"))
+    if not sid.isdigit():
+        abort(400)
+    ex = importer.excluded_ids()
+    if on:
+        if sid in importer.accounts() and len(importer.accounts()) <= 1:
+            return jsonify(ok=False, message="Tiene que quedar al menos una cuenta"), 400
+        ex.add(sid)
+    else:
+        ex.discard(sid)
+    db.set_setting("excluded_steamids", ",".join(sorted(ex)))
+    return jsonify(ok=True)
 
 
 @app.post("/api/scan")

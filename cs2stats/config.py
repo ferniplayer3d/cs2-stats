@@ -37,40 +37,110 @@ CS2_APPID = "730"
 GSI_CFG_NAME = "gamestate_integration_cs2stats.cfg"
 
 
-def steam_path():
+# Steam y CS2 se buscan en cada PC (no se guarda ninguna ruta): primero donde lo apunta Steam en el registro
+# de Windows y, si no, en las carpetas típicas de cada disco. El resultado se recuerda un minuto para no
+# repetir la búsqueda en cada consulta.
+_STEAM_KEYS = ((winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+               (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+               (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"))
+_COMMON = (r"Program Files (x86)\Steam", r"Program Files\Steam", "Steam", "SteamLibrary", r"Games\Steam",
+           r"Games\SteamLibrary", r"Juegos\Steam", r"Juegos\SteamLibrary", "Steam Library")
+CS2_SUB = Path("steamapps") / "common" / "Counter-Strike Global Offensive" / "game" / "csgo"
+_cache = {}
+
+
+def _fixed_drives():
+    """Discos fijos del PC (C:, D:…), sin unidades de red ni lectores que tarden en responder."""
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
-            return Path(winreg.QueryValueEx(k, "SteamPath")[0])
-    except OSError:
-        p = Path(r"C:\Program Files (x86)\Steam")
-        return p if p.exists() else None
+        import ctypes
+        mask = ctypes.windll.kernel32.GetLogicalDrives()
+        out = []
+        for i in range(26):
+            if mask >> i & 1:
+                d = f"{chr(65 + i)}:\\"
+                if ctypes.windll.kernel32.GetDriveTypeW(d) == 3:   # DRIVE_FIXED
+                    out.append(Path(d))
+        return out
+    except (OSError, AttributeError):
+        return [Path("C:\\")]
+
+
+def _remember(key, fn):
+    import time
+    c = _cache.get(key)
+    if c and time.monotonic() - c[0] < 60 and (c[1] is None or c[1][0].exists()):
+        return c[1]
+    v = fn()
+    _cache[key] = (time.monotonic(), v)
+    return v
+
+
+def _find_steam():
+    for hive, key, val in _STEAM_KEYS:
+        try:
+            with winreg.OpenKey(hive, key) as k:
+                p = Path(winreg.QueryValueEx(k, val)[0])
+            if (p / "steam.exe").exists() or (p / "steamapps").exists():
+                return p, "registro de Steam"
+        except OSError:
+            pass
+    for drv in _fixed_drives():
+        for sub in _COMMON:
+            p = drv / sub
+            if (p / "steam.exe").exists():
+                return p, f"buscada en el disco {drv.drive}"
+    return None
+
+
+def steam_path():
+    r = _remember("steam", _find_steam)
+    return r[0] if r else None
 
 
 def _vdf_pairs(text):
     return re.findall(r'"([^"]*)"\s+"([^"]*)"', text)
 
 
+def _find_cs2():
+    found = _remember("steam", _find_steam)
+    libs = []
+    if found:
+        sp, how = found
+        libs.append((sp, how))
+        lf = sp / "steamapps" / "libraryfolders.vdf"
+        if lf.exists():
+            text = lf.read_text(encoding="utf-8", errors="ignore")
+            # Bloques por librería: path + apps (la que tiene CS2, primero)
+            for block in re.split(r'\n\s*"\d+"\s*\n\s*\{', text)[1:]:
+                m = re.search(r'"path"\s+"([^"]+)"', block)
+                if m:
+                    lib = (Path(m.group(1).replace("\\\\", "\\")), "bibliotecas de Steam")
+                    libs.insert(0, lib) if re.search(r'"%s"\s+"' % CS2_APPID, block) else libs.append(lib)
+    for lib, how in libs:
+        if (lib / CS2_SUB).exists():
+            return lib / CS2_SUB, how
+    # Sin Steam en el registro (otro usuario de Windows, Steam movido…): bibliotecas típicas de cada disco
+    for drv in _fixed_drives():
+        for sub in _COMMON:
+            if (drv / sub / CS2_SUB).exists():
+                return drv / sub / CS2_SUB, f"buscada en el disco {drv.drive}"
+    return None
+
+
 def cs2_game_dir():
     """Devuelve ...\\Counter-Strike Global Offensive\\game\\csgo o None."""
-    sp = steam_path()
-    if not sp:
-        return None
-    libs = [sp]
-    lf = sp / "steamapps" / "libraryfolders.vdf"
-    if lf.exists():
-        text = lf.read_text(encoding="utf-8", errors="ignore")
-        # Bloques por librería: path + apps
-        for block in re.split(r'\n\s*"\d+"\s*\n\s*\{', text)[1:]:
-            m = re.search(r'"path"\s+"([^"]+)"', block)
-            if m and re.search(r'"%s"\s+"' % CS2_APPID, block):
-                libs.insert(0, Path(m.group(1).replace("\\\\", "\\")))
-            elif m:
-                libs.append(Path(m.group(1).replace("\\\\", "\\")))
-    for lib in libs:
-        d = lib / "steamapps" / "common" / "Counter-Strike Global Offensive" / "game" / "csgo"
-        if d.exists():
-            return d
-    return None
+    r = _remember("cs2", _find_cs2)
+    return r[0] if r else None
+
+
+def cs2_detection():
+    """Cómo se ha encontrado la carpeta de CS2 (para Configuración). Vuelve a buscar si se pide."""
+    r = _remember("cs2", _find_cs2)
+    return {"dir": str(r[0]) if r else None, "how": r[1] if r else None}
+
+
+def redetect():
+    _cache.clear()
 
 
 def local_steam_accounts():

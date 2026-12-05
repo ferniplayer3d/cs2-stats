@@ -35,9 +35,10 @@ async function renderSavesPage(d) {
       <label class="switch"><input type="checkbox" id="saveAsk" ${d.ask ? "checked" : ""}> Preguntar dónde guardar cada archivo (ventana «Guardar como» de Windows)</label>
       <p class="aim-note">La primera vez que guardas cada tipo de archivo eliges su carpeta; después va directo ahí. Con esta opción, además, sale cada vez con la carpeta de abajo y un nombre ya puesto: puedes cambiar los dos o pulsar Guardar sin más. Desactivado, cada cosa va directa a su carpeta. En los clips se pregunta antes de crearlos (si cancelas, no se crean).</p></div>
     ${d.kinds.map(k => `<div class="item save-dir"><b>${esc(k.label)}</b>
-      <code title="${esc(k.dir)}">${esc(k.dir)}</code>
-      <div class="save-btns"><button class="btn sm" data-pick="${k.id}">Cambiar…</button><button class="btn ghost sm" data-open="${k.id}">Abrir</button>
-        ${k.custom ? `<button class="btn ghost sm" data-reset="${k.id}" title="${esc(k.default)}">Por defecto</button>` : `<small class="muted">sin elegir: se pregunta la primera vez que guardes</small>`}</div></div>`).join("")}`;
+      ${k.custom ? `<code title="${esc(k.dir)}">${esc(k.dir)}</code>` : `<code class="muted">Sin elegir</code>`}
+      <div class="save-btns"><button class="btn sm" data-pick="${k.id}">${k.custom ? "Cambiar…" : "Elegir…"}</button>
+        ${k.custom ? `<button class="btn ghost sm" data-open="${k.id}">Abrir</button><button class="btn ghost sm" data-reset="${k.id}">Quitar</button>`
+          : `<small class="muted">${k.id === "backups" ? "sin carpeta no se hacen copias automáticas" : "se pregunta la primera vez que guardes"}</small>`}</div></div>`).join("")}`;
   $("#saveAsk").onchange = async e => { renderSavesPage(await post("/api/saves/ask", { on: e.target.checked })); toast(e.target.checked ? "Se preguntará dónde guardar cada archivo" : "Cada cosa irá directa a su carpeta"); };
   el.querySelectorAll("[data-pick]").forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = "Elige la carpeta en Windows…";
@@ -45,7 +46,7 @@ async function renderSavesPage(d) {
     catch { toast("No se pudo abrir el selector de carpetas"); renderSavesPage(); }
   });
   el.querySelectorAll("[data-open]").forEach(b => b.onclick = () => post("/api/saves/folder/open", { kind: b.dataset.open }));
-  el.querySelectorAll("[data-reset]").forEach(b => b.onclick = async () => { const r = await post("/api/saves/folder/reset", { kind: b.dataset.reset }); toast("Carpeta por defecto: " + r.dir, 4000); renderSavesPage(r.info); });
+  el.querySelectorAll("[data-reset]").forEach(b => b.onclick = async () => { const r = await post("/api/saves/folder/reset", { kind: b.dataset.reset }); toast("Carpeta quitada: se preguntará la próxima vez que se guarde", 4000); renderSavesPage(r.info); });
 }
 
 // «Guardar como» de Windows antes de guardar algo (si está activado en Configuración → Archivos guardados).
@@ -1106,15 +1107,21 @@ async function openSettings() {
         <p class="aim-note">Pone GANADO, GASTADO y TOTAL a 0 y empieza a contar de nuevo. No borra ninguna partida.</p>
       </div>${E}
       ${P("juego")}
-      <div class="item"><b>Carpeta de CS2</b><code>${esc(s.cs2_dir || "No encontrada")}</code></div>
+      <div class="item"><b>Carpeta de CS2</b><code>${esc(s.cs2_dir || "No encontrada")}</code>
+        <p class="aim-note">${s.cs2_dir ? `Detectada automáticamente (${esc(s.cs2_how || "Steam")}). No se guarda: se busca en cada PC cada vez que arranca la app.` : "No la he encontrado: abre Steam una vez o comprueba que CS2 está instalado y pulsa «Buscar de nuevo»."}</p>
+        <div style="margin-top:6px"><button class="btn sm" id="btnRedetect">Buscar de nuevo</button></div></div>
       <div class="item"><b>Game State Integration (estadísticas en vivo)</b>${s.gsi_installed ? "Instalado ✓ — si CS2 estaba abierto al instalarlo, reinícialo." : "No instalado"}
         <div style="margin-top:6px"><button class="btn" id="btnGsi">${s.gsi_installed ? "Reinstalar" : "Instalar"} GSI</button></div>
         <div style="color:var(--muted);font-size:calc(12px * var(--fs));margin-top:4px">Última señal del juego: ${s.gsi_last ? date(s.gsi_last) : "nunca"}</div></div>${E}
       ${P("cuenta")}
-      <div class="item"><b>Tus cuentas (detectadas en este PC)</b>${Object.entries(s.accounts).map(([id, n]) => `${esc(n)} <code>${id}</code>`).join("<br>") || "—"}</div>${E}
+      <div class="item"><b>Tus cuentas (detectadas en este PC)</b>
+        ${Object.entries(s.accounts).map(([id, n]) => `<div class="acc-row">${esc(n)} <code>${id}</code>${Object.keys(s.accounts).length > 1 ? ` <button class="btn ghost sm" data-acc-ex="${id}" data-acc-n="${esc(n)}">Quitar de la app</button>` : ""}</div>`).join("") || "—"}
+        ${Object.keys(s.excluded || {}).length ? `<div class="acc-ex"><small class="muted">Quitadas (sus partidas nuevas no se cuentan):</small>${Object.entries(s.excluded).map(([id, n]) => `<div class="acc-row muted">${esc(n)} <code>${id}</code> <button class="btn ghost sm" data-acc-in="${id}">Volver a añadir</button></div>`).join("")}</div>` : ""}
+        <p class="aim-note">Salen todas las cuentas que han iniciado sesión en Steam en este PC. Si alguna no es tuya (o no la quieres en tus estadísticas), quítala: se ignoran sus partidas nuevas en vivo y en las demos. Las que ya estaban importadas no se borran.</p></div>${E}
       ${P("guardado")}<div id="savesPage"><div class="item muted">Cargando…</div></div>${E}
       ${P("carpetas")}
-      <div class="item"><b>Carpetas donde busco demos (cada 10 minutos)</b>${s.demo_folders.map(f => `<code>${esc(f)}</code>`).join("<br>")}</div>
+      <div class="item"><b>Carpetas donde busco demos (cada 10 minutos)</b>${s.demo_folders.map(f => `<code>${esc(f)}</code> <small class="muted">${f === s.upload_dir ? "carpeta de la app (demos importadas y descargadas)" : "de tu CS2, detectada automáticamente"}</small>`).join("<br>")}
+        <p class="aim-note">Se buscan solas en cada PC a partir de la carpeta de CS2: no hace falta configurarlas.</p></div>
       ${s.errors.length ? `<div class="item"><b>Demos con error (${s.errors.length})</b>${s.errors.map(e => `<div class="err">${esc(e.path.split(/[\\/]/).pop())}: ${esc(e.message)}</div>`).join("")}
         <div style="margin-top:6px"><button class="btn" id="btnRetry">Reintentar</button></div></div>` : `<div class="item"><b>Demos con error</b>Ninguna ✓</div>`}
       ${E}
@@ -1128,6 +1135,12 @@ async function openSettings() {
   $("#tiltOn").onchange = async e => { await tiltSave({ enabled: e.target.checked }); toast(e.target.checked ? "Aviso de descanso activado" : "Aviso de descanso desactivado"); openSettings(); };
   $("#tiltLosses").onchange = e => tiltSave({ losses: +e.target.value });
   $("#tiltDrop").onchange = e => tiltSave({ drop: +e.target.value });
+  $("#btnRedetect").onclick = async () => { const r = await api("/api/status?redetect=1"); toast(r.cs2_dir ? "CS2 encontrado en " + r.cs2_dir : "No he encontrado CS2", 5000); openSettings(); };
+  document.querySelectorAll("[data-acc-ex]").forEach(b => b.onclick = async () => {
+    if (!confirm(`¿Quitar la cuenta ${b.dataset.accN} de la app? Sus partidas nuevas dejarán de contarse (las ya importadas no se borran). Puedes volver a añadirla aquí mismo.`)) return;
+    const r = await post("/api/accounts/exclude", { id: b.dataset.accEx, exclude: true }); toast(r.ok ? "Cuenta quitada" : r.message, 4000); openSettings(); });
+  document.querySelectorAll("[data-acc-in]").forEach(b => b.onclick = async () => {
+    await post("/api/accounts/exclude", { id: b.dataset.accIn, exclude: false }); toast("Cuenta añadida de nuevo", 4000); openSettings(); });
   $("#btnGsi").onclick = async () => { const r = await api("/api/install-gsi", { method: "POST" }); toast(r.message, 6000); openSettings(); };
   const rt = $("#btnRetry"); if (rt) rt.onclick = async () => { await api("/api/retry", { method: "POST" }); toast("Reintentando…"); $("#settings").close(); };
   const post = (u, b) => fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }).then(r => r.json());
@@ -1391,9 +1404,10 @@ async function loadUtils() {
         <p class="aim-note">Sale en la esquina de Windows aunque no tengas la ventana abierta (la app tiene que estar funcionando: en la bandeja o con iniciar.bat).</p>
       </div>
       <div class="util"><h3 class="sess-h">Copias de seguridad <small>${u.last_backup ? "última: " + date(u.last_backup) : "ninguna todavía"}</small></h3>
+        <div class="bk-dir">${u.backup_dir ? `Carpeta: <code>${esc(u.backup_dir)}</code> <button class="btn ghost sm" id="uBackupDir">Cambiar…</button>` : `<span class="muted">Aún no has elegido carpeta: sin ella no se hacen copias automáticas.</span> <button class="btn sm" id="uBackupDir">Elegir carpeta…</button>`}</div>
         <button class="btn primary" id="uBackup">Hacer copia ahora</button>
         <div class="backup-list">${u.backups.length ? u.backups.map(b => `<div class="bk"><span>${date(b.at)}${b.auto ? ' <small class="muted">auto</small>' : ""}</span><span class="muted">${kb(b.size)}</span><a href="/api/utils/backup/${encodeURIComponent(b.name)}" download>Descargar</a></div>`).join("") : `<div class="muted">Aún no hay copias.</div>`}</div>
-        <p class="aim-note">Se hace una sola cada semana y se guardan las 10 últimas en <code>${esc(u.backup_dir)}</code>. Para restaurar una, cierra la app y cámbiala por <code>data\\cs2stats.db</code>.</p>
+        <p class="aim-note">Con carpeta elegida se hace una copia automática cada semana y se guardan las 10 últimas. Para restaurar una, cierra la app y cámbiala por <code>${esc(u.db_path)}</code>.</p>
       </div>
     </div>
     <div class="util"><h3 class="sess-h">Alertas de precio <small>se revisan cada hora con los precios de CSFloat</small></h3>
@@ -1412,7 +1426,13 @@ async function loadUtils() {
     </div>`;
   $("#uNotify").onchange = e => post("/api/utils/notify", { enabled: e.target.checked });
   $("#uTest").onclick = async () => { const r = await post("/api/utils/notify", { test: true }); toast(r.message, 4000); };
-  $("#uBackup").onclick = async () => { $("#uBackup").disabled = true; const r = await post("/api/utils/backup"); toast(r.message, 5000); loadUtils(); };
+  $("#uBackup").onclick = async () => {
+    $("#uBackup").disabled = true;
+    if (!u.backup_dir) toast("Elige en la ventana de Windows la carpeta de las copias…", 60000);
+    const r = await post("/api/utils/backup"); toast(r.message, 5000); loadUtils(); };
+  $("#uBackupDir").onclick = async () => {
+    $("#uBackupDir").disabled = true; toast("Elige la carpeta en la ventana de Windows…", 60000);
+    const r = await post("/api/saves/folder/choose", { kind: "backups" }); toast(r.ok ? "Las copias se guardarán en " + r.dir : "No se ha cambiado la carpeta", 5000); loadUtils(); };
   const it = $("#aItem");
   if (it) {
     const fill = () => { const p = +it.selectedOptions[0].dataset.p; $("#aPrice").value = (p * ($("#aCond").value === "above" ? 1.1 : 0.9)).toFixed(2); };

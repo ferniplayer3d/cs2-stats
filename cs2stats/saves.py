@@ -27,6 +27,9 @@ KINDS = {
     "clips2d": {"label": "Clips 2D", "setting": "clips_dir", "what": "los clips 2D", "ext": VIDEO_EXT},
     "clips3d": {"label": "Clips 3D", "setting": "clips3d_dir", "what": "los clips 3D", "ext": VIDEO_EXT},
     "png": {"label": "Tarjetas PNG", "setting": "png_dir", "what": "las tarjetas PNG", "ext": (".png",)},
+    # Copias de la base de datos (utils_extra.py): sin carpeta elegida no se hacen copias automáticas
+    "backups": {"label": "Copias de seguridad", "setting": "backup_dir", "what": "las copias de seguridad",
+                "ext": (".db",)},
 }
 FILTER = {".mp4": "Vídeo MP4 (*.mp4)|*.mp4", ".webm": "Vídeo WebM (*.webm)|*.webm", ".mkv": "Vídeo MKV (*.mkv)|*.mkv",
           ".png": "Imagen PNG (*.png)|*.png"}
@@ -47,6 +50,8 @@ def default(kind):
         return _shell_folder("My Video", "Videos") / "CS2 FerniPlayer"
     if kind == "clips3d":
         return folder("clips2d")
+    if kind == "backups":
+        return _shell_folder("Personal", "Documents") / "CS2 STATS copias"
     return _shell_folder("My Pictures", "Pictures") / "CS2 FerniPlayer"
 
 
@@ -83,7 +88,8 @@ def set_ask(on):
 
 def info():
     return {"ask": ask_enabled(),
-            "kinds": [{"id": k, "label": v["label"], "dir": str(folder(k)), "default": str(default(k)),
+            # Sin elegir, la carpeta sale en blanco: cada usuario la decide la primera vez que guarda
+            "kinds": [{"id": k, "label": v["label"], "dir": str(folder(k)) if db.get_setting(v["setting"]) else "",
                        "custom": bool(db.get_setting(v["setting"]))} for k, v in KINDS.items()]}
 
 

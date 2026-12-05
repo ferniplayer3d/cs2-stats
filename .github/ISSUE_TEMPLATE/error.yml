@@ -1,0 +1,63 @@
+name: "🐞 Algo no funciona"
+description: Cuéntanos un fallo de CS2 STATS para poder arreglarlo
+title: "[Error] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ¡Gracias por avisar! Cuanto más concreto, antes se arregla.
+        **No pegues aquí datos privados:** ni tu clave de la Steam Web API, ni tu código de autenticación, ni códigos de partida, ni contraseñas. Este repositorio es público.
+  - type: input
+    id: version
+    attributes:
+      label: Versión de CS2 STATS
+      description: Sale en ⚙ Configuración (por ejemplo, 1.1.1)
+      placeholder: "1.1.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: seccion
+    attributes:
+      label: ¿Dónde pasa?
+      options:
+        - Estadísticas
+        - Datos en vivo (mientras juegas)
+        - Demos / descarga automática
+        - Extras
+        - Análisis
+        - Replay 2D
+        - Clips 2D
+        - Clips 3D (OBS)
+        - Lineups
+        - Minijuegos
+        - Noticias
+        - Instalación o actualización
+        - Otro
+    validations:
+      required: true
+  - type: textarea
+    id: que
+    attributes:
+      label: ¿Qué ha pasado?
+      description: Qué esperabas que pasara y qué ha pasado en su lugar
+    validations:
+      required: true
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Pasos para que vuelva a pasar
+      placeholder: |
+        1. Abro…
+        2. Pulso…
+        3. Sale…
+  - type: textarea
+    id: capturas
+    attributes:
+      label: Capturas o mensajes de error
+      description: Puedes arrastrar imágenes aquí. Tápales tu nombre o tu SteamID si no quieres que se vean.
+  - type: input
+    id: windows
+    attributes:
+      label: Windows y tarjeta gráfica (opcional)
+      placeholder: "Windows 11, NVIDIA RTX 3060"

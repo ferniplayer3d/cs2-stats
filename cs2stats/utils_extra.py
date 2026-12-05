@@ -11,7 +11,6 @@ from pathlib import Path
 from . import db
 from .config import DATA_DIR, DB_PATH
 
-BACKUP_DIR = DATA_DIR / "backups"
 BACKUP_KEEP = 10
 BACKUP_EVERY_DAYS = 7
 ALERT_EVERY_MIN = 60
@@ -39,10 +38,20 @@ def notify_async(title, body):
 
 
 # ---------------------------------------------------------------- Copias de seguridad
+# Van a la carpeta que elige cada usuario (Configuración → Archivos guardados, o la primera vez que pulsa
+# «Hacer copia ahora»). Sin carpeta elegida no hay carpeta por defecto ni copias automáticas.
+def backup_dir():
+    v = db.get_setting("backup_dir")
+    return Path(v) if v else None
+
+
 def make_backup(reason="manual"):
-    BACKUP_DIR.mkdir(exist_ok=True)
+    d = backup_dir()
+    if d is None:
+        raise ValueError("Primero elige la carpeta de las copias de seguridad")
+    d.mkdir(parents=True, exist_ok=True)
     name = f"cs2stats-{datetime.now():%Y%m%d-%H%M%S}-{reason}.db"
-    dest = BACKUP_DIR / name
+    dest = d / name
     src = sqlite3.connect(DB_PATH)
     try:
         out = sqlite3.connect(dest)
@@ -57,15 +66,20 @@ def make_backup(reason="manual"):
 
 
 def list_backups():
-    BACKUP_DIR.mkdir(exist_ok=True)
-    fs = sorted(BACKUP_DIR.glob("cs2stats-*.db"), key=lambda f: f.name, reverse=True)
+    d = backup_dir()
+    if d is None or not d.is_dir():
+        return []
+    fs = sorted(d.glob("cs2stats-*.db"), key=lambda f: f.name, reverse=True)
     return [{"name": f.name, "size": f.stat().st_size,
              "at": datetime.fromtimestamp(f.stat().st_mtime).isoformat(timespec="seconds"),
              "auto": "-auto" in f.name} for f in fs]
 
 
 def prune_backups(keep=BACKUP_KEEP):
-    for f in sorted(BACKUP_DIR.glob("cs2stats-*.db"), key=lambda f: f.name, reverse=True)[keep:]:
+    d = backup_dir()
+    if d is None:
+        return
+    for f in sorted(d.glob("cs2stats-*.db"), key=lambda f: f.name, reverse=True)[keep:]:
         try:
             f.unlink()
         except OSError:
@@ -73,8 +87,11 @@ def prune_backups(keep=BACKUP_KEEP):
 
 
 def backup_path(name):
-    p = (BACKUP_DIR / name).resolve()
-    if p.parent != BACKUP_DIR.resolve() or not p.name.startswith("cs2stats-") or p.suffix != ".db" or not p.exists():
+    d = backup_dir()
+    if d is None:
+        return None
+    p = (d / name).resolve()
+    if p.parent != d.resolve() or not p.name.startswith("cs2stats-") or p.suffix != ".db" or not p.exists():
         return None
     return p
 
@@ -82,6 +99,7 @@ def backup_path(name):
 # ---------------------------------------------------------------- Alertas de precio
 def inventory_items():
     """Objetos de tu último inventario con su precio actual (para elegir alertas)."""
+    from . import inventory  # noqa: F401  (crea su tabla si la app aún no la ha creado)
     s = db.q1("SELECT data FROM inventory_snapshots ORDER BY at DESC LIMIT 1")
     if not s:
         return []
@@ -145,7 +163,7 @@ def start_background():
             try:
                 last = db.get_setting("last_backup")
                 age = (datetime.now() - datetime.fromisoformat(last)).days if last else 999
-                if age >= BACKUP_EVERY_DAYS:
+                if age >= BACKUP_EVERY_DAYS and backup_dir() is not None:
                     make_backup("auto")
             except Exception:
                 traceback.print_exc()

@@ -1,4 +1,4 @@
-# CS2 STATS 1.1.1
+# CS2 STATS 1.1.2
 
 App de escritorio para Windows con tus estadísticas de Counter-Strike 2 calculadas **en tu propio PC**:
 datos en vivo mientras juegas, análisis de demos, repetición 2D, clips de vídeo, lineups, historial de
@@ -10,7 +10,7 @@ se borran al actualizar ni al desinstalar.
 ---
 
 ## Instalar y actualizar
-- **Primera vez:** descarga `CS2-STATS-instalador-1.1.1.exe` (en «Assets», más abajo) y ejecútalo.
+- **Primera vez:** descarga `CS2-STATS-instalador-1.1.2.exe` (en «Assets», más abajo) y ejecútalo.
   Ya trae la última versión y todo lo necesario: no hace falta instalar Python ni nada más.
 - **Si ya la tienes:** la app avisa sola de la versión nueva. Pulsa «Actualizar ahora»: descarga la
   actualización, comprueba su firma digital y se reinicia con la versión nueva.
@@ -20,11 +20,11 @@ se borran al actualizar ni al desinstalar.
 ## Feedback
 ¿Algo falla, tienes una idea o quieres decir qué te parece? Rellena un formulario (necesitas una cuenta
 de GitHub, es gratis):
-- 🐞 **[Algo no funciona](https://github.com/ferniplayer3d/cs2-stats-actualizaciones/issues/new?template=error.yml)**
-- 💡 **[Sugerencia o idea](https://github.com/ferniplayer3d/cs2-stats-actualizaciones/issues/new?template=sugerencia.yml)**
-- 💬 **[Opinión general](https://github.com/ferniplayer3d/cs2-stats-actualizaciones/issues/new?template=opinion.yml)**
+- 🐞 **[Algo no funciona](https://github.com/ferniplayer3d/cs2-stats/issues/new?template=error.yml)**
+- 💡 **[Sugerencia o idea](https://github.com/ferniplayer3d/cs2-stats/issues/new?template=sugerencia.yml)**
+- 💬 **[Opinión general](https://github.com/ferniplayer3d/cs2-stats/issues/new?template=opinion.yml)**
 
-También puedes ver lo que han propuesto otros en [Issues](https://github.com/ferniplayer3d/cs2-stats-actualizaciones/issues).
+También puedes ver lo que han propuesto otros en [Issues](https://github.com/ferniplayer3d/cs2-stats/issues).
 Lo que escribas es público: no pegues tu clave de la Steam Web API, tu código de autenticación ni contraseñas.
 
 ## Seguridad (VAC)
@@ -33,6 +33,19 @@ tu contraseña de Steam. Usa solo lo que Valve ofrece para esto: Game State Inte
 configuración oficial), las demos de tus partidas y las APIs públicas de Steam.
 
 ---
+
+## Novedades de la 1.1.2
+- **Todo en un solo sitio:** el código, las versiones y el feedback están ahora en
+  [ferniplayer3d/cs2-stats](https://github.com/ferniplayer3d/cs2-stats). Las actualizaciones se buscan en
+  su pestaña Releases.
+- **Carpeta de CS2:** se encuentra sola en cada PC, aunque Steam no esté en la carpeta de siempre (busca
+  también en las bibliotecas de Steam de todos los discos). En ⚙ Configuración se ve cómo la ha encontrado
+  y hay un botón «Buscar de nuevo».
+- **Cuentas:** si en el PC hay varias cuentas de Steam, puedes quitar de la app las que no sean tuyas (y
+  volver a añadirlas).
+- **Copias de seguridad:** ya no hay carpeta por defecto. La eliges tú la primera vez que haces una copia
+  (o en ⚙ Configuración → Archivos guardados); sin carpeta no se hacen copias automáticas.
+- **Archivos guardados:** las carpetas empiezan en blanco («Sin elegir») hasta que las eliges.
 
 ## Novedades de la 1.1.1
 - **Carpetas de guardado:** la primera vez que guardas un clip 2D, un clip 3D o una tarjeta PNG eliges su

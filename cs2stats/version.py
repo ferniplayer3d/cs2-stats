@@ -5,12 +5,14 @@ Al publicar una actualización (tools\\publicar_actualizacion.py):
 - sube RUNTIME solo si cambian Python, sus librerías (.venv) o la ventana (src-tauri): entonces no
   basta con cambiar el código y la app ofrece el instalador completo.
 """
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 RUNTIME = 1
 
-# Repositorio público de GitHub donde se publican las actualizaciones (solo las actualizaciones: ni el
-# código fuente ni datos). Formato "usuario/repositorio". Vacío = la app no busca actualizaciones.
-REPO = "ferniplayer3d/cs2-stats-actualizaciones"
+# Repositorio público de GitHub de la app: el código y, en su pestaña Releases, cada versión (actualización
+# firmada e instalador). Formato "usuario/repositorio". Vacío = la app no busca actualizaciones.
+# Hasta la 1.1.1 las versiones salían de ferniplayer3d/cs2-stats-actualizaciones: la 1.1.2 se publica en
+# los dos para que las apps antiguas den el salto a este.
+REPO = "ferniplayer3d/cs2-stats"
 
 # Clave pública con la que se comprueba la firma de cada actualización. La privada está solo en el PC
 # del autor (data\firma_actualizaciones.key, fuera de Git): sin ella nadie puede publicar una

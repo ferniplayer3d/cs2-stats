@@ -1,0 +1,25 @@
+name: "💬 Opinión general"
+description: Dinos qué te parece la app, qué te gusta y qué no
+title: "[Opinión] "
+labels: ["feedback"]
+body:
+  - type: dropdown
+    id: nota
+    attributes:
+      label: ¿Qué nota le das a CS2 STATS?
+      options:
+        - "5 ★★★★★"
+        - "4 ★★★★"
+        - "3 ★★★"
+        - "2 ★★"
+        - "1 ★"
+    validations:
+      required: true
+  - type: textarea
+    id: gusta
+    attributes:
+      label: Lo que más te gusta
+  - type: textarea
+    id: mejorar
+    attributes:
+      label: Lo que mejorarías

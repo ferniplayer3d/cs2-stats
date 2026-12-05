@@ -1,0 +1,25 @@
+name: "💡 Sugerencia o idea"
+description: Propón una función nueva o una mejora para CS2 STATS
+title: "[Idea] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: ¿Qué te gustaría?
+      description: Describe la función o la mejora
+    validations:
+      required: true
+  - type: textarea
+    id: para
+    attributes:
+      label: ¿Para qué te serviría?
+      description: Qué problema te resuelve o qué podrías hacer con ella
+  - type: dropdown
+    id: importancia
+    attributes:
+      label: ¿Cuánto la echas en falta?
+      options:
+        - Estaría bien
+        - La usaría mucho
+        - Es imprescindible para mí
