@@ -224,16 +224,32 @@ function skyEnv() {
     side: THREE.BackSide, depthWrite: false,
     uniforms: { sun: { value: SUN } },
     vertexShader: "varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    // Con nubes y un horizonte con contraste: el metal pulido refleja lo que tiene alrededor y con un cielo
+    // liso quedaba plano, como plástico de color.
     fragmentShader: `varying vec3 d; uniform vec3 sun;
+      float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+      float fbm(vec2 p) { float a = 0.5, r = 0.0; for (int i = 0; i < 5; i++) { r += a * n(p); p *= 2.03; a *= 0.5; } return r; }
       void main() {
         vec3 v = normalize(d);
         float y = v.y, s = max(dot(v, sun), 0.0);
-        vec3 zen = vec3(0.05, 0.18, 0.58), hor = vec3(0.38, 0.58, 0.88);
+        vec3 zen = vec3(0.03, 0.14, 0.55), hor = vec3(0.34, 0.56, 0.90);
         vec3 sky = mix(hor, zen, pow(max(y, 0.0), 0.35));
+        // nubes: ruido proyectado sobre un techo plano, más finas hacia el horizonte
+        vec2 cp = v.xz / max(y + 0.08, 0.02) * 1.6;
+        float cl = smoothstep(0.52, 0.78, fbm(cp + 3.7)) * smoothstep(0.0, 0.25, y);
+        sky = mix(sky, vec3(1.05, 1.03, 1.0) * (0.85 + 0.4 * s), cl * 0.85);
         sky += vec3(1.0, 0.85, 0.6) * (pow(s, 8.0) * 0.35 + pow(s, 64.0) * 0.9);     // halo alrededor del sol
         sky += vec3(1.0, 0.95, 0.85) * smoothstep(0.9993, 0.9997, s) * 50.0;        // disco del sol
-        vec3 ground = mix(vec3(0.42, 0.38, 0.33), vec3(0.24, 0.22, 0.19), pow(min(-y * 3.0, 1.0), 0.6));
-        vec3 c = y >= 0.0 ? sky : mix(hor * 0.8, ground, smoothstep(0.0, 0.06, -y));
+        // horizonte: una franja de lomas y edificios en sombra (da el contraste oscuro de los reflejos)
+        float az = atan(v.z, v.x);
+        float ridge = 0.012 + 0.03 * fbm(vec2(az * 2.5, 1.3));
+        vec3 hill = mix(vec3(0.10, 0.11, 0.10), vec3(0.20, 0.19, 0.16), fbm(vec2(az * 9.0, y * 30.0)));
+        if (y >= 0.0 && y < ridge) sky = mix(hill, sky, smoothstep(ridge - 0.006, ridge, y));
+        vec3 ground = mix(vec3(0.46, 0.40, 0.32), vec3(0.20, 0.18, 0.15), pow(min(-y * 3.0, 1.0), 0.6));
+        ground *= 0.8 + 0.4 * fbm(v.xz / max(-y, 0.02) * 2.0);
+        vec3 c = y >= 0.0 ? sky : mix(hill, ground, smoothstep(0.0, 0.05, -y));
         gl_FragColor = vec4(c, 1.0);
       }`,
   });
@@ -249,7 +265,7 @@ function applyEnv() {
   const tex = S.envs[sky ? "sky" : "studio"];
   S.scene.environment = tex;
   S.scene.background = sky && st.bg !== false ? tex : null;
-  S.renderer.toneMappingExposure = sky ? .9 : 1.05;
+  S.renderer.toneMappingExposure = sky ? .95 : 1.05;
   if (sky) {
     S.keyDir = SUN.clone().multiplyScalar(40); S.key.color.set(0xfff1dc); S.key.intensity = 2.2;
     S.rim.intensity = 0;
@@ -272,7 +288,7 @@ function followCamera() {
 function initScene(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = THREE.NeutralToneMapping;   // ACES apaga y desvía los colores vivos; CS2 los deja intensos
   renderer.toneMappingExposure = 1.05;
   const scene = new THREE.Scene();
   const pmrem = new THREE.PMREMGenerator(renderer);
@@ -560,6 +576,23 @@ function pairGloves(root) {
   root.traverse(o => { if (o.isSkinnedMesh) o.frustumCulled = false; });   // su caja no sigue a los huesos
 }
 
+// Aspecto como en CS2: colores algo más saturados y el metal más pulido (refleja con más nitidez)
+const LOOK = { sat: 1.22, metalGloss: .78 };
+function skinLook(mat) {
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uSat = { value: LOOK.sat };
+    sh.uniforms.uMetalGloss = { value: LOOK.metalGloss };
+    sh.fragmentShader = sh.fragmentShader
+      .replace("void main() {", "uniform float uSat, uMetalGloss;\nvoid main() {")
+      .replace("#include <map_fragment>", `#include <map_fragment>
+        { float l = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          diffuseColor.rgb = max(mix(vec3(l), diffuseColor.rgb, uSat), 0.0); }`)
+      .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
+        roughnessFactor *= mix(1.0, uMetalGloss, metalnessFactor);`);
+  };
+  mat.customProgramCacheKey = () => "cs2look";
+}
+
 async function loadModel(m) {
   const gltf = await new GLTFLoader().loadAsync(FILE(m.model));
   const root = gltf.scene;
@@ -567,7 +600,8 @@ async function loadModel(m) {
   // Copia propia porque la caché la comparte el compositor, que pone el modo de cada sampler.
   const rep = tx => { if (!tx) return null; tx = tx.clone(); tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.needsUpdate = true; return tx; };
   const [normal, ao] = (await Promise.all([m.final.g_tNormal ? loadTex(m.final.g_tNormal, false) : null, m.final.g_tAmbientOcclusion ? loadTex(m.final.g_tAmbientOcclusion, false) : null])).map(rep);
-  const fin = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 1, envMapIntensity: 1 });
+  const fin = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 1, envMapIntensity: 1.25 });
+  skinLook(fin);
   if (normal) { fin.normalMap = normal; fin.normalScale = new THREE.Vector2(1, -1); }
   if (ao) { fin.aoMap = ao; fin.aoMapIntensity = 1; }
   const other = new THREE.MeshStandardMaterial({ color: 0x222226, roughness: .6, metalness: .2 });
