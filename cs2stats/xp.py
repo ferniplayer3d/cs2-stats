@@ -7,10 +7,16 @@ Los valores de cada acción están ajustados para que un prestigio (del nivel 1 
 60 partidas: una partida media da unas 25.000 XP (una baja = 700). Los primeros niveles salen en un tercio de
 partida y los últimos en unas 2.
 Las partidas sin demo (csstats) no traen MVPs, KAST ni utilidad, así que dan menos XP: solo cuenta lo que se sabe.
+
+La XP de cada partida se apunta la primera vez que se cuenta (tabla xp_ledger) y ya no cambia: así el nivel
+solo sube al jugar. Antes se recalculaba todo cada vez y subía solo al importar historial viejo (p. ej. partidas
+de FACEIT de 2023), al completar partidas con datos nuevos (MVPs, duelos de FACEIT) o al recalcular retos
+de semanas pasadas. Una partida nueva solo da XP si se jugó desde que empezó el registro (con unos días de
+margen para demos que llegan tarde); el historial que se importe después se ve, pero con 0 XP.
 """
 import json
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from . import db
 
@@ -91,6 +97,21 @@ def match_xp(m, clutch_vs=()):
 
 _cache = {}
 _lock = threading.Lock()
+_run = threading.Lock()   # un cálculo cada vez: la app pide /api/status y /api/xp a la vez y los dos escriben el registro
+GRACE_DAYS = 3        # partidas jugadas hasta 3 días antes del registro (demos que se descargan tarde) sí cuentan
+
+db.ex("""CREATE TABLE IF NOT EXISTS xp_ledger (match_id INTEGER PRIMARY KEY, xp INTEGER NOT NULL,
+         parts TEXT, at TEXT)""")
+
+
+def _since_key():
+    return f"xp_desde:{db.active_account() or ''}"
+
+
+def _since():
+    """Desde cuándo cuenta el registro de esta cuenta (se fija la primera vez que hay partidas)."""
+    v = db.get_setting(_since_key())
+    return datetime.fromisoformat(v) if v else None
 
 
 # Reinicio del progreso (Configuración → Niveles): no se borra nada, solo se cuenta desde la última partida
@@ -122,9 +143,16 @@ def reset(undo=False):
 
 
 def compute():
+    with _run:
+        return _compute()
+
+
+def _compute():
     rs = reset_info() or {}
     after = int(rs.get("after_id") or 0)
-    sig = (db.active_account(), after) + tuple(db.q1("SELECT count(*) n, max(id) i, sum(kills) k, sum(my_score) s FROM matches WHERE status='finished'").values())
+    sig = (db.active_account(), after) + tuple(db.q1("SELECT count(*) n, max(id) i, sum(kills) k, sum(my_score) s, sum(assists) a, sum(mvps) v, "
+                                                     "sum(kast_rounds) t, sum(opening_kills) o, sum(enemies_flashed) f, sum(utility_damage) u, "
+                                                     "sum(k3 + k4 + k5) m, sum(hs_kills) h FROM matches WHERE status='finished'").values())
     with _lock:
         if _cache.get("sig") == sig:
             return _cache["res"]
@@ -139,20 +167,71 @@ def compute():
                 clutches.setdefault(c["match_id"], []).append(c["vs"])
     except Exception as e:
         print("[xp] clutches:", e)
-    # Retos semanales cumplidos (cs2stats/retos.py): su XP va a la partida en la que se cumplió cada uno
+    # Lo ya apuntado no se recalcula. La primera vez se apunta todo lo que hay (el nivel de siempre).
+    led = {r["match_id"]: r for r in db.q_all("SELECT match_id, xp, parts FROM xp_ledger")}
+    since = _since()
+    if since is None and ms:
+        since = datetime.now()
+        db.set_setting(_since_key(), since.isoformat(timespec="seconds"))
+        first = True
+    else:
+        first = False
+    cut = (since - timedelta(days=GRACE_DAYS)) if since else None
+
+    def played(m):
+        try:
+            return datetime.fromisoformat(str(m["played_at"]))
+        except (TypeError, ValueError):
+            return None
+
+    def counts(m):
+        if m["id"] in led:
+            return led[m["id"]]["xp"] > 0
+        if first:
+            return True
+        p = played(m)
+        return p is not None and p >= cut
+
+    # Mientras una partida es reciente su XP se puede completar (la demo llega después de los datos GSI
+    # y trae MVPs, KAST, utilidad...). Pasados esos días queda fija.
+    fresh = datetime.now() - timedelta(days=GRACE_DAYS)
+
+    def frozen(m):
+        if m["id"] not in led:
+            return False
+        p = played(m)
+        return led[m["id"]]["xp"] == 0 or p is None or p < fresh
+    # Retos semanales cumplidos (cs2stats/retos.py): su XP va a la partida en la que se cumplió cada uno.
+    # Solo con partidas que dan XP, para que importar historial no complete retos de semanas pasadas.
     try:
         from . import retos
-        bonus = retos.week_bonus(ms)
+        bonus = retos.week_bonus([m for m in ms if counts(m)])
     except Exception as e:
         print("[xp] retos:", e)
         bonus = {}
+    now = datetime.now().isoformat(timespec="seconds")
     total, recent, by_src, timeline = 0, [], {}, []
     for m in ms:
         before = place(total)
-        gain, parts = match_xp(m, clutches.get(m["id"], ()))
-        if bonus.get(m["id"]):
-            parts["retos"] = bonus[m["id"]]
-            gain += bonus[m["id"]]
+        if frozen(m):
+            gain = led[m["id"]]["xp"]
+            try:
+                parts = json.loads(led[m["id"]]["parts"] or "{}")
+            except ValueError:
+                parts = {}
+        else:
+            if counts(m):
+                gain, parts = match_xp(m, clutches.get(m["id"], ()))
+                if bonus.get(m["id"]):
+                    parts["retos"] = bonus[m["id"]]
+                    gain += bonus[m["id"]]
+            else:
+                gain, parts = 0, {}
+            if m["id"] not in led:
+                db.ex("INSERT OR IGNORE INTO xp_ledger (match_id, xp, parts, at) VALUES (?, ?, ?, ?)",
+                      (m["id"], gain, json.dumps(parts), now))
+            elif led[m["id"]]["xp"] != gain:     # reciente: se completa con lo que traiga su demo
+                db.ex("UPDATE xp_ledger SET xp=?, parts=?, at=? WHERE match_id=?", (gain, json.dumps(parts), now, m["id"]))
         total += gain
         after = place(total)
         for k, v in parts.items():
