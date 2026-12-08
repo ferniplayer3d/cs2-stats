@@ -1883,6 +1883,8 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .v3-chip:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
 .v3-chip:disabled { opacity: .35; cursor: default; }
 .v3-tools .btn { padding: 6px 10px; }
+.v3-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted, #aaa); cursor: pointer; }
+.v3-check:has(input:disabled) { opacity: .5; cursor: default; }
 .v3-stage { position: sticky; top: 12px; height: clamp(420px, calc(100vh - 150px), 760px); padding: 0; overflow: hidden;
   background: radial-gradient(ellipse at 50% 40%, rgb(var(--acc-rgb) / .16), transparent 65%), var(--surface); }
 .v3-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }

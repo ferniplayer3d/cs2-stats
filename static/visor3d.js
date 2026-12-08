@@ -215,14 +215,57 @@ function studioEnv() {
   return scene;
 }
 
+// Cielo azul despejado con sol (HDR: el disco del sol vale ~50 para que dé un brillo fuerte en el metal) y un
+// suelo claro y cálido, como un exterior a mediodía. Hecho a mano en un shader: no hace falta descargar nada.
+const SUN = new THREE.Vector3(.5, .55, .67).normalize();
+function skyEnv() {
+  const scene = new THREE.Scene();
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    uniforms: { sun: { value: SUN } },
+    vertexShader: "varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: `varying vec3 d; uniform vec3 sun;
+      void main() {
+        vec3 v = normalize(d);
+        float y = v.y, s = max(dot(v, sun), 0.0);
+        vec3 zen = vec3(0.05, 0.18, 0.58), hor = vec3(0.38, 0.58, 0.88);
+        vec3 sky = mix(hor, zen, pow(max(y, 0.0), 0.35));
+        sky += vec3(1.0, 0.85, 0.6) * (pow(s, 8.0) * 0.35 + pow(s, 64.0) * 0.9);     // halo alrededor del sol
+        sky += vec3(1.0, 0.95, 0.85) * smoothstep(0.9993, 0.9997, s) * 50.0;        // disco del sol
+        vec3 ground = mix(vec3(0.42, 0.38, 0.33), vec3(0.24, 0.22, 0.19), pow(min(-y * 3.0, 1.0), 0.6));
+        vec3 c = y >= 0.0 ? sky : mix(hor * 0.8, ground, smoothstep(0.0, 0.06, -y));
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+  });
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 96, 48), mat));
+  return scene;
+}
+
+// Entorno de los reflejos (y fondo opcional): «sky» o «studio»
+function applyEnv() {
+  if (!S) return;
+  const sky = (st.env || "sky") === "sky";
+  if (!S.envs[sky ? "sky" : "studio"]) S.envs[sky ? "sky" : "studio"] = S.pmrem.fromScene(sky ? skyEnv() : studioEnv(), sky ? 0 : .04).texture;
+  const tex = S.envs[sky ? "sky" : "studio"];
+  S.scene.environment = tex;
+  S.scene.background = sky && st.bg !== false ? tex : null;
+  S.renderer.toneMappingExposure = sky ? .9 : 1.05;
+  if (sky) {
+    S.key.position.copy(SUN).multiplyScalar(40); S.key.color.set(0xfff1dc); S.key.intensity = 2.2;
+    S.rim.intensity = 0;
+  } else {
+    S.key.position.set(20, 30, 25); S.key.color.set(0xffffff); S.key.intensity = 1.6;
+    S.rim.intensity = .7;
+  }
+}
+
 function initScene(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   const scene = new THREE.Scene();
-  const pm = new THREE.PMREMGenerator(renderer);
-  scene.environment = pm.fromScene(studioEnv(), .04).texture;
+  const pmrem = new THREE.PMREMGenerator(renderer);
   const camera = new THREE.PerspectiveCamera(30, 1, .1, 1000);
   camera.position.set(0, 4, 60);
   const controls = new OrbitControls(camera, canvas);
@@ -231,7 +274,8 @@ function initScene(canvas) {
   const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(20, 30, 25); scene.add(key);
   const rim = new THREE.DirectionalLight(0xc9a8ff, .7); rim.position.set(-25, 10, -20); scene.add(rim);
   const group = new THREE.Group(); scene.add(group);
-  S = { renderer, scene, camera, controls, group, canvas };
+  S = { renderer, scene, camera, controls, group, canvas, pmrem, key, rim, envs: {} };
+  applyEnv();
   const resize = () => {
     const r = canvas.parentElement.getBoundingClientRect();
     if (!r.width) return;
@@ -250,12 +294,32 @@ function initScene(canvas) {
   loop();
 }
 
+// Caja de lo que se ve, con los vértices ya movidos por los huesos: la boundingBox de una SkinnedMesh es la
+// de la malla sin deformar y en las armas queda desplazada (el centro de giro caía en el vacío).
+function skinnedBox(obj) {
+  const box = new THREE.Box3(), v = new THREE.Vector3();
+  obj.traverse(o => {
+    if (!o.isMesh || !o.visible) return;
+    const p = o.geometry.attributes.position, step = Math.max(1, Math.floor(p.count / 20000));
+    if (o.isSkinnedMesh) o.skeleton.update();
+    for (let i = 0; i < p.count; i += step) {
+      v.fromBufferAttribute(p, i);
+      if (o.isSkinnedMesh) o.applyBoneTransform(i, v);
+      box.expandByPoint(v.applyMatrix4(o.matrixWorld));
+    }
+  });
+  return box;
+}
+
 function frameModel(obj) {
-  // Solo lo que se ve (el modelo trae la malla legacy y la HD superpuestas)
+  // Solo lo que se ve (el modelo trae la malla legacy y la HD superpuestas). Se mide con el grupo sin girar,
+  // si no la caja sale en coordenadas giradas y el centro no coincide con el del modelo.
+  const rot = S.group.rotation.y;
+  S.group.rotation.y = 0;
   obj.position.set(0, 0, 0);
-  obj.updateMatrixWorld(true);
-  const box = obj.userData.frameBox ? obj.userData.frameBox.clone() : new THREE.Box3();   // guantes: la de sus huesos
-  if (box.isEmpty()) obj.traverse(o => { if (o.isMesh && o.visible) box.expandByObject(o); });
+  S.group.updateMatrixWorld(true);
+  const box = obj.userData.frameBox ? obj.userData.frameBox.clone() : skinnedBox(obj);   // guantes: la de sus huesos
+  S.group.rotation.y = rot;
   if (box.isEmpty()) box.setFromObject(obj);
   const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
   obj.position.sub(c);
@@ -482,13 +546,16 @@ function pairGloves(root) {
   const box = new THREE.Box3();
   for (const [n, b] of Object.entries(bones)) if (/^(hand|finger)_/.test(n)) box.expandByPoint(P(b));
   root.userData.frameBox = box.expandByScalar(len * .35);
-  root.traverse(o => { if (o.isSkinnedMesh) o.frustumCulled = false; });
+  root.traverse(o => { if (o.isSkinnedMesh) o.frustumCulled = false; });   // su caja no sigue a los huesos
 }
 
 async function loadModel(m) {
   const gltf = await new GLTFLoader().loadAsync(FILE(m.model));
   const root = gltf.scene;
-  const [normal, ao] = await Promise.all([m.final.g_tNormal ? loadTex(m.final.g_tNormal, false) : null, m.final.g_tAmbientOcclusion ? loadTex(m.final.g_tAmbientOcclusion, false) : null]);
+  // En repetición: piezas como el cargador tienen UV fuera de 0–1 y con «clamp» la AO salía en franjas negras.
+  // Copia propia porque la caché la comparte el compositor, que pone el modo de cada sampler.
+  const rep = tx => { if (!tx) return null; tx = tx.clone(); tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.needsUpdate = true; return tx; };
+  const [normal, ao] = (await Promise.all([m.final.g_tNormal ? loadTex(m.final.g_tNormal, false) : null, m.final.g_tAmbientOcclusion ? loadTex(m.final.g_tAmbientOcclusion, false) : null])).map(rep);
   const fin = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 1, envMapIntensity: 1 });
   if (normal) { fin.normalMap = normal; fin.normalScale = new THREE.Vector2(1, -1); }
   if (ao) { fin.aoMap = ao; fin.aoMapIntensity = 1; }
@@ -503,6 +570,7 @@ async function loadModel(m) {
     const idx = o.material && /^m(\d+)$/.test(o.material.name) ? +o.material.name.slice(1) : -1;
     o.visible = wanted(o) && targets.includes(idx);
     o.material = targets.includes(idx) ? fin : other;
+    if (o.isSkinnedMesh) o.frustumCulled = false;      // su caja es la de la malla sin deformar
   });
   S.group.clear();
   S.group.rotation.set(0, 0, 0);
@@ -539,6 +607,8 @@ function render() {
         <button class="btn ghost" id="v3Reset">${t("Centrar", "Reset view")}</button>
         <button class="btn ghost" id="v3Png">${t("Captura", "Screenshot")}</button>
       </div>
+      <label class="v3-l v3-res">${t("Luz y reflejos", "Lighting")}<select id="v3Env"><option value="sky">${t("Cielo despejado con sol", "Clear sky with sun")}</option><option value="studio">${t("Estudio", "Studio")}</option></select></label>
+      <label class="v3-check"><input type="checkbox" id="v3Bg"> ${t("Ver el cielo de fondo", "Show the sky as background")}</label>
       <label class="v3-l v3-res">${t("Calidad de la textura", "Texture quality")}<select id="v3Res"><option value="1024">1024</option><option value="2048">2048</option><option value="4096">4096</option></select></label>
     </aside>
     <section class="card v3-stage"><canvas id="v3C"></canvas><div class="v3-msg" id="v3Msg"></div><div class="v3-name" id="v3Name"></div></section>
@@ -572,6 +642,12 @@ function render() {
     a.click();
   };
   $("#v3Res").onchange = async () => { st.res = +$("#v3Res").value; save(); if (man) { await buildComposite(man); paint(); } };
+  $("#v3Env").value = st.env || "sky";
+  $("#v3Bg").checked = st.bg !== false;
+  const syncBg = () => { $("#v3Bg").disabled = $("#v3Env").value !== "sky"; };
+  $("#v3Env").onchange = () => { st.env = $("#v3Env").value; save(); syncBg(); applyEnv(); };
+  $("#v3Bg").onchange = () => { st.bg = $("#v3Bg").checked; save(); applyEnv(); };
+  syncBg();
   $("#v3S").value = $("#v3SR").value = st.seed;
   syncAuto();
   listSkins(true);
