@@ -665,18 +665,24 @@ function toolCard(box, s) {
     <ul class="fc-steps"><li>${t(`Se descarga de su página oficial de GitHub (versión ${s.cli_version}, unos ${s.cli_size_mb} MB) y se comprueba que es idéntica a la oficial antes de usarla.`, `It is downloaded from its official GitHub page (version ${s.cli_version}, about ${s.cli_size_mb} MB) and checked to be identical to the official one before use.`)}</li>
       <li>${t("Se guarda en la carpeta de datos de la app; no se instala nada en Windows.", "It is stored in the app's data folder; nothing is installed in Windows.")}</li>
       <li>${t("Solo lee los archivos de CS2: no los cambia, no toca el juego mientras juegas ni tiene nada que ver con VAC.", "It only reads CS2's files: it doesn't change them, doesn't touch the game while you play and has nothing to do with VAC.")}</li></ul>
-    <div class="v3-row"><button class="btn primary" id="v3Dl" ${d.state === "running" ? "disabled" : ""}>${d.state === "running" ? t(`Descargando… ${d.pct}%`, `Downloading… ${d.pct}%`) : t("Descargar Source 2 Viewer CLI", "Download Source 2 Viewer CLI")}</button>
+    <div class="v3-row"><button class="btn primary" id="v3Dl" ${d.state === "running" ? "disabled" : ""}>${d.state === "running"
+      ? (d.step === "unzip" ? t("Descomprimiendo…", "Unpacking…")
+        : t(`Descargando… ${d.pct}% (${d.mb || 0} de ${d.total_mb || s.cli_size_mb} MB)`, `Downloading… ${d.pct}% (${d.mb || 0} of ${d.total_mb || s.cli_size_mb} MB)`))
+      : t("Descargar Source 2 Viewer CLI", "Download Source 2 Viewer CLI")}</button>
       <a class="btn ghost" href="https://github.com/ValveResourceFormat/ValveResourceFormat" target="_blank" rel="noopener">GitHub</a></div>
     ${d.state === "error" ? `<p class="aim-note bad">${esc(d.error)}</p>` : ""}</section>`;
   $("#v3Dl").onclick = async () => { await post("/api/visor3d/herramienta"); poll(); };
   if (d.state === "running") poll();
 }
+let polling = 0;
 async function poll() {
+  clearTimeout(polling);
   const s = await fetch("/api/visor3d").then(r => r.json()).catch(() => null);
-  if (!s) return;
+  if (!s) { polling = setTimeout(poll, 2000); return; }      // un fallo suelto no deja el botón congelado
+  if (!$("#visorBody") || document.body.dataset.view !== "visor3d") { if (s.download?.state === "running") polling = setTimeout(poll, 2000); return; }
   if (s.cli) { load(); return; }
   toolCard($("#visorBody"), s);
-  if (s.download.state === "running") setTimeout(poll, 800);
+  if (s.download.state === "running") polling = setTimeout(poll, 800);
 }
 
 window.loadVisor3d = load;

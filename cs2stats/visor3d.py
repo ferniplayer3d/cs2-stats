@@ -59,11 +59,77 @@ def cli_path():
     return None
 
 
+PARTS = 4            # trozos en paralelo: GitHub a veces da conexiones lentísimas y otras rápidas
+STALL_S = 15         # sin recibir nada en este tiempo, el trozo se reconecta desde donde iba
+
+
+def _download(url, path):
+    """Descarga en trozos (cabecera Range) en paralelo; cada trozo se reanuda solo si se corta o se para.
+    Si el servidor no admite trozos, la baja de una vez (también reanudando)."""
+    ua = {"User-Agent": "CS2-STATS"}
+    with urllib.request.urlopen(urllib.request.Request(url, method="HEAD", headers=ua), timeout=30) as r:
+        total = int(r.headers.get("Content-Length") or 0)
+        ranges = "bytes" in (r.headers.get("Accept-Ranges") or "")
+    if not total:
+        raise RuntimeError("GitHub no dice el tamaño de la descarga")
+    with open(path, "wb") as f:
+        f.truncate(total)
+    n = PARTS if ranges else 1
+    step = -(-total // n)
+    parts = [[i * step, min(total, (i + 1) * step) - 1] for i in range(n)]
+    done = [0] * n
+    errors = []
+    _dl.update(total_mb=round(total / 1048576, 1))
+
+    def part(i):
+        start, end = parts[i]
+        pos, fails = start, 0
+        while pos <= end:
+            try:
+                hdr = dict(ua, Range=f"bytes={pos}-{end}") if ranges else ua
+                with urllib.request.urlopen(urllib.request.Request(url, headers=hdr), timeout=STALL_S) as r, \
+                        open(path, "r+b") as f:
+                    if ranges and r.status != 206:
+                        raise RuntimeError("el servidor no respetó el trozo pedido")
+                    f.seek(pos)
+                    while pos <= end:
+                        b = r.read(1 << 16)
+                        if not b:
+                            break
+                        f.write(b)
+                        pos += len(b)
+                        done[i] = pos - start
+                        fails = 0
+                if pos <= end:
+                    raise RuntimeError("la descarga se cortó")
+            except Exception as e:       # se corta o se queda parada: se vuelve a pedir desde donde iba
+                fails += 1
+                if fails > 8 or (not ranges and pos > start):
+                    errors.append(str(e))
+                    return
+                time.sleep(min(10, fails * 1.5))
+
+    th = [threading.Thread(target=part, args=(i,), daemon=True) for i in range(n)]
+    for t in th:
+        t.start()
+    last, t0 = 0, time.time()
+    while any(t.is_alive() for t in th):
+        time.sleep(.5)
+        got = sum(done)
+        now = time.time()
+        _dl.update(pct=min(99, int(100 * got / total)), mb=round(got / 1048576, 1),
+                   kbps=round((got - last) / 1024 / max(.1, now - t0)))
+        last, t0 = got, now
+    if errors or sum(done) < total:
+        raise RuntimeError("No se pudo completar la descarga (" + (errors[0] if errors else "incompleta") +
+                           "). Vuelve a intentarlo.")
+
+
 def download_cli():
     """Descarga el CLI (la pide el usuario con un botón). Comprueba el SHA-256 antes de descomprimir."""
     if _dl["state"] == "running":
         return
-    _dl.update(state="running", pct=0, error=None)
+    _dl.update(state="running", pct=0, mb=0, kbps=0, step="download", error=None)
 
     def run():
         tmp = TOOLS / "_descarga"
@@ -72,21 +138,14 @@ def download_cli():
             shutil.rmtree(tmp, ignore_errors=True)
             tmp.mkdir()
             zpath = tmp / "cli.zip"
-            req = urllib.request.Request(CLI_URL, headers={"User-Agent": "CS2-STATS"})
+            _download(CLI_URL, zpath)
             h = hashlib.sha256()
-            with urllib.request.urlopen(req, timeout=60) as r, open(zpath, "wb") as f:
-                total = int(r.headers.get("Content-Length") or 0) or CLI_SIZE_MB * 1024 * 1024
-                got = 0
-                while True:
-                    b = r.read(1 << 20)
-                    if not b:
-                        break
-                    f.write(b)
+            with open(zpath, "rb") as f:
+                for b in iter(lambda: f.read(1 << 20), b""):
                     h.update(b)
-                    got += len(b)
-                    _dl["pct"] = min(99, round(100 * got / total))
             if h.hexdigest() != CLI_SHA256:
                 raise RuntimeError("La descarga no coincide con la oficial (SHA-256 distinto); no se instala.")
+            _dl["step"] = "unzip"
             dest = TOOLS / f"source2viewer-cli-{CLI_VERSION}"
             shutil.rmtree(dest, ignore_errors=True)
             with zipfile.ZipFile(zpath) as z:
