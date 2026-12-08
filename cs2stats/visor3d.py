@@ -1,0 +1,880 @@
+"""Visor 3D de skins: el arma de CS2 en 3D con su skin, el float (desgaste) y el patrón (seed).
+
+Todo sale de tu propia instalación de CS2, en solo lectura (como los radares), y se guarda en la carpeta
+de datos: nada de esto va en el código de la app ni en GitHub.
+
+- Modelo y texturas: Source 2 Viewer CLI (de código abierto, se descarga desde la app con tu permiso)
+  los exporta a glTF y PNG.
+- Shader: las skins de CS2 se pintan con un shader de Valve («csgo_customweapon») que mezcla el dibujo,
+  el desgaste y la suciedad. El CLI lo descompila del propio juego (el mismo que usa CS2) y aquí se traduce
+  a WebGL para que el navegador lo ejecute igual. Así el float y el patrón salen como en el juego.
+- Lo que no está en los archivos (cómo coloca CS2 el dibujo con el seed) se calcula en visor3d.js con el
+  mismo generador de números aleatorios de Source.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+
+from .config import DATA_DIR, cs2_game_dir
+
+CACHE = DATA_DIR / "visor3d"
+VERSION = 8                      # súbelo si cambia el formato de lo preparado (se rehace todo)
+CLI_VERSION = "21.2"
+CLI_URL = (f"https://github.com/ValveResourceFormat/ValveResourceFormat/releases/download/{CLI_VERSION}/"
+           "cli-windows-x64.zip")
+CLI_SHA256 = "baf2c34a5d6a7b8424a9f67444823871bdf585f3a3be8d1bd1c2e92974da41ba"
+CLI_SIZE_MB = 68
+TOOLS = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "CS2 STATS (datos)" / "herramientas"
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+# Texturas que el shader lee como color (sRGB); el resto son datos (máscaras, desgaste, posición…)
+SRGB = {"g_tColor", "g_tPattern", "g_tGrunge"}
+WEAR_NAMES = [(0.07, "Recién fabricado", "Factory New"), (0.15, "Casi nuevo", "Minimal Wear"),
+              (0.38, "Algo desgastado", "Field-Tested"), (0.45, "Bastante desgastado", "Well-Worn"),
+              (1.01, "Deplorable", "Battle-Scarred")]
+RARITY = {"common": "#b0c3d9", "uncommon": "#5e98d9", "rare": "#4b69ff", "mythical": "#8847ff",
+          "legendary": "#d32ce6", "ancient": "#eb4b4b", "immortal": "#e4ae39", "unusual": "#ffd700"}
+
+_lock = threading.Lock()
+_jobs = {}            # clave -> {"state": "running|done|error", "step", "error", "t"}
+_dl = {"state": None, "pct": 0, "error": None}
+
+
+# ------------------------------------------------------------------ herramienta (Source 2 Viewer CLI)
+
+def cli_path():
+    for base in (TOOLS,):
+        for d in sorted(base.glob("source2viewer-cli-*"), reverse=True) if base.exists() else []:
+            exe = d / "Source2Viewer-CLI.exe"
+            if exe.exists():
+                return exe
+    return None
+
+
+def download_cli():
+    """Descarga el CLI (la pide el usuario con un botón). Comprueba el SHA-256 antes de descomprimir."""
+    if _dl["state"] == "running":
+        return
+    _dl.update(state="running", pct=0, error=None)
+
+    def run():
+        tmp = TOOLS / "_descarga"
+        try:
+            TOOLS.mkdir(parents=True, exist_ok=True)
+            shutil.rmtree(tmp, ignore_errors=True)
+            tmp.mkdir()
+            zpath = tmp / "cli.zip"
+            req = urllib.request.Request(CLI_URL, headers={"User-Agent": "CS2-STATS"})
+            h = hashlib.sha256()
+            with urllib.request.urlopen(req, timeout=60) as r, open(zpath, "wb") as f:
+                total = int(r.headers.get("Content-Length") or 0) or CLI_SIZE_MB * 1024 * 1024
+                got = 0
+                while True:
+                    b = r.read(1 << 20)
+                    if not b:
+                        break
+                    f.write(b)
+                    h.update(b)
+                    got += len(b)
+                    _dl["pct"] = min(99, round(100 * got / total))
+            if h.hexdigest() != CLI_SHA256:
+                raise RuntimeError("La descarga no coincide con la oficial (SHA-256 distinto); no se instala.")
+            dest = TOOLS / f"source2viewer-cli-{CLI_VERSION}"
+            shutil.rmtree(dest, ignore_errors=True)
+            with zipfile.ZipFile(zpath) as z:
+                for n in z.namelist():   # sin rutas raras dentro del zip
+                    if n.startswith(("/", "\\")) or ".." in n:
+                        raise RuntimeError("Zip con rutas no válidas")
+                z.extractall(dest)
+            _dl.update(state="done", pct=100)
+        except Exception as e:
+            _dl.update(state="error", error=str(e))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    threading.Thread(target=run, name="visor3d-cli", daemon=True).start()
+
+
+def _vpk_path():
+    d = cs2_game_dir()
+    return (d / "pak01_dir.vpk") if d else None
+
+
+def _cli(args, timeout=600):
+    exe = cli_path()
+    if not exe:
+        raise RuntimeError("Falta Source 2 Viewer CLI")
+    p = subprocess.run([str(exe)] + args, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=timeout, creationflags=NO_WINDOW)
+    if p.returncode != 0:
+        raise RuntimeError((p.stderr or p.stdout or "error del CLI").strip()[-600:])
+    return p.stdout
+
+
+def _vpk_stamp():
+    v = _vpk_path()
+    try:
+        return f"{int(v.stat().st_mtime)}" if v else "0"
+    except OSError:
+        return "0"
+
+
+def status():
+    v = _vpk_path()
+    return {"cli": bool(cli_path()), "cli_version": CLI_VERSION, "cli_size_mb": CLI_SIZE_MB,
+            "cs2": bool(v and v.exists()), "download": dict(_dl)}
+
+
+# ------------------------------------------------------------------ KeyValues (KV1 de items_game y KV3 del CLI)
+
+def _kv1(text):
+    """items_game.txt / csgo_*.txt -> dict anidado (claves repetidas: la última gana, salvo listas que no usamos)."""
+    tok = re.compile(r'"((?:[^"\\]|\\.)*)"|([{}])|//[^\n]*')
+    root, stack, key = {}, [], None
+    cur = root
+    for m in tok.finditer(text):
+        s, br = m.group(1), m.group(2)
+        if br == "{":
+            new = {}
+            if key is not None:
+                if isinstance(cur.get(key), dict):
+                    new = cur[key]          # bloques repetidos (p. ej. varios "items"): se juntan
+                cur[key] = new
+            stack.append(cur)
+            cur, key = new, None
+        elif br == "}":
+            cur = stack.pop() if stack else root
+            key = None
+        elif s is not None:
+            if key is None:
+                key = s
+            else:
+                cur[key] = s
+                key = None
+    return root
+
+
+def _kv3(text):
+    """Texto KV3 que imprime el CLI -> objetos de Python."""
+    c = text.find("-->")
+    i = text.find("{", c + 3 if c >= 0 else 0)
+    s = text[i:]
+    tok = re.compile(r'\s*(?:(\{)|(\})|(\[)|(\])|(=)|(,)|(?:\w+:)?"((?:[^"\\]|\\.)*)"|([^\s=,\[\]{}]+))')
+    toks = []
+    pos = 0
+    while pos < len(s):
+        m = tok.match(s, pos)
+        if not m or m.end() == pos:
+            pos += 1
+            continue
+        pos = m.end()
+        if m.group(1): toks.append("{")
+        elif m.group(2): toks.append("}")
+        elif m.group(3): toks.append("[")
+        elif m.group(4): toks.append("]")
+        elif m.group(5): toks.append("=")
+        elif m.group(6): continue
+        elif m.group(7) is not None: toks.append(("s", m.group(7)))
+        elif m.group(8) is not None: toks.append(("w", m.group(8)))
+    it = iter(range(len(toks)))
+    k = [0]
+
+    def val():
+        t = toks[k[0]]
+        k[0] += 1
+        if t == "{":
+            d = {}
+            while toks[k[0]] != "}":
+                name = toks[k[0]][1]
+                k[0] += 2                   # nombre y "="
+                d[name] = val()
+            k[0] += 1
+            return d
+        if t == "[":
+            a = []
+            while toks[k[0]] != "]":
+                a.append(val())
+            k[0] += 1
+            return a
+        kind, v = t
+        if kind == "s":
+            return v
+        if v in ("true", "false"):
+            return v == "true"
+        try:
+            return float(v) if any(c in v for c in ".eE") else int(v)
+        except ValueError:
+            return v
+    del it
+    try:
+        return val()
+    except (IndexError, TypeError):
+        return {}
+
+
+def _data_block(path):
+    """Bloque DATA (KV3) de un recurso compilado del VPK."""
+    out = _cli(["-i", str(_vpk_path()), "-f", path, "-b", "DATA"])
+    return _kv3(out[out.find("<!-- kv3"):] if "<!-- kv3" in out else out)
+
+
+def _mat_params(path):
+    """Parámetros de un .vmat_c: {"int": {}, "float": {}, "vector": {}, "texture": {}, "string": {}}."""
+    d = _data_block(path if path.endswith("_c") else path + "_c")
+    out = {"shader": d.get("m_shaderName"), "int": {}, "float": {}, "vector": {}, "texture": {}, "string": {}}
+    for key, kind, field in (("m_intParams", "int", "m_nValue"), ("m_floatParams", "float", "m_flValue"),
+                             ("m_vectorParams", "vector", "m_value"), ("m_textureParams", "texture", "m_pValue"),
+                             ("m_stringAttributes", "string", "m_value"), ("m_intAttributes", "int", "m_nValue"),
+                             ("m_floatAttributes", "float", "m_flValue")):
+        for p in d.get(key) or []:
+            if isinstance(p, dict) and "m_name" in p:
+                out[kind][p["m_name"]] = p.get(field)
+    return out
+
+
+# ------------------------------------------------------------------ catálogo de armas y skins
+
+def _read_vpk(path):
+    import vpk
+    return vpk.open(str(_vpk_path())).get_file(path).read()
+
+
+_GEMS = {"ruby": ("Rubí", "Ruby"), "sapphire": ("Zafiro", "Sapphire"), "blackpearl": ("Perla negra", "Black Pearl"),
+         "emerald": ("Esmeralda", "Emerald")}
+
+
+def _variant(kit, lang):
+    """Etiqueta corta para distinguir paint kits que comparten nombre."""
+    en = lang == "en"
+    m = re.search(r"phase(\d)", kit)
+    if m:
+        return ("Phase " if en else "Fase ") + m.group(1)
+    for k, (es_, en_) in _GEMS.items():
+        if k in kit:
+            return en_ if en else es_
+    if kit.endswith("_knife"):
+        return "knife" if en else "cuchillo"
+    return kit
+
+
+def catalog(lang="es"):
+    """Armas con sus skins (las que CS2 tiene de verdad para cada arma, por sus iconos generados)."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    f = CACHE / f"catalogo-{lang}.json"
+    stamp = _vpk_stamp()
+    if f.exists():
+        try:
+            c = json.loads(f.read_text(encoding="utf-8"))
+            if c.get("stamp") == stamp and c.get("v") == VERSION:
+                return c
+        except ValueError:
+            pass
+    import vpk
+    pak = vpk.open(str(_vpk_path()))
+    ig = _kv1(pak.get_file("scripts/items/items_game.txt").read().decode("utf-8", "replace"))["items_game"]
+    loc = {}
+    for name in (f"resource/csgo_{'english' if lang == 'en' else 'spanish'}.txt", "resource/csgo_english.txt"):
+        try:
+            raw = pak.get_file(name).read()
+        except Exception:
+            continue
+        text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8", "replace")
+        for k, v in re.findall(r'"([^"\n]+)"\s+"((?:[^"\\\n]|\\.)*)"', text):
+            loc.setdefault(k.lower(), v)
+
+    def tr(tag):
+        return loc.get((tag or "").lstrip("#").lower()) or ""
+
+    prefabs = ig.get("prefabs") or {}
+
+    def resolve(d, depth=0):
+        """Campos de un item siguiendo su cadena de prefabs."""
+        out = {}
+        for p in (d.get("prefab") or "").split():
+            if p in prefabs and depth < 8:
+                out.update(resolve(prefabs[p], depth + 1))
+        out.update({k: v for k, v in d.items() if not isinstance(v, dict) or k in ("visuals",)})
+        return out
+
+    weapons = {}
+    for idx, it in (ig.get("items") or {}).items():
+        if not isinstance(it, dict):
+            continue
+        r = resolve(it)
+        cls = it.get("name") or ""
+        model = r.get("model_player") or ""
+        if not cls.startswith("weapon_") or "weapons/models/" not in model:
+            continue
+        weapons[cls[7:]] = {"id": cls[7:], "name": tr(r.get("item_name")) or cls[7:], "model": model,
+                            "knife": "knife" in cls or "bayonet" in cls}
+    kits = {}
+    for idx, k in (ig.get("paint_kits") or {}).items():
+        if isinstance(k, dict) and k.get("name") and k["name"] != "default":
+            kits[k["name"]] = {"id": int(idx), "name": k["name"], "tag": tr(k.get("description_tag")) or k["name"],
+                               "style": int(k.get("style") or 0), "legacy": k.get("use_legacy_model") == "1",
+                               "wmin": float(k.get("wear_remap_min") or 0), "wmax": float(k.get("wear_remap_max") or 1),
+                               "comp": k.get("composite_material_path")}
+    rarity = {}
+    for k, v in (ig.get("paint_kits_rarity") or {}).items():
+        rarity[k] = RARITY.get(v)
+    # Parejas arma+skin: panorama/images/econ/default_generated/weapon_<arma>_<skin>_light_png.vtex_c
+    pairs = {}
+    wnames = sorted(weapons, key=len, reverse=True)
+    pre = "panorama/images/econ/default_generated/weapon_"
+    for n in pak:
+        if not n.startswith(pre) or not n.endswith("_light_png.vtex_c"):
+            continue
+        rest = n[len(pre):-len("_light_png.vtex_c")]
+        w = next((w for w in wnames if rest.startswith(w + "_")), None)
+        if not w:
+            continue
+        kit = rest[len(w) + 1:]
+        if kit not in kits:
+            continue
+        pairs.setdefault(w, set()).add(kit)
+    out_w = []
+    for w, ks in pairs.items():
+        wd = weapons[w]
+        lst = sorted(({"kit": k, "name": kits[k]["tag"], "color": rarity.get(k), "wmin": kits[k]["wmin"],
+                       "wmax": kits[k]["wmax"]} for k in ks), key=lambda x: x["name"].lower())
+        count = {}
+        for s in lst:
+            count[s["name"]] = count.get(s["name"], 0) + 1
+        for s in lst:                       # mismos nombres (fases de Doppler, versión de cuchillo...)
+            if count[s["name"]] > 1:
+                s["variant"] = _variant(s["kit"], lang)
+        lst.sort(key=lambda x: (x["name"].lower(), x.get("variant", "")))
+        out_w.append({**wd, "skins": lst})
+    out_w.sort(key=lambda x: (x["knife"], x["name"].lower()))
+    c = {"v": VERSION, "stamp": stamp, "weapons": out_w, "kits": kits}
+    f.write_text(json.dumps(c, ensure_ascii=False), encoding="utf-8")
+    return c
+
+
+# ------------------------------------------------------------------ traducción del shader a WebGL2 (GLSL ES 3.00)
+
+GLES_PRELUDE = """#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+#define SPIRV_CROSS_FLATTEN
+#define SPIRV_CROSS_BRANCH
+#define SPIRV_CROSS_UNROLL
+#define SPIRV_CROSS_LOOP
+float saturate(float x) { return clamp(x, 0.0, 1.0); }
+vec2 saturate(vec2 x) { return clamp(x, 0.0, 1.0); }
+vec3 saturate(vec3 x) { return clamp(x, 0.0, 1.0); }
+vec4 saturate(vec4 x) { return clamp(x, 0.0, 1.0); }
+float cs2_x(float a) { return a; }
+float cs2_x(vec2 a) { return a.x; }
+float cs2_x(vec3 a) { return a.x; }
+float cs2_x(vec4 a) { return a.x; }
+"""
+_T = {"float2": "vec2", "float3": "vec3", "float4": "vec4", "int2": "ivec2", "int3": "ivec3", "int4": "ivec4",
+      "uint2": "uvec2", "uint3": "uvec3", "uint4": "uvec4", "bool2": "bvec2", "bool3": "bvec3", "bool4": "bvec4",
+      "float2x2": "mat2", "float3x3": "mat3", "float4x4": "mat4", "lerp": "mix", "frac": "fract",
+      "rsqrt": "inversesqrt", "atan2": "atan", "ddx": "dFdx", "ddy": "dFdy", "fmod": "mod"}
+
+
+def _splat_swizzles(code):
+    """`expr.xxx` (repetir .x) -> vec3(cs2_x(expr)): en GLSL no se puede hacer swizzle a un float."""
+    out, i = [], 0
+    pat = re.compile(r"\.(x{2,4})\b")
+    while True:
+        m = pat.search(code, i)
+        if not m:
+            out.append(code[i:])
+            break
+        start = m.start()
+        j = start - 1
+        if j >= 0 and code[j] == ")":
+            depth = 0
+            while j >= 0:
+                if code[j] == ")":
+                    depth += 1
+                elif code[j] == "(":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j -= 1
+            while j > 0 and (code[j - 1].isalnum() or code[j - 1] == "_"):
+                j -= 1
+        else:
+            while j >= 0 and (code[j].isalnum() or code[j] in "_."):
+                j -= 1
+            j += 1
+        expr = code[j:start]
+        n = len(m.group(1))
+        out.append(code[i:j])
+        out.append(f"vec{n}(cs2_x({expr}))")
+        i = m.end()
+    return "".join(out)
+
+
+def _hlsl_to_glsl(src):
+    """La salida HLSL de SPIRV-Cross (solo el subconjunto que usa) -> el mismo formato que la de GLSL."""
+    uniforms, textures, samplers, inputs = [], [], {}, []
+    s = src
+    cb = re.search(r"cbuffer\s+\w+\s*:[^{]*\{(.*?)\};", s, re.S)
+    if cb:
+        s = s[:cb.start()] + s[cb.end():]
+        for t, n in re.findall(r"^\s*(\w+)\s+(\w+)\s*:\s*packoffset", cb.group(1), re.M):
+            short = re.sub(r"^_\w+?_\d+_", "", n)
+            uniforms.append((_T.get(t, t), short))
+            s = re.sub(r"\b%s\b" % n, short, s)
+    for n in re.findall(r"Texture2D(?:<\w+>)?\s+(\w+)\s*:\s*register\([^)]*\);", s):
+        textures.append(n)
+    s = re.sub(r"Texture2D(?:<\w+>)?\s+\w+\s*:\s*register\([^)]*\);\n?", "", s)
+    s = re.sub(r"SamplerState\s+\w+\s*:\s*register\([^)]*\);\n?", "", s)
+    for t, n, k in re.findall(r"(\w+)\s+(input_\d+)\s*:\s*TEXCOORD(\d+);", s):
+        inputs.append((_T.get(t, t), n, int(k)))
+    s = re.sub(r"struct\s+PS_(?:INPUT|OUTPUT)\s*\{.*?\};\n?", "", s, flags=re.S)
+    s = re.sub(r"PS_OUTPUT\s+MainPs\s*\(.*", "", s, flags=re.S)       # la función de entrada va al final
+    s = re.sub(r"static\s+\w+\s+(input_\d+|output_\d+);\n?", "", s)
+    s = re.sub(r"\bstatic\s+const\b", "const", s)
+    s = re.sub(r"\bstatic\s+", "", s)
+
+    def sample(m):
+        samplers[m.group(1)] = m.group(2)
+        return f"texture({m.group(1)}, "
+    s = re.sub(r"(\w+)\.Sample\((\w+),\s*", sample, s)
+    s = re.sub(r"(\w+)\.SampleLevel\((\w+),\s*", lambda m: (samplers.__setitem__(m.group(1), m.group(2)) or
+                                                          f"textureLod({m.group(1)}, "), s)
+    s = re.sub(r"(\d+\.\d*(?:[eE][-+]?\d+)?|\d+[eE][-+]?\d+)f\b", r"\1", s)
+    s = re.sub(r"\b(" + "|".join(sorted(_T, key=len, reverse=True)) + r")\b", lambda m: _T[m.group(1)], s)
+    s = s.replace("MainPs_inner", "cs2_main")
+    s = re.sub(r"//.*", "", s)
+    return {"uniforms": uniforms, "textures": textures, "samplers": samplers, "inputs": inputs,
+            "outputs": [("vec4", "output_0", 0)], "body": s.strip()}
+
+
+def _glsl_parse(src):
+    s = src[src.find("#version"):]
+    s = re.sub(r"#version.*\n", "", s)
+    s = re.sub(r"#if defined\(GL_EXT_control_flow_attributes\).*?#endif\n", "", s, flags=re.S)
+    uniforms, textures, samplers, inputs, outputs = [], [], {}, [], []
+    for sm in re.finditer(r"layout\([^)]*\)\s*uniform\s+(\w+)\s+(\w+);\n?", s):
+        st, inst = sm.group(1), sm.group(2)
+        body = re.search(r"struct\s+%s\s*\{(.*?)\};\n?" % st, s, re.S)
+        if not body:
+            continue
+        pre = "" if inst == "_Globals_" else inst + "_"
+        for t, n, arr in re.findall(r"^\s*(\w+)\s+(\w+)(\[\d+\])?;", body.group(1), re.M):
+            uniforms.append((t, pre + n + (arr or "")))
+        s = s.replace(body.group(0), "")
+        s = s.replace(sm.group(0), "")
+        s = s.replace(inst + ".", pre)
+    for n in re.findall(r"layout\([^)]*\)\s*uniform\s+texture2D\s+(\w+);", s):
+        textures.append(n)
+    s = re.sub(r"layout\([^)]*\)\s*uniform\s+texture2D\s+(\w+);", r"uniform sampler2D \1;", s)
+    s = re.sub(r"layout\([^)]*\)\s*uniform\s+sampler\s+\w+;\n?", "", s)
+
+    def samp(m):
+        samplers[m.group(1)] = m.group(2)
+        return m.group(1)
+    s = re.sub(r"sampler2D\((\w+),\s*(\w+)\)", samp, s)
+    for loc, t, n in re.findall(r"layout\(location\s*=\s*(\d+)\)\s*in\s+(\w+)\s+(\w+);", s):
+        inputs.append((t, n, int(loc)))
+    for loc, t, n in re.findall(r"layout\(location\s*=\s*(\d+)\)\s*out\s+(\w+)\s+(\w+);", s):
+        outputs.append((t, n, int(loc)))
+    s = re.sub(r"layout\(location\s*=\s*\d+\)\s*(in|out)\s+\w+\s+\w+;\n?", "", s)
+    s = re.sub(r"\bvoid\s+main\s*\(", "void cs2_main(", s)
+    s = re.sub(r"\[\[\w+\]\]", "", s)
+    return {"uniforms": uniforms, "textures": textures, "samplers": samplers, "inputs": inputs,
+            "outputs": outputs, "body": s.strip()}
+
+
+def translate_ps(src):
+    """Pixel shader descompilado -> {"frag": GLSL ES 3.00, uniforms, textures, samplers, inputs}."""
+    p = _glsl_parse(src) if "#version" in src else _hlsl_to_glsl(src)
+    body = _splat_swizzles(p["body"])
+    decl = []
+    for t, n in p["uniforms"]:
+        decl.append(f"uniform {t} {n};")
+    if "#version" not in src:
+        decl += [f"uniform sampler2D {n};" for n in p["textures"]]
+    decl += [f"in {t} {n};" for t, n, _ in p["inputs"]]
+    decl += [f"layout(location = {loc}) out {t} {n};" for t, n, loc in p["outputs"]]
+    tail = """
+uniform int cs2_post;      // 1: el destino de CS2 es sRGB y aquí no -> se deshace la conversión
+vec3 cs2_to_linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
+vec3 cs2_to_srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
+void main() {
+    cs2_main();
+    if (cs2_post == 1) output_0.rgb = cs2_to_srgb(output_0.rgb);
+    if (cs2_post == 2) output_0 = vec4(1.0, cs2_to_srgb(output_0.rgb).xy, 1.0).xyzw;
+    if (cs2_post == 3) output_0.rgb = cs2_to_linear(clamp(output_0.rgb, 0.0, 1.0));   // CS2 compone en gamma; el material lo decodifica
+}
+"""
+    frag = GLES_PRELUDE + "\n".join(decl) + "\n" + body + "\n" + tail
+    return {"frag": frag, "uniforms": [{"type": t, "name": n} for t, n in p["uniforms"]],
+            "textures": p["textures"], "samplers": p["samplers"],
+            "inputs": [{"type": t, "name": n, "loc": l} for t, n, l in p["inputs"]]}
+
+
+# ------------------------------------------------------------------ preparar un arma + skin
+
+def _safe(s):
+    return re.sub(r"[^a-z0-9_]+", "_", s.lower())
+
+
+def _murmur2(data, seed=0x31415926):
+    """MurmurHash2 de Source 2: así nombran las expresiones del shader a los parámetros (en minúsculas)."""
+    m, h, i, n = 0x5bd1e995, (seed ^ len(data)) & 0xffffffff, 0, len(data)
+    while n >= 4:
+        k = int.from_bytes(data[i:i + 4], "little")
+        k = (k * m) & 0xffffffff
+        k ^= k >> 24
+        k = (k * m) & 0xffffffff
+        h = ((h * m) & 0xffffffff) ^ k
+        i += 4
+        n -= 4
+    if n == 3:
+        h ^= data[i + 2] << 16
+    if n >= 2:
+        h ^= data[i + 1] << 8
+    if n >= 1:
+        h ^= data[i]
+        h = (h * m) & 0xffffffff
+    h ^= h >> 13
+    h = (h * m) & 0xffffffff
+    return h ^ (h >> 15)
+
+
+def _shader_info(shader="csgo_customweapon"):
+    """Parámetros del shader (valores por defecto y expresiones compiladas: p. ej. cómo coloca el patrón
+    con la escala, la rotación y el desplazamiento). Se lee una vez por versión de CS2."""
+    d = cs2_game_dir()
+    sv = d / "shaders_vulkan_dir.vpk"
+    stamp = f"{int(sv.stat().st_mtime)}" if sv.exists() else "0"
+    f = CACHE / f"shader-{shader}.json"
+    if f.exists():
+        try:
+            c = json.loads(f.read_text(encoding="utf-8"))
+            if c.get("stamp") == stamp and c.get("v") == VERSION:
+                return c
+        except ValueError:
+            pass
+    params, srgb = {}, {}
+    for stage in ("vs", "ps"):
+        txt = _cli(["-i", str(sv), "-f", f"shaders/vfx/{shader}_vulkan_50_{stage}.vcs", "-a"], timeout=900)
+        # Espacio de color de cada textura: su procesador de canales dice cómo está guardada (1 = sRGB)
+        head, _, rest = txt.partition("m_textureChannelProcessorArray")
+        procs = [int(x) for x in re.findall(r"m_outputColorSpace = (\d+)", rest.split("m_vsInputSignatureArray", 1)[0])]
+        for blk in re.split(r'\n\s*m_szName = ', head)[1:]:
+            nm = re.match(r'"([^"]+)"', blk)
+            if not nm:
+                continue
+            name = nm.group(1)
+            e = params.setdefault(name, {})
+            fd = re.search(r"m_flDefault = \[([^\]]*)\]", blk)
+            idf = re.search(r"m_intDefault = \[([^\]]*)\]", blk)
+            ex = re.search(r"m_pCompiledExpression = \s*#\[([0-9A-Fa-f\s]+)\]", blk)
+            if fd:
+                e["f"] = [float(x) for x in fd.group(1).split(",")]
+            if idf:
+                e["i"] = [int(x) for x in idf.group(1).split(",")]
+            ci = re.search(r"m_nChannelInfoIndex = \[\s*(-?\d+)", blk)
+            if ci and stage == "ps" and 0 <= int(ci.group(1)) < len(procs):
+                srgb[name] = procs[int(ci.group(1))] == 1
+            if ex and ex.group(1).strip():   # la misma variable puede tener otra expresión en cada etapa
+                e["expr_vs" if stage == "vs" else "expr"] = "".join(ex.group(1).split())
+    # Features (F_*) en orden: las expresiones las leen por su posición
+    ft = _cli(["-i", str(sv), "-f", f"shaders/vfx/{shader}_vulkan_50_features.vcs", "-a"], timeout=300)
+    blk = ft.split("m_staticComboArray", 1)[1].split("m_staticComboRuleArray", 1)[0] if "m_staticComboArray" in ft else ""
+    features = re.findall(r'm_szName = "([^"]+)"', blk)
+    c = {"v": VERSION, "stamp": stamp, "params": params, "features": features, "srgb": srgb,
+         "hashes": {str(_murmur2(n.lower().encode())): n for n in params}}
+    CACHE.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(c), encoding="utf-8")
+    return c
+
+
+def _vcompmat_vars(path):
+    """Variables sueltas (con sus rangos) de un .vcompmat y sus includes, en orden de aparición."""
+    out = {}
+    try:
+        txt = _cli(["-i", str(_vpk_path()), "-f", path + "_c", "-o", "-", "-d"])
+    except RuntimeError:
+        return out, []
+    doc = _kv3(txt[txt.find("<!-- kv3"):])
+    incs, rolls = [], []
+
+    def walk(o):
+        if isinstance(o, dict):
+            for inc in o.get("m_vecCompMatIncludes") or []:
+                incs.append(inc)
+            for v in o.get("m_vecLooseVariables") or []:
+                if isinstance(v, dict) and v.get("m_strName"):
+                    out[v["m_strName"]] = v
+            if o.get("m_strRandomRollInputVars_SeedInputVar"):
+                rolls.extend(o.get("m_vecRandomRollInputVars_InputVarsToRoll") or [])
+            for x in o.values():
+                walk(x)
+        elif isinstance(o, list):
+            for x in o:
+                walk(x)
+    walk(doc)
+    for inc in incs:
+        sub, sub_rolls = _vcompmat_vars(inc)
+        for k, v in sub.items():
+            out.setdefault(k, v)
+        if not rolls:
+            rolls = sub_rolls
+    out["__containers__"] = _containers(doc)
+    return out, rolls
+
+
+def _containers(doc):
+    found = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            if o.get("m_nCompositeMaterialInputContainerSourceType") == "CONTAINER_SOURCE_TYPE_SPECIFIC_MATERIAL":
+                found.append((o.get("m_strAlias"), o.get("m_strSpecificContainerMaterial")))
+            for x in o.values():
+                walk(x)
+        elif isinstance(o, list):
+            for x in o:
+                walk(x)
+    walk(doc)
+    return found
+
+
+def _loose_value(v):
+    t = v.get("m_nVariableType", "")
+    if t.endswith("FLOAT1"):
+        return "float", v.get("m_flValueFloatX", 0.0)
+    if t.endswith(("FLOAT2", "FLOAT3", "FLOAT4")):
+        return "vector", [v.get("m_flValueFloatX", 0.0), v.get("m_flValueFloatY", 0.0),
+                          v.get("m_flValueFloatZ", 0.0), v.get("m_flValueFloatW", 0.0)]
+    if t.endswith("COLOR4"):
+        c = v.get("m_cValueColor4") or [255, 255, 255]
+        return "vector", [c[0] / 255, c[1] / 255, c[2] / 255, 1.0]
+    if t.endswith("INTEGER1"):
+        return "int", v.get("m_nValueIntX", 0)
+    if t.endswith("BOOLEAN"):
+        return "int", 1 if v.get("m_bValueBoolean") else 0
+    if t.endswith("RESOURCE_TEXTURE"):
+        return "texture", v.get("m_strTextureRuntimeResourcePath")
+    return None, None
+
+
+def _bounds(v):
+    t = v.get("m_nVariableType", "")
+    if not v.get("m_bHasFloatBounds"):
+        return None
+    comps = "X" if t.endswith("FLOAT1") else "XY" if t.endswith("FLOAT2") else "XYZ"
+    return [[v.get(f"m_flValueFloat{c}_Min", 0.0), v.get(f"m_flValueFloat{c}_Max", 0.0)] for c in comps]
+
+
+def job(weapon, kit):
+    return _jobs.get(f"{weapon}|{kit}")
+
+
+def prepare(weapon, kit):
+    """Lanza (o devuelve) la preparación de un arma+skin. Devuelve el estado o el manifiesto ya hecho."""
+    key = f"{weapon}|{kit}"
+    out_dir = CACHE / "skins" / _safe(weapon) / _safe(kit)
+    man = out_dir / "manifest.json"
+    if man.exists():
+        try:
+            m = json.loads(man.read_text(encoding="utf-8"))
+            if m.get("v") == VERSION and m.get("stamp") == _vpk_stamp():
+                return {"state": "done", "manifest": m}
+        except ValueError:
+            pass
+    with _lock:
+        j = _jobs.get(key)
+        if j and j["state"] == "running":
+            return j
+        j = {"state": "running", "step": "Empezando…", "t": time.time(), "error": None}
+        _jobs[key] = j
+
+    def run():
+        try:
+            m = _build(weapon, kit, out_dir, j)
+            j.update(state="done", step="Listo", manifest=m)
+        except Exception as e:      # se enseña en el visor
+            import traceback
+            traceback.print_exc()
+            j.update(state="error", error=str(e))
+    threading.Thread(target=run, name="visor3d-prep", daemon=True).start()
+    return j
+
+
+def _decode_textures(paths, dest):
+    """Decodifica .vtex del VPK a PNG/EXR en dest (una sola llamada al CLI). Devuelve {ruta vtex: archivo}."""
+    paths = sorted({p for p in paths if p})
+    if not paths:
+        return {}
+    dest.mkdir(parents=True, exist_ok=True)
+    _cli(["-i", str(_vpk_path()), "-f", ",".join(p + "_c" for p in paths), "-o", str(dest), "-d", "-q"])
+    out = {}
+    for p in paths:
+        base = dest / Path(p).with_suffix("")
+        for ext in (".png", ".exr"):
+            f = Path(str(base) + ext)
+            if f.exists():
+                out[p] = f
+                break
+    return out
+
+
+def _model(model_path, wdir, j):
+    """Exporta el modelo a glTF (con sus materiales, para saber qué malla usa cuál) una vez por arma."""
+    mdir = wdir / "model"
+    gl = list(mdir.rglob("*.gltf")) if mdir.exists() else []
+    gl = [g for g in gl if not g.stem.endswith("_physics")]
+    if not gl:
+        j["step"] = "Extrayendo el modelo del arma…"
+        _cli(["-i", str(_vpk_path()), "-f", model_path + "_c", "-o", str(mdir),
+              "--gltf_export_format", "gltf", "--gltf_export_materials", "-q"], timeout=900)
+        gl = [g for g in mdir.rglob("*.gltf") if not g.stem.endswith("_physics")]
+        for p in mdir.rglob("*_physics.*"):
+            p.unlink(missing_ok=True)
+    if not gl:
+        raise RuntimeError("No se pudo extraer el modelo")
+    return gl[0]
+
+
+def _build(weapon, kit, out_dir, j):
+    if not cli_path():
+        raise RuntimeError("Falta Source 2 Viewer CLI")
+    cat = catalog()
+    w = next((x for x in cat["weapons"] if x["id"] == weapon), None)
+    k = cat["kits"].get(kit)
+    if not w or not k:
+        raise RuntimeError("Arma o skin desconocida")
+    wdir = CACHE / "armas" / _safe(weapon)
+    gltf = _model(w["model"].replace(".vmdl", ".vmdl"), wdir, j)
+    g = json.loads(gltf.read_text(encoding="utf-8"))
+    # Mallas: legacy (UV antiguos) o HD, según la skin
+    want = "legacy" if k["legacy"] else "hd"
+    meshes = [m.get("name", "") for m in g.get("meshes", [])]
+    has_variants = any(n.endswith(("_legacy", ".body_legacy")) for n in meshes) and \
+        any(n.endswith(("_hd", ".body_hd")) for n in meshes)
+    show = [n for n in meshes if not has_variants or not re.search(r"(legacy|hd)$", n) or n.endswith(want)]
+    # Material del arma que pinta la skin (el que tiene composite_inputs) en las mallas que se ven
+    targets = {}
+    for mi, mat in enumerate(g.get("materials", [])):
+        vm = ((mat.get("extras") or {}).get("vmat") or {})
+        targets[mi] = vm.get("Name")
+    used = set()
+    for m in g.get("meshes", []):
+        if m.get("name") in show:
+            for p in m.get("primitives", []):
+                if p.get("material") is not None:
+                    used.add(p["material"])
+    j["step"] = "Leyendo los materiales…"
+    target_mat, target_params, comp_params = None, None, None
+    for mi in sorted(used):
+        name = targets.get(mi)
+        if not name or "sticker_gaps" in name:
+            continue
+        prm = _mat_params(name)
+        ci = prm["string"].get("composite_inputs")
+        if ci:
+            target_mat, target_params, comp_params = mi, prm, _mat_params(ci)
+            break
+    if target_mat is None:
+        raise RuntimeError("Este modelo no tiene entradas para skins")
+    # La skin: su .vcompmat (variables y rangos del seed) y el material de pintura
+    comp_path = k.get("comp") or f"weapons/paints/legacy/{kit}.vcompmat"
+    j["step"] = "Leyendo la skin…"
+    loose, rolls = _vcompmat_vars(comp_path)
+    paint_vmat = next((m for a, m in loose.get("__containers__", []) if a == "paint"), None) or \
+        f"materials/models/weapons/customization/paints/vmats/{kit}.vmat"
+    paint = _mat_params(paint_vmat)
+    # Orden de CS2: material de pintura <- variables de la skin <- composite_inputs del arma
+    params = {"int": dict(paint["int"]), "float": dict(paint["float"]), "vector": dict(paint["vector"]),
+              "texture": dict(paint["texture"])}
+    bounds = {}
+    for n, v in loose.items():
+        if n.startswith("__"):
+            continue
+        kind, val = _loose_value(v)
+        if kind and val is not None:
+            params[kind][n] = val
+        b = _bounds(v)
+        if b:
+            bounds[n] = b
+    for kind in ("int", "float", "vector", "texture"):
+        params[kind].update(comp_params[kind])
+    # Shader: el que elige el propio material de pintura (con sus combos)
+    j["step"] = "Descompilando el shader de CS2…"
+    sh = _cli(["-i", str(_vpk_path()), "-f", paint_vmat + "_c", "--shader_combo", "", "-q"])
+    ps_src = sh[sh.find("// PixelShader program"):] if "// PixelShader program" in sh else sh
+    ps = translate_ps(ps_src)
+    shader_name = re.search(r'Shader "([^".]+)', sh)
+    info = _shader_info(shader_name.group(1) if shader_name else "csgo_customweapon")
+    # Los nombres de los parámetros sueltos y del material también pueden salir en las expresiones
+    hashes = dict(info["hashes"])
+    for kind in ("float", "int", "vector"):
+        for n in params[kind]:
+            hashes.setdefault(str(_murmur2(n.lower().encode())), n)
+    # Texturas: las de la composición y las del arma (normal y oclusión) para el material final
+    j["step"] = "Extrayendo texturas…"
+    need = {n: params["texture"].get(n) for n in ps["textures"]}
+    if target_params["texture"].get("g_tMetalness"):
+        need.setdefault("g_tMetalness", target_params["texture"]["g_tMetalness"])
+    final = {n: target_params["texture"].get(n) for n in ("g_tNormal", "g_tAmbientOcclusion")}
+    tdir = CACHE / "tex"
+    files = _decode_textures(list(need.values()) + list(final.values()), tdir)
+    rel = lambda p: files[p].relative_to(CACHE).as_posix() if p in files else None   # noqa: E731
+    # Modelo: copia del glTF sin texturas (el visor pone las suyas); los materiales quedan como índices
+    lite = gltf.with_name(gltf.stem + ".visor.gltf")
+    if not lite.exists():
+        g2 = {k2: v for k2, v in g.items() if k2 not in ("images", "textures", "samplers")}
+        g2["materials"] = [{"name": f"m{i}"} for i in range(len(g.get("materials", [])))]
+        lite.write_text(json.dumps(g2), encoding="utf-8")
+    gl_rel = lite.relative_to(CACHE).as_posix()
+    u = {}
+    for un in ps["uniforms"]:
+        n = un["name"]
+        for kind in ("float", "int", "vector"):
+            if n in params[kind]:
+                u[n] = params[kind][n]
+                break
+    m = {
+        "v": VERSION, "stamp": _vpk_stamp(), "weapon": weapon, "kit": kit, "name": k["tag"],
+        "weapon_name": w["name"], "wmin": k["wmin"], "wmax": k["wmax"], "style": k["style"],
+        "model": gl_rel, "show": show, "target_material": target_mat,
+        "shader": {"frag": ps["frag"], "uniforms": ps["uniforms"], "inputs": ps["inputs"],
+                   "textures": {n: {"file": rel(p), "srgb": info.get("srgb", {}).get(n, n in SRGB),
+                                    "sampler": ps["samplers"].get(n, "")}
+                                for n, p in need.items()}},
+        "values": u, "params": {kd: params[kd] for kd in ("float", "int", "vector")},
+        "rolls": rolls, "bounds": bounds,
+        "shader_params": info["params"], "hashes": hashes, "features": info.get("features", []),
+        "final": {n: rel(p) for n, p in final.items()},
+        "weapon_length": params["float"].get("g_flWeaponLength1", params["float"].get("g_flWeaponLength", 36.0)),
+        "uv_scale": params["float"].get("g_flUvScale1", params["float"].get("g_flUvScale", 1.0)),
+    }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "manifest.json").write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
+    (out_dir / "shader_ps_original.txt").write_text(ps_src, encoding="utf-8")
+    return m
+
+
+def file_path(rel):
+    """Ruta segura dentro de la caché (para servir modelos y texturas)."""
+    p = (CACHE / rel).resolve()
+    if CACHE.resolve() not in p.parents:
+        return None
+    return p if p.is_file() else None
+
+
+def wear_name(f, en=False):
+    for top, es, eng in WEAR_NAMES:
+        if f < top:
+            return eng if en else es
+    return WEAR_NAMES[-1][2 if en else 1]

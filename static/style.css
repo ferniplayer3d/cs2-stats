@@ -1861,3 +1861,36 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .ms-logros span { background: var(--surface-2); border-radius: 999px; padding: 4px 10px; font-size: calc(12px * var(--fs)); }
 .ms-logros i { font-style: normal; } .ms-logros b { font-weight: 600; }
 @media (max-width: 640px) { .rt-hist { gap: 4px; } }
+
+/* ---------- Visor 3D de skins (visor3d.js) ---------- */
+.v3-wrap { display: grid; grid-template-columns: 300px 1fr; gap: 14px; align-items: start; }
+.v3-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.v3-l { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-2); font-weight: 600; }
+.v3-l b { color: var(--text); font-variant-numeric: tabular-nums; }
+.v3-l small { color: var(--muted); font-weight: 500; }
+.v3-l select, .v3-l input[type=search], .v3-row input[type=number] { padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; font-weight: 500; }
+.v3-l input[type=range] { width: 100%; accent-color: var(--accent); }
+.v3-list { height: 230px; overflow: auto; display: flex; flex-direction: column; gap: 2px; padding-right: 4px; }
+.v3-skin { text-align: left; padding: 6px 9px 6px 12px; border-radius: 7px; border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; position: relative; }
+.v3-skin::before { content: ""; position: absolute; left: 3px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--rc); }
+.v3-skin:hover { background: var(--surface-2); color: var(--text); }
+.v3-skin small { color: var(--text-3, var(--text-2)); opacity: .75; font-size: 11px; margin-left: 4px; }
+.v3-skin.on { background: rgb(var(--acc-rgb) / .18); color: var(--text); box-shadow: var(--glow-soft); }
+.v3-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.v3-row input[type=number] { width: 96px; }
+.v3-chips { display: flex; gap: 4px; }
+.v3-chip { flex: 1; padding: 4px 0; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.v3-chip:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
+.v3-chip:disabled { opacity: .35; cursor: default; }
+.v3-tools .btn { padding: 6px 10px; }
+.v3-stage { position: sticky; top: 12px; height: clamp(420px, calc(100vh - 150px), 760px); padding: 0; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 40%, rgb(var(--acc-rgb) / .16), transparent 65%), var(--surface); }
+.v3-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+.v3-stage canvas:active { cursor: grabbing; }
+.v3-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 10px 16px; border-radius: 10px; background: rgb(0 0 0 / .55); color: #fff; font-size: 14px; pointer-events: none; max-width: 80%; text-align: center; }
+.v3-msg.bad { background: rgb(160 20 30 / .75); }
+.v3-name { position: absolute; left: 16px; bottom: 12px; font-size: 15px; color: var(--text-2); pointer-events: none; }
+.v3-name b { color: var(--text); }
+.v3-tool p { color: var(--text-2); line-height: 1.6; }
+.aim-note.bad { color: var(--bad); }
+@media (max-width: 900px) { .v3-wrap { grid-template-columns: 1fr; } .v3-stage { position: relative; height: 380px; } }

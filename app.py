@@ -78,6 +78,50 @@ def faceit_panel():
     return jsonify(p)
 
 
+# ---------- Visor 3D de skins (cs2stats/visor3d.py): modelo, texturas y shader sacados de tu CS2 ----------
+@app.get("/api/visor3d")
+def visor3d_status():
+    from cs2stats import visor3d
+    return jsonify(visor3d.status())
+
+
+@app.post("/api/visor3d/herramienta")
+def visor3d_tool():
+    from cs2stats import visor3d
+    if remote.is_remote(request.environ):
+        return jsonify({"ok": False, "message": "La descarga solo se puede hacer desde el PC"}), 403
+    visor3d.download_cli()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/visor3d/catalogo")
+def visor3d_catalog():
+    from cs2stats import visor3d
+    try:
+        c = visor3d.catalog("en" if request.args.get("lang") == "en" else "es")
+    except Exception as e:
+        return jsonify({"ok": False, "message": str(e)}), 500
+    return jsonify({"ok": True, "weapons": c["weapons"]})
+
+
+@app.post("/api/visor3d/preparar")
+def visor3d_prepare():
+    from cs2stats import visor3d
+    b = request.get_json(silent=True) or {}
+    j = visor3d.prepare(str(b.get("weapon") or ""), str(b.get("kit") or ""))
+    return jsonify({k: v for k, v in j.items() if k in ("state", "step", "error", "manifest")})
+
+
+@app.get("/visor3d/f/<path:rel>")
+def visor3d_file(rel):
+    from flask import send_file
+    from cs2stats import visor3d
+    p = visor3d.file_path(rel)
+    if not p:
+        abort(404)
+    return send_file(p, max_age=86400)
+
+
 @app.post("/api/faceit/key")
 def faceit_key():
     if remote.is_remote(request.environ):

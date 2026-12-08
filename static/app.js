@@ -2106,14 +2106,14 @@ document.querySelectorAll("dialog").forEach(d => d.addEventListener("click", e =
 addEventListener("resize", () => { clearTimeout(renderChart._t); renderChart._t = setTimeout(renderChart, 150); });
 
 // ---------- Pestañas: Estadísticas / Noticias ----------
-const VIEWS = { stats: "#viewStats", extras: "#viewExtras", analysis: "#viewAnalysis", replay: "#viewReplay", lineups: "#viewLineups", clips: "#viewClips", games: "#viewGames", logros: "#viewLogros", faceit: "#viewFaceit", news: "#viewNews" };
-const VIEW_TITLES = { stats: "Estadísticas", extras: "Extras", analysis: "Análisis", replay: "Replay", lineups: "Lineups", clips: "Clips", games: "Minijuegos", logros: "Logros", faceit: "FACEIT", news: "Noticias" };
+const VIEWS = { stats: "#viewStats", extras: "#viewExtras", analysis: "#viewAnalysis", replay: "#viewReplay", lineups: "#viewLineups", clips: "#viewClips", games: "#viewGames", logros: "#viewLogros", faceit: "#viewFaceit", visor3d: "#viewVisor3d", news: "#viewNews" };
+const VIEW_TITLES = { stats: "Estadísticas", extras: "Extras", analysis: "Análisis", replay: "Replay", lineups: "Lineups", clips: "Clips", games: "Minijuegos", logros: "Logros", faceit: "FACEIT", visor3d: "Visor 3D", news: "Noticias" };
 let curView = null, viewTimer = null;
 // Apariencia → «Reducir animaciones» (clase rm) o la opción de Windows
 const reduceMotion = () => document.documentElement.classList.contains("rm") || matchMedia("(prefers-reduced-motion: reduce)").matches;
 function showView() {
   const game = location.hash.startsWith("#minijuegos") ? location.hash.split("/")[1] || "" : null;
-  const v = game !== null ? "games" : { "#noticias": "news", "#logros": "logros", "#faceit": "faceit", "#extras": "extras", "#replay": "replay", "#lineups": "lineups", "#analisis": "analysis", "#clips": "clips" }[location.hash] || "stats";
+  const v = game !== null ? "games" : { "#noticias": "news", "#logros": "logros", "#faceit": "faceit", "#visor3d": "visor3d", "#extras": "extras", "#replay": "replay", "#lineups": "lineups", "#analisis": "analysis", "#clips": "clips" }[location.hash] || "stats";
   const prev = curView;
   curView = v;
   // La pastilla del menú lateral se desliza ya; la página sale y entra con una transición corta
@@ -2132,7 +2132,7 @@ function showView() {
   const apply = () => {
     Object.entries(VIEWS).forEach(([k, sel]) => { $(sel).hidden = k !== v; $(sel).classList.remove("view-out"); });
     const fb = $("#filtersBar"), fbWas = fb.hidden;
-    fb.hidden = v === "news" || v === "replay" || v === "lineups" || v === "games" || v === "logros" || v === "faceit";
+    fb.hidden = v === "news" || v === "replay" || v === "lineups" || v === "games" || v === "logros" || v === "faceit" || v === "visor3d";
     if (window.Replay) Replay.visible(v === "replay");
     if (window.Lineups) Lineups.visible(v === "lineups");
     document.body.dataset.view = v;
@@ -2144,6 +2144,7 @@ function showView() {
     if (v === "news") loadNews();
     else if (v === "logros") { if (typeof loadLogros === "function") loadLogros(); }
     else if (v === "faceit") { if (typeof loadFaceit === "function") loadFaceit(); }
+    else if (v === "visor3d") { if (typeof loadVisor3d === "function") loadVisor3d(); }
     else if (v === "extras") { if (extrasDirty) loadExtras(); }
     else if (v === "analysis") { if (typeof loadAnalysis === "function" && analysisDirty) loadAnalysis(); }
     else if (v === "clips") { if (typeof loadClips === "function" && clipsDirty) loadClips(); }
@@ -2152,7 +2153,7 @@ function showView() {
   clearTimeout(viewTimer);
   if (prev && prev !== v && !reduceMotion()) {
     $(VIEWS[prev]).classList.add("view-out");
-    if (!$("#filtersBar").hidden && (v === "news" || v === "replay" || v === "lineups" || v === "games" || v === "logros" || v === "faceit")) $("#filtersBar").classList.add("view-out");
+    if (!$("#filtersBar").hidden && (v === "news" || v === "replay" || v === "lineups" || v === "games" || v === "logros" || v === "faceit" || v === "visor3d")) $("#filtersBar").classList.add("view-out");
     viewTimer = setTimeout(() => { $("#filtersBar").classList.remove("view-out"); apply(); }, 140);
   } else apply();
 }

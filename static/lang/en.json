@@ -2401,5 +2401,6 @@
 "Funciona con la app abierta en este PC. Usa solo los datos que ya manda CS2 a la app (GSI): no toca el juego.": "It works while the app is open on this PC. It only uses the data CS2 already sends to the app (GSI): it doesn't touch the game.",
 "Enlace copiado: pégalo en OBS → Fuente de navegador": "Link copied: paste it into OBS → Browser source",
 "No se pudo copiar: selecciónalo a mano": "Couldn't copy: select it by hand",
-"Vista previa para OBS": "OBS preview"
+"Vista previa para OBS": "OBS preview",
+"Visor 3D": "3D Viewer"
 }

@@ -92,6 +92,7 @@ window.cs2Look = (() => {
       <a href="#clips" data-sub="clips-2d">2D</a>
       <a href="#clips" data-sub="clips-3d">3D</a>
     </div>
+    <a href="#visor3d" data-view="visor3d" title="Visor 3D"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4zM4 7.4l8 4.6 8-4.6M12 12v9.2"/></svg><span>Visor 3D</span></a>
     <a href="#minijuegos" data-view="games" title="Minijuegos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 7h9a5 5 0 0 1 4.9 6l-.8 4a2.3 2.3 0 0 1-4 1L14.8 16H9.2l-1.8 2a2.3 2.3 0 0 1-4-1l-.8-4a5 5 0 0 1 4.9-6zM8 10v3.5M6.25 11.75h3.5"/><circle cx="15.5" cy="11" r=".6"/><circle cx="17.5" cy="13" r=".6"/></svg><span>Minijuegos</span></a>
     <div class="side-sub" id="sideSubGames" aria-label="Minijuegos">
       <a href="#minijuegos/case-clicker" data-game="case-clicker">Case Clicker</a>
@@ -134,6 +135,10 @@ window.cs2Look = (() => {
 
 <main id="viewFaceit" hidden>
   <div id="faceitBody"></div>
+</main>
+
+<main id="viewVisor3d" hidden>
+  <div id="visorBody"></div>
 </main>
 
 <main id="viewLogros" hidden>
@@ -446,6 +451,8 @@ window.cs2Look = (() => {
 <script src="/static/logros.js"></script>
 <script src="/static/faceit.js"></script>
 <script src="/static/retos.js"></script>
+<script type="importmap">{"imports": {"three": "/static/vendor/three/three.module.js", "three/addons/": "/static/vendor/three/addons/"}}</script>
+<script type="module" src="/static/visor3d.js"></script>
 <script src="/static/xp.js"></script>
 <script src="/static/clips.js"></script>
 <script src="/static/replay.js"></script>
