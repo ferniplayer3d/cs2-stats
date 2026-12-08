@@ -140,11 +140,45 @@ def _ts(s):
         return None
 
 
+# ---------------------------------------------------------------- Reinicio (Configuración → Logros)
+# Como el de los niveles: no se borra nada, solo cuentan las partidas posteriores a la última registrada en
+# ese momento. Por cuenta, con el reinicio anterior guardado para poder deshacerlo.
+def _reset_key():
+    return f"logros_reinicio:{db.active_account() or ''}"
+
+
+def reset_info():
+    try:
+        return json.loads(db.get_setting(_reset_key()) or "null")
+    except ValueError:
+        return None
+
+
+def reset(undo=False):
+    cur = reset_info()
+    if undo:
+        if not cur:
+            return False
+        prev = cur.get("prev")
+        db.set_setting(_reset_key(), json.dumps(prev) if prev else "null")
+        # Vuelven los logros de antes: que no salgan todos como «Nuevo» ni avisen otra vez
+        db.ex("DELETE FROM settings WHERE key=?", (_k("logros_base"),))
+    else:
+        last = db.q1("SELECT COALESCE(max(id), 0) i FROM matches")["i"]
+        if cur:
+            cur.pop("prev", None)
+        db.set_setting(_reset_key(), json.dumps({"after_id": last, "at": datetime.now().isoformat(timespec="seconds"), "prev": cur}))
+        db.set_setting(_k("logros_base"), "[]")     # desde cero: lo que consigas a partir de ahora sí es nuevo
+    db.set_setting(_k("logros_nuevos"), "[]")
+    return True
+
+
 def compute():
+    after = int((reset_info() or {}).get("after_id") or 0)
     ms = db.q("""SELECT id, map, mode, played_at, ended_at, result, my_score, enemy_score, rounds, kills, deaths, hs_kills,
                         damage, utility_damage, enemies_flashed, mvps, kast_rounds, k4, k5, opening_kills, rating,
                         premier_old, premier_new, demo_file, source
-                 FROM matches WHERE status='finished' AND COALESCE(mode,'') NOT IN ('custom') ORDER BY played_at""")
+                 FROM matches WHERE status='finished' AND COALESCE(mode,'') NOT IN ('custom') AND id > ? ORDER BY played_at""", (after,))
     ids = [m["id"] for m in ms]
     idl = ",".join(str(i) for i in ids) or "0"
     weap = defaultdict(dict)
@@ -280,7 +314,8 @@ def compute():
                       "secret": d[1] == "secreto"})
     return {"cats": [{"id": c, "name": n, "note": t} for c, n, t in CATS], "items": items,
             "summary": {"got": got_n, "total": tot_n, "points": pts, "max_points": max_pts,
-                        "matches": len(ms), "demo_matches": demo_n, "replays": len(has_replay)}}
+                        "matches": len(ms), "demo_matches": demo_n, "replays": len(has_replay),
+                        "reset_at": (reset_info() or {}).get("at"), "can_undo": bool(reset_info())}}
 
 
 # ---------------------------------------------------------------- Nuevos y avisos

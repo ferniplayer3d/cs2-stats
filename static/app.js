@@ -892,6 +892,7 @@ const SET_PAGES = [
   { id: "carpetas", group: "Demos", icon: "folder", label: "Carpetas y errores" },
   { id: "dinero", group: "Datos", icon: "euro", label: "Dinero en partida" },
   { id: "niveles", group: "Datos", icon: "star", label: "Niveles" },
+  { id: "logros", group: "Datos", icon: "trophy", label: "Logros" },
   { id: "guardado", group: "Datos", icon: "folder", label: "Archivos guardados" },
   { id: "descanso", group: "Comodidades", icon: "coffee", label: "Aviso de descanso" },
   { id: "atajos", group: "Comodidades", icon: "keyboard", label: "Atajos de teclado" },
@@ -912,6 +913,7 @@ const SET_ICONS = {
   phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
   screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M7 9h4M7 12h7"/>',
+  trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4"/><path d="M12 13v4M9 20h6M10 17h4"/>',
   star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.5L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4.5L21 15"/><path d="M21 20v-5h-5"/>',
   coffee: '<path d="M4 9h13v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17M8 2.5c-.6 1 .6 2 0 3M12 2.5c-.6 1 .6 2 0 3"/>',
@@ -1109,7 +1111,8 @@ function aboutPageHTML(upd) {
 }
 
 async function openSettings() {
-  const [s, ad, money, as, tilt, upd, lv] = await Promise.all([api("/api/status?cuentas=1"), api("/api/autodemo"), api("/api/money"), api("/api/autostart"), api("/api/tilt"), api("/api/update"), api("/api/xp").catch(() => null)]);
+  const [s, ad, money, as, tilt, upd, lv, lg] = await Promise.all([api("/api/status?cuentas=1"), api("/api/autodemo"), api("/api/money"), api("/api/autostart"), api("/api/tilt"), api("/api/update"), api("/api/xp").catch(() => null),
+    api("/api/achievements").then(r => r.summary).catch(() => null)]);
   const st = ad.status, w = ad.webapi;
   const AD_ST = { ok: ["descargada", "up"], caducada: ["caducada en Valve", ""], error: ["error", "down"], pendiente: ["Valve aún la prepara", ""] };
   const errN = s.errors.length;
@@ -1213,6 +1216,14 @@ async function openSettings() {
         <div class="mr-step" data-step="0">${lv && lv.total ? `<button class="btn danger" id="xrStart">Reiniciar los niveles</button>` : ""}
           ${lv && lv.can_undo ? `<button class="btn ghost" id="xrUndo">Deshacer el último reinicio</button>` : ""}</div>
         <p class="aim-note">Vuelves al nivel 1 sin prestigio y solo cuentan las partidas que juegues a partir de ahora. No borra ninguna partida ni los logros. Se reinicia solo la cuenta elegida.</p>
+      </div>${E}
+      ${P("logros")}
+      <div class="item" id="lgReset"><b>Logros conseguidos</b>
+        <div class="mr-now">${lg ? `Ahora: ${lg.got} de ${lg.total} logros · ${lg.points.toLocaleString("es-ES")} puntos en ${lg.matches} ${lg.matches === 1 ? "partida" : "partidas"}` : "No se pudieron leer tus logros"}
+          ${lg && lg.reset_at ? `<span class="mr-since">· contando desde el ${date(lg.reset_at)}</span>` : ""}</div>
+        <div class="mr-step" data-step="0">${lg && lg.got ? `<button class="btn danger" id="lgStart">Reiniciar los logros</button>` : ""}
+          ${lg && lg.can_undo ? `<button class="btn ghost" id="lgUndo">Deshacer el último reinicio</button>` : ""}</div>
+        <p class="aim-note">Todos los logros vuelven a estar sin conseguir y solo cuentan las partidas que juegues a partir de ahora. No borra ninguna partida ni cambia tu nivel. Se reinicia solo la cuenta elegida.</p>
       </div>${E}
       ${P("obs")}
       <div class="item" id="obsPage"><b>Tus datos en directo, encima del juego</b>
@@ -1394,6 +1405,22 @@ async function openSettings() {
   };
   const xs = $("#xrStart"); if (xs) xs.onclick = () => lv && xrStep(1);
   const xu = $("#xrUndo"); if (xu) xu.onclick = async () => xpAfter(await post("/api/xp/reset", { undo: true }));
+  // Reinicio de los logros, con la misma doble comprobación
+  const lgBox = $("#lgReset .mr-step");
+  const lgAfter = r => { toast(r.message, 5000); if (typeof setLogrosBadge === "function") setLogrosBadge(0); openSettings(); };
+  const lgStep = n => {
+    if (n === 0) { openSettings(); return; }
+    lgBox.innerHTML = n === 1
+      ? `<div class="mr-ask">¿Estás seguro de que quieres reiniciar los logros?</div>
+         <button class="btn danger" id="lgYes1">Sí, reiniciar</button><button class="btn ghost" id="lgNo">Cancelar</button>`
+      : `<div class="mr-ask strong">Última comprobación: tus ${lg.got} logros conseguidos volverán a estar sin conseguir. ¿Seguro?</div>
+         <button class="btn danger" id="lgYes2">Sí, empezar de cero</button><button class="btn ghost" id="lgNo">No, dejarlos como están</button>`;
+    $("#lgNo").onclick = () => lgStep(0); $("#lgNo").focus();
+    if (n === 1) $("#lgYes1").onclick = () => lgStep(2);
+    else $("#lgYes2").onclick = async () => lgAfter(await post("/api/logros/reset", { confirm: "REINICIAR" }));
+  };
+  const lgs = $("#lgStart"); if (lgs) lgs.onclick = () => lg && lgStep(1);
+  const lgu = $("#lgUndo"); if (lgu) lgu.onclick = async () => lgAfter(await post("/api/logros/reset", { undo: true }));
   const wc = $("#wClear"); if (wc) wc.onclick = async () => { if (!confirm("¿Borrar la clave y los códigos de Steam guardados?")) return; await post("/api/autodemo/settings", { clear_webapi: true }); openSettings(); };
   // Al abrir, el foco va a la sección activa (si no, el navegador resalta «Mi cuenta» aunque estés en otra)
   if (!$("#settings").open) { $("#settings").showModal(); $("#settingsBody .set-item.on")?.focus({ preventScroll: true }); }
