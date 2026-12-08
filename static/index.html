@@ -172,6 +172,16 @@ window.cs2Look = (() => {
 </div>
 
 <main id="viewExtras" hidden>
+  <details class="card fold" data-key="retos" open>
+    <summary><h2>Retos de la semana <small class="tag" id="retosTag">XP extra para tu nivel</small></h2></summary>
+    <div id="retos"><div class="empty">Cargando tus retos…</div></div>
+  </details>
+
+  <details class="card fold" data-key="mes" open>
+    <summary><h2>Tu mes en CS2 <small class="tag">resumen para guardar o compartir</small></h2></summary>
+    <div id="mes"><div class="empty">Preparando tu resumen del mes…</div></div>
+  </details>
+
   <details class="card fold" data-key="sesiones" open>
     <summary><h2>Sesiones <small class="tag">cansancio, horas, días y rachas</small></h2></summary>
     <div id="sessions"><div class="empty">Calculando tus sesiones…</div></div>
@@ -435,6 +445,7 @@ window.cs2Look = (() => {
 <script src="/static/nivel.js"></script>
 <script src="/static/logros.js"></script>
 <script src="/static/faceit.js"></script>
+<script src="/static/retos.js"></script>
 <script src="/static/xp.js"></script>
 <script src="/static/clips.js"></script>
 <script src="/static/replay.js"></script>

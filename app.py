@@ -755,14 +755,16 @@ def live():
 def jugadores():
     """Jugadores de la partida (la indicada o la última con demo) con su índice de sospecha."""
     from cs2stats import sospecha
-    return jsonify(sospecha.roster(request.args.get("match", type=int), force=bool(request.args.get("force"))))
+    from cs2stats import rivales
+    return jsonify(rivales.enrich(sospecha.roster(request.args.get("match", type=int), force=bool(request.args.get("force")))))
 
 
 @app.get("/api/jugadores/ultima")
 def jugadores_ultima():
     """Jugadores de tu partida más reciente: con demo, exactos; sin ella, según Steam y GSI."""
     from cs2stats import sospecha
-    return jsonify(sospecha.latest(force=bool(request.args.get("force")), match_id=request.args.get("match", type=int)))
+    from cs2stats import rivales
+    return jsonify(rivales.enrich(sospecha.latest(force=bool(request.args.get("force")), match_id=request.args.get("match", type=int))))
 
 
 @app.get("/api/jugadores/partidas")
@@ -779,7 +781,8 @@ def jugadores_vivo():
     mid = request.args.get("match", type=int)
     if not mid:
         return jsonify(players=[], error="Falta la partida")
-    return jsonify(sospecha.live_roster(mid, force=bool(request.args.get("force"))))
+    from cs2stats import rivales
+    return jsonify(rivales.enrich(sospecha.live_roster(mid, force=bool(request.args.get("force")))))
 
 
 @app.get("/api/status")
@@ -1429,6 +1432,60 @@ def lineups_open():
     else:
         abort(400)
     return jsonify(ok=True)
+
+
+# ---------- Retos semanales y Tu mes en CS2 (Extras) ----------
+@app.get("/api/retos")
+def retos_panel():
+    from cs2stats import retos
+    return jsonify(retos.panel())
+
+
+@app.get("/api/mes")
+def mes_panel():
+    from cs2stats import mes
+    m = request.args.get("m")
+    if m and not (len(m) == 7 and m[4] == "-" and m.replace("-", "").isdigit()):
+        return jsonify({"error": "Mes no válido"}), 400
+    return jsonify(mes.summary(m))
+
+
+# ---------- Vista para OBS (fuente de navegador) ----------
+@app.get("/overlay")
+def overlay_page():
+    return send_from_directory(Path(app.root_path) / "static", "overlay.html", max_age=0)
+
+
+@app.get("/api/overlay")
+def overlay_data():
+    """Lo justo para la vista de OBS: partida en vivo, tus números, Premier, FACEIT, nivel y la sesión de hoy."""
+    live = gsi.live_status()
+    m = live.get("match") if live.get("in_match") else None
+    st = ((live.get("player") or {}).get("state") or {}) if m else {}
+    out = {"in_match": bool(m), "phase": live.get("map_phase")}
+    if m:
+        r = (m["my_score"] or 0) + (m["enemy_score"] or 0)
+        out["match"] = {"map": m["map"], "mode": m["mode"], "my_score": m["my_score"] or 0, "enemy_score": m["enemy_score"] or 0,
+                        "round": r + 1, "kills": m["kills"] or 0, "deaths": m["deaths"] or 0, "assists": m["assists"] or 0,
+                        "mvps": m["mvps"] or 0, "hs": round(100 * m["hs_kills"] / m["kills"]) if m["hs_kills"] is not None and m["kills"] else None,
+                        "adr": round(m["damage"] / r) if m["damage"] is not None and r else None,
+                        "side": (live.get("player") or {}).get("team")}
+        out["state"] = {k: st.get(k) for k in ("health", "armor", "money", "round_kills")}
+    pr = db.q1("SELECT premier_new FROM matches WHERE premier_new IS NOT NULL ORDER BY played_at DESC LIMIT 1")
+    out["premier"] = pr["premier_new"] if pr else None
+    fp = faceit.cached_profile()
+    out["faceit"] = {"level": fp.get("level"), "elo": fp.get("elo")} if fp and not fp.get("missing") and fp.get("level") else None
+    try:
+        out["xp"] = xp.brief()
+    except Exception:
+        out["xp"] = None
+    day = datetime.now().strftime("%Y-%m-%d")
+    today = db.q("""SELECT result, premier_old, premier_new FROM matches WHERE status='finished' AND substr(played_at, 1, 10)=?
+                    AND COALESCE(mode,'') NOT IN ('custom')""", (day,))
+    out["today"] = {"matches": len(today), "wins": sum(t["result"] == "W" for t in today),
+                    "losses": sum(t["result"] == "L" for t in today),
+                    "premier": sum(t["premier_new"] - t["premier_old"] for t in today if t["premier_new"] and t["premier_old"])}
+    return jsonify(out)
 
 
 @app.get("/")

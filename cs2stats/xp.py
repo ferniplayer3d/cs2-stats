@@ -128,8 +128,8 @@ def compute():
     with _lock:
         if _cache.get("sig") == sig:
             return _cache["res"]
-    ms = db.q("""SELECT id, map, played_at, result, my_score, enemy_score, kills, hs_kills, assists, mvps, opening_kills,
-                        kast_rounds, enemies_flashed, utility_damage, k3, k4, k5
+    ms = db.q("""SELECT id, map, played_at, result, my_score, enemy_score, kills, deaths, hs_kills, assists, mvps, opening_kills,
+                        kast_rounds, enemies_flashed, utility_damage, k3, k4, k5, damage, rounds, clutch_won
                  FROM matches WHERE status='finished' AND COALESCE(mode,'') NOT IN ('custom') AND id > ? ORDER BY played_at""", (after,))
     clutches = {}
     try:
@@ -139,10 +139,20 @@ def compute():
                 clutches.setdefault(c["match_id"], []).append(c["vs"])
     except Exception as e:
         print("[xp] clutches:", e)
-    total, recent, by_src = 0, [], {}
+    # Retos semanales cumplidos (cs2stats/retos.py): su XP va a la partida en la que se cumplió cada uno
+    try:
+        from . import retos
+        bonus = retos.week_bonus(ms)
+    except Exception as e:
+        print("[xp] retos:", e)
+        bonus = {}
+    total, recent, by_src, timeline = 0, [], {}, []
     for m in ms:
         before = place(total)
         gain, parts = match_xp(m, clutches.get(m["id"], ()))
+        if bonus.get(m["id"]):
+            parts["retos"] = bonus[m["id"]]
+            gain += bonus[m["id"]]
         total += gain
         after = place(total)
         for k, v in parts.items():
@@ -152,6 +162,7 @@ def compute():
                        "level_up": (after["prestige"], after["level"]) != (before["prestige"], before["level"]),
                        "prestige_up": after["prestige"] > before["prestige"],
                        "after": {"prestige": after["prestige"], "level": after["level"]}})
+        timeline.append((m["played_at"], after["prestige"], after["level"], total))
     res = {**place(total), "total": total, "total_to_max": TOTAL_TO_MAX, "matches": len(ms), "max_level": MAX_LEVEL, "prestige_level": PRESTIGE_LEVEL,
            "rates": [{"key": k, "label": lb, "xp": v} for k, lb, v in RATES],
            "sources": sorted(({"key": k, "xp": v} for k, v in by_src.items()), key=lambda x: -x["xp"]),
@@ -159,8 +170,15 @@ def compute():
            "avg": round(total / len(ms)) if ms else 0,
            "reset_at": rs.get("at"), "can_undo": bool(rs)}
     with _lock:
-        _cache.update(sig=sig, res=res)
+        _cache.update(sig=sig, res=res, timeline=timeline)
     return res
+
+
+def timeline():
+    """[(fecha, prestigio, nivel, XP total)] después de cada partida (para el resumen del mes)."""
+    compute()
+    with _lock:
+        return list(_cache.get("timeline") or [])
 
 
 def brief():

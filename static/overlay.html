@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CS2 STATS · OBS</title>
+<!-- Vista para OBS: añádela como «Fuente de navegador» (fondo transparente). Opciones en la URL:
+     ?estilo=barra|tarjeta  &ocultar=premier,faceit,nivel,hoy,vida  &fuera=ocultar  &escala=1.2  &lang=en
+     Se configura en la app: Configuración → Vista para OBS. -->
+<style>
+  :root { --acc: #b45cff; --txt: #f3eefb; --mut: #b9add0; --bg: rgba(13, 8, 23, .82); --good: #39d339; --bad: #ff5a5f; }
+  html, body { margin: 0; background: transparent; }
+  body { padding: 10px; color: var(--txt); font-family: "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  #o { display: inline-flex; align-items: stretch; gap: 0; transform-origin: top left; background: var(--bg); border-radius: 14px;
+       border: 1px solid rgba(199, 125, 255, .35); box-shadow: 0 0 18px rgba(180, 92, 255, .35); padding: 8px 6px; transition: opacity .4s; }
+  #o.hide { opacity: 0; }
+  #o.card { display: inline-grid; grid-template-columns: repeat(3, auto); row-gap: 6px; }
+  .c { display: flex; flex-direction: column; justify-content: center; padding: 2px 14px; border-left: 1px solid rgba(255, 255, 255, .1); white-space: nowrap; }
+  .c:first-child { border-left: 0; }
+  #o.card .c { border-left: 0; }
+  .l { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--mut); font-weight: 700; }
+  .v { font-size: 22px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .v small { font-size: 13px; color: var(--mut); font-weight: 600; margin-left: 4px; }
+  .brand { font-weight: 900; font-size: 15px; letter-spacing: .02em; }
+  .brand b { color: #d9a8ff; text-shadow: 0 0 10px rgba(199, 125, 255, .9); }
+  .up { color: var(--good); } .down { color: var(--bad); }
+  .ct { color: #7fb4ff; } .t { color: #f0b54a; }
+  .lv { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid currentColor; font-size: 13px; font-weight: 900; margin-right: 6px; }
+  .f1 { color: #eee; } .f2 { color: #1ce400; } .f4 { color: #ffc800; } .f8 { color: #ff6309; } .f10 { color: #fe1f00; }
+  .pr { font-style: italic; }
+  .hp { display: flex; gap: 10px; font-size: 18px; font-weight: 800; }
+</style>
+</head>
+<body>
+<div id="o" class="hide"></div>
+<script>
+(() => {
+  const P = new URLSearchParams(location.search);
+  const EN = P.get("lang") === "en";
+  const T = (es, en) => EN ? en : es;
+  const hide = new Set((P.get("ocultar") || "").split(",").map(s => s.trim()).filter(Boolean));
+  const o = document.getElementById("o");
+  if (P.get("estilo") === "tarjeta") o.classList.add("card");
+  const sc = Math.max(.5, Math.min(3, +(P.get("escala") || 1) || 1));
+  o.style.transform = `scale(${sc})`;
+  const n = v => Number(v || 0).toLocaleString(EN ? "en-US" : "es-ES", { useGrouping: "always" });
+  const map = m => (m || "?").replace(/^(de|cs|ar)_/, "").replace(/^./, c => c.toUpperCase());
+  const fc = l => "f" + (l >= 10 ? 10 : l >= 8 ? 8 : l >= 4 ? 4 : l >= 2 ? 2 : 1);
+  const tier = v => v >= 30000 ? "#ffd700" : v >= 25000 ? "#eb4b4b" : v >= 20000 ? "#d32ce6" : v >= 15000 ? "#8847ff" : v >= 10000 ? "#4b69ff" : v >= 5000 ? "#5e98d9" : "#b0c3d9";
+  const cell = (l, v) => `<div class="c"><span class="l">${l}</span><span class="v">${v}</span></div>`;
+
+  function draw(d) {
+    const cells = [`<div class="c"><span class="brand">CS2 <b>STATS</b></span></div>`];
+    const m = d.match;
+    if (m) {
+      const side = m.side === "CT" ? "ct" : m.side === "T" ? "t" : "";
+      cells.push(cell(`${map(m.map)} · ${T("Ronda", "Round")} ${m.round}`, `<span class="${side}">${m.my_score}</span> – ${m.enemy_score}`));
+      cells.push(cell("K / D / A", `${m.kills} / ${m.deaths} / ${m.assists}`));
+      const kd = m.kills / Math.max(1, m.deaths);
+      cells.push(cell(T("K/D · ADR", "K/D · ADR"), `<span class="${kd >= 1 ? "up" : "down"}">${kd.toFixed(2)}</span><small>${m.adr != null ? "ADR " + m.adr : ""}${m.hs != null ? " · HS " + m.hs + "%" : ""}</small>`));
+      if (!hide.has("vida") && d.state && d.state.health != null)
+        cells.push(cell(T("Vida · Dinero", "HP · Money"), `<span class="${d.state.health > 0 ? "" : "down"}">${d.state.health}</span><small>$${n(d.state.money)}</small>`));
+    }
+    if (!hide.has("premier") && d.premier) cells.push(cell("Premier", `<span class="pr" style="color:${tier(d.premier)}">${n(d.premier)}</span>`));
+    if (!hide.has("faceit") && d.faceit) cells.push(cell("FACEIT", `<span class="lv ${fc(d.faceit.level)}">${d.faceit.level}</span>${d.faceit.elo ? n(d.faceit.elo) + "<small>ELO</small>" : ""}`));
+    if (!hide.has("nivel") && d.xp) cells.push(cell(T("Nivel", "Level"), `${d.xp.level}${d.xp.prestige ? `<small>★${d.xp.prestige}</small>` : ""}`));
+    if (!hide.has("hoy") && d.today && d.today.matches)
+      cells.push(cell(T("Hoy", "Today"), `<span class="up">${d.today.wins}${T("V", "W")}</span> – <span class="down">${d.today.losses}${T("D", "L")}</span>${d.today.premier ? `<small class="${d.today.premier > 0 ? "up" : "down"}">${d.today.premier > 0 ? "+" : ""}${n(d.today.premier)}</small>` : ""}`));
+    o.innerHTML = cells.join("");
+    o.classList.toggle("hide", P.get("fuera") === "ocultar" && !m);
+  }
+
+  async function tick() {
+    try { draw(await fetch("/api/overlay", { cache: "no-store" }).then(r => r.json())); } catch { }
+    setTimeout(tick, 1000);
+  }
+  tick();
+})();
+</script>
+</body>
+</html>

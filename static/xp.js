@@ -50,7 +50,7 @@
     const x = await api("/api/xp");
     const pct = Math.min(100, 100 * x.xp / x.need);
     const left = x.need - x.xp, games = x.avg ? Math.max(1, Math.ceil(left / x.avg)) : null;
-    const lbl = Object.fromEntries(x.rates.map(r => [r.key, r.label]));
+    const lbl = { ...Object.fromEntries(x.rates.map(r => [r.key, r.label])), retos: "Retos semanales" };
     const res = { W: ["Victoria", "up"], L: ["Derrota", "down"], T: ["Empate", ""] };
     d.innerHTML = `
       <button class="close set-close" aria-label="Cerrar" onclick="this.closest('dialog').close()">✕</button>

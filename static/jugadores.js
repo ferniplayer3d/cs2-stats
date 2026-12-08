@@ -16,6 +16,17 @@ window.Jugadores = (() => {
       <text x="22" y="22" dy=".36em" text-anchor="middle" style="fill:${col}">${p == null ? "?" : p}</text></svg>`;
   }
 
+  // Nivel de FACEIT (colores de faceit.js / style.css) y vuestro historial en tus partidas con demo
+  const fcCls = l => "fcl" + (!l ? 0 : l >= 10 ? 10 : l >= 8 ? 8 : l >= 4 ? 4 : l >= 2 ? 2 : 1);
+  const EN = I18N.lang === "en", t = (es, en) => EN ? en : es;
+  const fcBadge = f => f && f.level ? `<span class="fc-lv sm ${fcCls(f.level)}" title="FACEIT: ${t("nivel", "level")} ${f.level}${f.elo ? ` · ${N(f.elo)} ELO` : ""}${f.nickname ? ` · ${E(f.nickname)}` : ""}">${f.level}</span>` : "";
+  const hist = h => {
+    if (!h || !h.matches) return "";
+    const bits = [h.with ? t(`${h.with} contigo (${h.with_w} V)`, `${h.with} with you (${h.with_w} W)`) : "",
+      h.against ? t(`${h.against} contra ti (${h.against_w} V tuyas)`, `${h.against} against you (you won ${h.against_w})`) : ""].filter(Boolean).join(" · ");
+    return `<span class="jg-hist" title="${t("Partidas tuyas con demo en las que ha salido", "Your matches with a demo where this player appeared")}">${h.matches === 1 ? t("Ya coincidisteis 1 vez", "Played together once before") : t(`Ya coincidisteis ${h.matches} veces`, `Played together ${h.matches} times before`)}: ${bits}</span>`;
+  };
+
   function row(p) {
     const c = p.check, l = c?.leetify;
     const name = E(p.name || c?.name || p.steamid);
@@ -25,8 +36,8 @@ window.Jugadores = (() => {
     return `<li class="jg-row${p.is_me ? " me" : ""}${c?.pct >= 60 ? " hot" : ""}${priv ? " priv" : ""}">
       <button class="jg-main" ${p.is_me ? "disabled" : ""} aria-expanded="false">
         ${c?.avatar ? `<img class="jg-av" src="${E(c.avatar)}" alt="" loading="lazy">` : `<span class="jg-av"></span>`}
-        <span class="jg-name"><span>${name}${p.is_me ? ` <small class="tag">tú</small>` : ""}${priv ? ` <small class="tag jg-priv">perfil privado</small>` : ""}</span>
-          <small>${p.kills != null ? `${p.kills}/${p.deaths}/${p.assists}` : ""}${p.adr != null ? ` · ADR ${N(p.adr)}` : ""}${p.rating != null ? ` · rating ${N(p.rating, 2)}` : ""}${prem ? ` · Premier ${N(prem)}` : ""}</small></span>
+        <span class="jg-name"><span>${fcBadge(p.faceit)}${name}${p.is_me ? ` <small class="tag">tú</small>` : ""}${priv ? ` <small class="tag jg-priv">perfil privado</small>` : ""}</span>
+          <small>${p.kills != null ? `${p.kills}/${p.deaths}/${p.assists}` : ""}${p.adr != null ? ` · ADR ${N(p.adr)}` : ""}${p.rating != null ? ` · rating ${N(p.rating, 2)}` : ""}${prem ? ` · Premier ${N(prem)}` : ""}${p.faceit && p.faceit.elo ? ` · FACEIT ${N(p.faceit.elo)} ELO` : ""}</small>${hist(p.history)}</span>
         ${p.is_me ? "" : `<span class="jg-lab" style="color:${c?.pct == null ? "var(--muted)" : color(c.pct)}">${c?.vac || c?.game_bans ? (c.pct >= 100 ? "Baneado" : "Baneo antiguo") : label(c?.pct)}</span>${ring(c)}`}
       </button>
       ${p.is_me || !c ? "" : `<div class="jg-more" hidden>
@@ -35,7 +46,8 @@ window.Jugadores = (() => {
         <div class="jg-links"><a href="${E(c.profile)}" target="_blank" rel="noopener">Steam ↗</a>
           <a href="https://leetify.com/app/profile/${E(p.steamid)}" target="_blank" rel="noopener">Leetify ↗</a>
           <a href="https://csstats.gg/player/${E(p.steamid)}" target="_blank" rel="noopener">csstats ↗</a>
-          <a href="https://cs2tracker.gg/stats/${E(p.steamid)}" target="_blank" rel="noopener">cs2tracker ↗</a></div>
+          <a href="https://cs2tracker.gg/stats/${E(p.steamid)}" target="_blank" rel="noopener">cs2tracker ↗</a>${p.faceit && p.faceit.url ? `
+          <a href="${E(p.faceit.url)}" target="_blank" rel="noopener">FACEIT ↗</a>` : ""}</div>
       </div>`}
     </li>`;
   }
@@ -84,8 +96,18 @@ window.Jugadores = (() => {
       const q = new URLSearchParams(); if (matchId) q.set("match", matchId); if (force) q.set("force", "1");
       const d = await fetch("/api/jugadores?" + q).then(r => r.json());
       render(el, d, note);
+      retryFaceit(el, d, () => load(el, matchId, note));
       return d;
     } catch { el.innerHTML = `<div class="empty">No se pudo consultar a los jugadores.</div>`; }
+  }
+
+  // Los niveles de FACEIT que faltan se buscan por detrás: se vuelve a pedir la lista unas pocas veces
+  function retryFaceit(el, d, again) {
+    const n = +(el.dataset.fcr || 0);
+    if (!d || !d.faceit_pending) { el.dataset.fcr = 0; return; }
+    if (n >= 4) return;
+    el.dataset.fcr = n + 1;
+    setTimeout(again, 3500);
   }
 
   // Tarjeta EN VIVO: 1) la demo de esta partida, si ya está analizada (con equipos); 2) los «jugadores
@@ -126,6 +148,7 @@ window.Jugadores = (() => {
       const re = el.querySelector(".jg-re"); if (re) re.onclick = () => loadLatest(el, true);
       el.dataset.t = Date.now();
       el.dataset.fast = d.burst ? "1" : "";   // 3 primeros minutos de la partida: cada 3 s
+      retryFaceit(el, d, () => loadLatest(el));
     } catch { el.innerHTML = `<div class="empty">No se pudo consultar a los jugadores.</div>`; }
   }
 

@@ -886,6 +886,7 @@ const SET_PAGES = [
   { id: "inicio", group: "", icon: "power", label: "Inicio automático" },
   { id: "movil", group: "", icon: "phone", label: "Ver en el móvil" },
   { id: "juego", group: "Juego", icon: "pulse", label: "Conexión con CS2" },
+  { id: "obs", group: "Juego", icon: "screen", label: "Vista para OBS" },
   { id: "descarga", group: "Demos", icon: "download", label: "Descarga automática" },
   { id: "webapi", group: "Demos", icon: "key", label: "Steam Web API" },
   { id: "carpetas", group: "Demos", icon: "folder", label: "Carpetas y errores" },
@@ -910,6 +911,7 @@ const SET_ICONS = {
   euro: '<path d="M18 6.5A7 7 0 1 0 18 17.5"/><path d="M4 10h10M4 14h10"/>',
   phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
+  screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M7 9h4M7 12h7"/>',
   star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.5L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4.5L21 15"/><path d="M21 20v-5h-5"/>',
   coffee: '<path d="M4 9h13v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17M8 2.5c-.6 1 .6 2 0 3M12 2.5c-.6 1 .6 2 0 3"/>',
@@ -1212,6 +1214,27 @@ async function openSettings() {
           ${lv && lv.can_undo ? `<button class="btn ghost" id="xrUndo">Deshacer el último reinicio</button>` : ""}</div>
         <p class="aim-note">Vuelves al nivel 1 sin prestigio y solo cuentan las partidas que juegues a partir de ahora. No borra ninguna partida ni los logros. Se reinicia solo la cuenta elegida.</p>
       </div>${E}
+      ${P("obs")}
+      <div class="item" id="obsPage"><b>Tus datos en directo, encima del juego</b>
+        <p class="aim-note" style="margin-top:2px">Una página con fondo transparente que se actualiza cada segundo: marcador y ronda, K/D/A, ADR, vida y dinero, Premier, FACEIT, tu nivel y cómo vas hoy. Se ve en OBS, no en tu pantalla ni dentro del juego.</p>
+        <div class="obs-opts">
+          <label>Estilo <select id="obsStyle"><option value="barra">Barra (una línea)</option><option value="tarjeta">Tarjeta (en bloque)</option></select></label>
+          <label>Tamaño <select id="obsScale"><option value="0.8">Pequeño</option><option value="1" selected>Normal</option><option value="1.3">Grande</option><option value="1.6">Muy grande</option></select></label>
+          <label>Idioma <select id="obsLang"><option value="">Español</option><option value="en">English</option></select></label>
+        </div>
+        <div class="obs-opts obs-checks">
+          ${[["premier", "Premier"], ["faceit", "FACEIT"], ["nivel", "Nivel de la app"], ["hoy", "Partidas de hoy"], ["vida", "Vida y dinero"]].map(([k, l]) => `<label class="switch"><input type="checkbox" data-obs="${k}" checked> ${l}</label>`).join("")}
+          <label class="switch"><input type="checkbox" id="obsAway"> Ocultarla cuando no estés en partida</label>
+        </div>
+        <div class="obs-url"><code id="obsUrl"></code><button class="btn sm" id="obsCopy">Copiar enlace</button></div>
+        <div class="obs-prev"><iframe id="obsFrame" title="Vista previa para OBS"></iframe></div>
+        <ol class="obs-steps">
+          <li>En OBS, en «Fuentes», pulsa «+» y elige «Navegador».</li>
+          <li>Pega el enlace en «URL», con ancho 1400 y alto 260.</li>
+          <li>Colócala donde quieras en la escena. El fondo ya es transparente.</li>
+        </ol>
+        <p class="aim-note">Funciona con la app abierta en este PC. Usa solo los datos que ya manda CS2 a la app (GSI): no toca el juego.</p>
+      </div>${E}
       ${P("juego")}
       <div class="item"><b>Carpeta de CS2</b><code>${esc(s.cs2_dir || "No encontrada")}</code>
         <p class="aim-note">${s.cs2_dir ? `Detectada automáticamente (${esc(s.cs2_how || "Steam")}). No se guarda: se busca en cada PC cada vez que arranca la app.` : "No la he encontrado: abre Steam una vez o comprueba que CS2 está instalado y pulsa «Buscar de nuevo»."}</p>
@@ -1329,6 +1352,32 @@ async function openSettings() {
   };
   $("#mrStart").onclick = () => mrStep(1);
   const mu = $("#mrUndo"); if (mu) mu.onclick = async () => { const r = await post("/api/money/reset", { undo: true }); toast(r.message, 5000); loadMoney(); openSettings(); };
+  // Vista para OBS: el enlace se arma con las opciones elegidas (se recuerdan en este navegador)
+  if ($("#obsPage")) {
+    const K = "cs2fp.obs";
+    let o = {}; try { o = JSON.parse(localStorage.getItem(K) || "{}"); } catch { }
+    if (o.style) $("#obsStyle").value = o.style;
+    if (o.scale) $("#obsScale").value = o.scale;
+    if (o.lang != null) $("#obsLang").value = o.lang;
+    (o.hide || []).forEach(k => { const c = $(`[data-obs="${k}"]`); if (c) c.checked = false; });
+    $("#obsAway").checked = !!o.away;
+    const url = () => {
+      const hide = [...document.querySelectorAll("[data-obs]")].filter(c => !c.checked).map(c => c.dataset.obs);
+      const q = new URLSearchParams();
+      if ($("#obsStyle").value !== "barra") q.set("estilo", $("#obsStyle").value);
+      if (hide.length) q.set("ocultar", hide.join(","));
+      if ($("#obsAway").checked) q.set("fuera", "ocultar");
+      if ($("#obsScale").value !== "1") q.set("escala", $("#obsScale").value);
+      if ($("#obsLang").value) q.set("lang", $("#obsLang").value);
+      localStorage.setItem(K, JSON.stringify({ style: $("#obsStyle").value, scale: $("#obsScale").value, lang: $("#obsLang").value, hide, away: $("#obsAway").checked }));
+      const base = `http://localhost:${location.port || 80}/overlay`;
+      return base + (q.toString() ? "?" + q : "");
+    };
+    const upd = () => { const u = url(); $("#obsUrl").textContent = u; $("#obsFrame").src = u.replace(/^http:\/\/localhost:\d+/, "").replace("fuera=ocultar", "") ; };
+    $("#obsPage").querySelectorAll("select, input").forEach(i => i.onchange = upd);
+    $("#obsCopy").onclick = () => navigator.clipboard.writeText($("#obsUrl").textContent).then(() => toast("Enlace copiado: pégalo en OBS → Fuente de navegador"), () => toast("No se pudo copiar: selecciónalo a mano"));
+    upd();
+  }
   // Reinicio de los niveles, con la misma doble comprobación que el dinero
   const xr = $("#xpReset .mr-step");
   const xpAfter = async r => { toast(r.message, 5000); try { const x = await api("/api/xp"); window.renderXp && renderXp(x, undefined); } catch { } openSettings(); };
@@ -1399,7 +1448,7 @@ function refresh() {
   if (location.hash === "#clips" && typeof loadClips === "function") loadClips(); else if (typeof clipsDirty !== "undefined") clipsDirty = true;
 }
 let extrasDirty = true, analysisDirty = true;
-function loadExtras() { extrasDirty = false; loadSessions(); loadDuels(); loadEconomy(); loadZones(); loadGoals(); loadAimTrend(); loadUtils(); }
+function loadExtras() { extrasDirty = false; if (window.Retos) { Retos.load(); Retos.loadMes(); } loadSessions(); loadDuels(); loadEconomy(); loadZones(); loadGoals(); loadAimTrend(); loadUtils(); }
 
 // ---------- Zonas débiles por mapa ----------
 let zoneState = { map: null, mode: "deaths", side: "", layer: "" }, zoneData = null;
