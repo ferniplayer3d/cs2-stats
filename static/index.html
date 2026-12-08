@@ -74,6 +74,11 @@ window.cs2Look = (() => {
       <a href="#analisis" data-sub="an-post">Post-partida</a>
       <a href="#analisis" data-sub="an-momentos">Mejores momentos</a>
       <a href="#analisis" data-sub="an-granadas">Granadas</a>
+      <a href="#analisis" data-sub="an-nivel">Tu nivel</a>
+      <a href="#analisis" data-sub="an-mira">Mira y rapidez</a>
+      <a href="#analisis" data-sub="an-impactos">Zonas de impacto</a>
+      <a href="#analisis" data-sub="an-ventaja">Ventaja numérica</a>
+      <a href="#analisis" data-sub="an-roles">Rol por mapa</a>
     </div>
     <a href="#replay" data-view="replay" title="Replay"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9 5 3-5 3z"/></svg><span>Replay</span></a>
     <a href="#lineups" data-view="lineups" title="Lineups"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="2.2"/><path d="M7.8 16.6C10 9 14 5.5 18.5 5"/><circle cx="18.5" cy="5" r="2.5" stroke-dasharray="2 2"/></svg><span>Lineups</span></a>
@@ -199,6 +204,31 @@ window.cs2Look = (() => {
   <details class="card fold" data-key="an-granadas" id="an-granadas" open>
     <summary><h2>Análisis de granadas <small class="tag" id="anGrenTag">tus demos</small></h2></summary>
     <div id="anGren"><div class="empty">Contando tus granadas…</div></div>
+  </details>
+
+  <details class="card fold" data-key="an-nivel" id="an-nivel" open>
+    <summary><h2>Tu nivel frente a cada rango <small class="tag" id="anLvlTag">tus demos</small></h2></summary>
+    <div id="anLevel"><div class="empty">Comparando con los jugadores de tus partidas…</div></div>
+  </details>
+
+  <details class="card fold" data-key="an-mira" id="an-mira" open>
+    <summary><h2>Tiempo hasta la baja y posición de la mira <small class="tag" id="anAimTag">tus demos</small></h2></summary>
+    <div id="anAim"><div class="empty">Midiendo tu puntería…</div></div>
+  </details>
+
+  <details class="card fold" data-key="an-impactos" id="an-impactos" open>
+    <summary><h2>Dónde impactan tus disparos <small class="tag" id="anHitTag">zonas del cuerpo</small></h2></summary>
+    <div id="anHits"><div class="empty">Contando impactos…</div></div>
+  </details>
+
+  <details class="card fold" data-key="an-ventaja" id="an-ventaja" open>
+    <summary><h2>Rendimiento según la ventaja <small class="tag" id="anAdvTag">jugadores vivos</small></h2></summary>
+    <div id="anAdv"><div class="empty">Repasando tus rondas…</div></div>
+  </details>
+
+  <details class="card fold" data-key="an-roles" id="an-roles" open>
+    <summary><h2>Rendimiento y rol por mapa <small class="tag" id="anRoleTag">tus demos</small></h2></summary>
+    <div id="anRoles"><div class="empty">Detectando tu rol en cada mapa…</div></div>
   </details>
 </main>
 
@@ -387,6 +417,7 @@ window.cs2Look = (() => {
 <script src="/static/minijuegos.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/analysis.js"></script>
+<script src="/static/nivel.js"></script>
 <script src="/static/clips.js"></script>
 <script src="/static/replay.js"></script>
 <script src="/static/lineups.js"></script>

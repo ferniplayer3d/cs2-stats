@@ -39,11 +39,14 @@ const anObserver = new IntersectionObserver(es => {
     link?.parentElement.querySelectorAll("a").forEach(a => a.classList.toggle("cur", a === link));
   });
 }, { rootMargin: "-40% 0px -55% 0px" });
-["an-post", "an-momentos", "an-granadas", "clips-2d", "clips-3d"].forEach(k => anObserver.observe(document.querySelector(`[data-key="${k}"]`)));
+["an-post", "an-momentos", "an-granadas", "an-nivel", "an-mira", "an-impactos", "an-ventaja", "an-roles", "clips-2d", "clips-3d"].forEach(k => anObserver.observe(document.querySelector(`[data-key="${k}"]`)));
 
 // ============================================================ ANÁLISIS
 let postId = null;
-function loadAnalysis() { analysisDirty = false; loadPostmatch(); loadMoments(); loadGrenades(); }
+function loadAnalysis() {
+  analysisDirty = false; loadPostmatch(); loadMoments(); loadGrenades();
+  if (typeof loadLevel === "function") { loadLevel(); loadAdvantage(); loadRoles(); }   // nivel.js (se carga después)
+}
 function openPostmatch(id) { postId = id; analysisDirty = true; goSection("an-post"); loadPostmatch(); }
 
 // ---------- Post-partida ----------

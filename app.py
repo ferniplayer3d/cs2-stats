@@ -226,6 +226,28 @@ def analysis_grenades():
     return jsonify(analysis.grenades(where, args))
 
 
+@app.get("/api/analysis/level")
+def analysis_level():
+    """Tu juego frente al de cada rango de Premier (hexágono, estadísticas, mira y zonas de impacto)."""
+    from cs2stats import nivel
+    where, args = _where()
+    return jsonify(nivel.level(where, args, request.args.get("band", type=int)))
+
+
+@app.get("/api/analysis/advantage")
+def analysis_advantage():
+    from cs2stats import nivel
+    where, args = _where()
+    return jsonify(nivel.advantage(where, args))
+
+
+@app.get("/api/analysis/roles")
+def analysis_roles():
+    from cs2stats import nivel
+    where, args = _where()
+    return jsonify(nivel.roles(where, args))
+
+
 @app.get("/api/stats/maps")
 def stats_maps():
     from cs2stats import analysis
