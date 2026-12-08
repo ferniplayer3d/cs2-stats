@@ -226,6 +226,8 @@ def import_demo(path):
                                      f"({res_txt}) · rating {m.get('rating')} · {m.get('kills')}/{m.get('deaths')}. "
                                      + (f"{tip} " if tip else "") + "Informe completo en Análisis → Post-partida.")
             analysis.tilt_check_async()
+            from . import logros
+            logros.check_async()           # ¿algún logro nuevo con esta partida?
     except Exception:
         traceback.print_exc()
     return {"ok": True, "match_id": mid, "message": "Importada" + (" (unida a la misma partida que ya tenías)" if twin else "")}

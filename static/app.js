@@ -808,6 +808,7 @@ async function pollStatus() {
     if (wasScanning && !sc.running) { refresh(); if (sc.last_message) toast(sc.last_message); }
     wasScanning = sc.running;
     renderAccPick(s);
+    if (typeof setLogrosBadge === "function") setLogrosBadge(curView === "logros" ? 0 : s.logros_nuevos || 0);
     return s;
   } catch { }
 }
@@ -882,6 +883,7 @@ async function pollProcessing() {
 const SET_PAGES = [
   { id: "cuenta", group: "", icon: "user", label: "Mi cuenta" },
   { id: "inicio", group: "", icon: "power", label: "Inicio automático" },
+  { id: "movil", group: "", icon: "phone", label: "Ver en el móvil" },
   { id: "juego", group: "Juego", icon: "pulse", label: "Conexión con CS2" },
   { id: "descarga", group: "Demos", icon: "download", label: "Descarga automática" },
   { id: "webapi", group: "Demos", icon: "key", label: "Steam Web API" },
@@ -904,6 +906,7 @@ const SET_ICONS = {
   key: '<circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.8-8.8"/><path d="m16.5 6.5 3 3"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   euro: '<path d="M18 6.5A7 7 0 1 0 18 17.5"/><path d="M4 10h10M4 14h10"/>',
+  phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.5L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4.5L21 15"/><path d="M21 20v-5h-5"/>',
   coffee: '<path d="M4 9h13v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17M8 2.5c-.6 1 .6 2 0 3M12 2.5c-.6 1 .6 2 0 3"/>',
@@ -1050,6 +1053,34 @@ function setupLookPage() {
   show();
 }
 
+// Configuración → Ver en el móvil: abre la app en la WiFi de casa con un enlace secreto (cs2stats/remote.py)
+async function loadMobilePage(r) {
+  const box = $("#mobPage"); if (!box) return;
+  r = r || await api("/api/remote");
+  const post = b => fetch("/api/remote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }).then(x => x.json());
+  if (r.here) { box.innerHTML = `<div class="item"><b>Ver en el móvil</b><p>Ya estás viendo la app desde el móvil. Para apagarlo o cambiar la clave, hazlo desde el PC.</p></div>`; return; }
+  const url = r.urls[0] || "";
+  box.innerHTML = `<div class="item"><b>Ver en el móvil</b>
+      <label class="switch"><input type="checkbox" id="mobOn" ${r.on ? "checked" : ""}> Abrir la app en la red de casa para verla desde el móvil o la tablet</label>
+      <p class="aim-note">El móvil tiene que estar en la misma WiFi que este PC. Solo entra quien escanee el código QR: el enlace lleva una clave secreta y nadie más de la red puede abrir la app. CS2 y la app del PC siguen igual.</p>
+      ${r.error ? `<p class="err">${esc(r.error)}</p>` : ""}
+    </div>
+    ${r.on && r.running ? `<div class="item mob-qr-item"><b>Escanéalo con la cámara del móvil</b>
+      <div class="mob-qr">
+        <div class="mob-code">${r.qr || ""}</div>
+        <div class="mob-info">
+          ${url ? `<p>O escribe esta dirección en el navegador del móvil:</p><code class="mob-url">${esc(url)}</code>
+          <div class="save-btns"><button class="btn sm" id="mobCopy">Copiar enlace</button><button class="btn ghost sm" id="mobKey">Cambiar la clave</button></div>`
+          : `<p class="err">No encuentro la dirección de este PC en la red de casa. ¿Está conectado por WiFi o cable?</p>`}
+          <p class="aim-note">La primera vez, Windows puede preguntar si dejas que Python use la red: elige <b>Redes privadas</b> y Permitir. Para dejar la app en la pantalla de inicio del móvil, ábrela y usa «Añadir a pantalla de inicio».</p>
+          <p class="aim-note">«Cambiar la clave» saca a todos los móviles que ya habían entrado; tendrán que volver a escanear el código.</p>
+        </div>
+      </div></div>` : ""}`;
+  $("#mobOn").onchange = async e => { const x = await post({ on: e.target.checked }); toast(e.target.checked ? (x.running ? "App abierta en la red de casa" : "No se pudo abrir la app en la red") : "La app ya no se ve desde el móvil"); loadMobilePage(x); };
+  const cp = $("#mobCopy"); if (cp) cp.onclick = () => navigator.clipboard.writeText(url).then(() => toast("Enlace copiado"));
+  const k = $("#mobKey"); if (k) k.onclick = async () => { if (!confirm("Los móviles que ya habían entrado tendrán que volver a escanear el código. ¿Cambiar la clave?")) return; loadMobilePage(await post({ new_key: true })); toast("Clave cambiada"); };
+}
+
 // Configuración → Acerca de: versión, fuente oficial, licencia y avisos (ver LICENSE y AVISOS-DE-TERCEROS.md)
 const OFFICIAL_REPO = "ferniplayer3d/cs2-stats";
 function aboutPageHTML(upd) {
@@ -1099,6 +1130,7 @@ async function openSettings() {
       </div>${E}
       ${P("actualizaciones")}${updPageHTML(upd)}${E}
       ${P("acerca")}${aboutPageHTML(upd)}${E}
+      ${P("movil")}<div id="mobPage"><div class="empty">Cargando…</div></div>${E}
       ${P("descanso")}
       <div class="item"><b>Aviso de descanso (tilt)</b>
         <label class="switch"><input type="checkbox" id="tiltOn" ${tilt.enabled ? "checked" : ""}> Avisarme con una notificación de Windows cuando lleve una mala racha</label>
@@ -1218,6 +1250,7 @@ async function openSettings() {
   setupLookPage();
   $("#langSeg").onclick = e => { const b = e.target.closest("button"); if (!b || b.dataset.l === I18N.lang) return; $("#langSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); I18N.set(b.dataset.l); };
   setupUpdPage();
+  loadMobilePage();
   const tiltSave = async b => { const r = await fetch("/api/tilt", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }).then(x => x.json()); if (typeof loadTilt === "function") loadTilt(); return r; };
   $("#tiltOn").onchange = async e => { await tiltSave({ enabled: e.target.checked }); toast(e.target.checked ? "Aviso de descanso activado" : "Aviso de descanso desactivado"); openSettings(); };
   $("#tiltLosses").onchange = e => tiltSave({ losses: +e.target.value });
@@ -1997,18 +2030,22 @@ document.querySelectorAll("dialog").forEach(d => d.addEventListener("click", e =
 addEventListener("resize", () => { clearTimeout(renderChart._t); renderChart._t = setTimeout(renderChart, 150); });
 
 // ---------- Pestañas: Estadísticas / Noticias ----------
-const VIEWS = { stats: "#viewStats", extras: "#viewExtras", analysis: "#viewAnalysis", replay: "#viewReplay", lineups: "#viewLineups", clips: "#viewClips", games: "#viewGames", news: "#viewNews" };
-const VIEW_TITLES = { stats: "Estadísticas", extras: "Extras", analysis: "Análisis", replay: "Replay", lineups: "Lineups", clips: "Clips", games: "Minijuegos", news: "Noticias" };
+const VIEWS = { stats: "#viewStats", extras: "#viewExtras", analysis: "#viewAnalysis", replay: "#viewReplay", lineups: "#viewLineups", clips: "#viewClips", games: "#viewGames", logros: "#viewLogros", news: "#viewNews" };
+const VIEW_TITLES = { stats: "Estadísticas", extras: "Extras", analysis: "Análisis", replay: "Replay", lineups: "Lineups", clips: "Clips", games: "Minijuegos", logros: "Logros", news: "Noticias" };
 let curView = null, viewTimer = null;
 // Apariencia → «Reducir animaciones» (clase rm) o la opción de Windows
 const reduceMotion = () => document.documentElement.classList.contains("rm") || matchMedia("(prefers-reduced-motion: reduce)").matches;
 function showView() {
   const game = location.hash.startsWith("#minijuegos") ? location.hash.split("/")[1] || "" : null;
-  const v = game !== null ? "games" : { "#noticias": "news", "#extras": "extras", "#replay": "replay", "#lineups": "lineups", "#analisis": "analysis", "#clips": "clips" }[location.hash] || "stats";
+  const v = game !== null ? "games" : { "#noticias": "news", "#logros": "logros", "#extras": "extras", "#replay": "replay", "#lineups": "lineups", "#analisis": "analysis", "#clips": "clips" }[location.hash] || "stats";
   const prev = curView;
   curView = v;
   // La pastilla del menú lateral se desliza ya; la página sale y entra con una transición corta
   $("#tabs").querySelectorAll("a[data-view]").forEach(a => a.classList.toggle("on", a.dataset.view === v));
+  if (matchMedia("(max-width: 640px)").matches) {   // móvil: la barra de abajo enseña la pestaña elegida
+    const on = $("#tabs").querySelector("a.on");
+    if (on) on.scrollIntoView({ block: "nearest", inline: "center", behavior: reduceMotion() ? "auto" : "smooth" });
+  }
   $("#side").classList.toggle("an-open", v === "analysis");
   $("#side").classList.toggle("clips-open", v === "clips");
   $("#side").classList.toggle("games-open", v === "games");
@@ -2019,7 +2056,7 @@ function showView() {
   const apply = () => {
     Object.entries(VIEWS).forEach(([k, sel]) => { $(sel).hidden = k !== v; $(sel).classList.remove("view-out"); });
     const fb = $("#filtersBar"), fbWas = fb.hidden;
-    fb.hidden = v === "news" || v === "replay" || v === "lineups" || v === "games";
+    fb.hidden = v === "news" || v === "replay" || v === "lineups" || v === "games" || v === "logros";
     if (window.Replay) Replay.visible(v === "replay");
     if (window.Lineups) Lineups.visible(v === "lineups");
     document.body.dataset.view = v;
@@ -2029,6 +2066,7 @@ function showView() {
       enter.forEach(el => { el.classList.remove("view-in"); void el.offsetWidth; el.classList.add("view-in"); });
     }
     if (v === "news") loadNews();
+    else if (v === "logros") { if (typeof loadLogros === "function") loadLogros(); }
     else if (v === "extras") { if (extrasDirty) loadExtras(); }
     else if (v === "analysis") { if (typeof loadAnalysis === "function" && analysisDirty) loadAnalysis(); }
     else if (v === "clips") { if (typeof loadClips === "function" && clipsDirty) loadClips(); }
@@ -2037,7 +2075,7 @@ function showView() {
   clearTimeout(viewTimer);
   if (prev && prev !== v && !reduceMotion()) {
     $(VIEWS[prev]).classList.add("view-out");
-    if (!$("#filtersBar").hidden && (v === "news" || v === "replay" || v === "lineups" || v === "games")) $("#filtersBar").classList.add("view-out");
+    if (!$("#filtersBar").hidden && (v === "news" || v === "replay" || v === "lineups" || v === "games" || v === "logros")) $("#filtersBar").classList.add("view-out");
     viewTimer = setTimeout(() => { $("#filtersBar").classList.remove("view-out"); apply(); }, 140);
   } else apply();
 }

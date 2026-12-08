@@ -26,7 +26,7 @@ def _rate(w, n):
 
 
 # ---------------------------------------------------------------- Duelos
-def duels(where, args):
+def duels(where, args, full=False):
     ms = _demo_matches(where, args)
     rounds_of = defaultdict(dict)
     if ms:
@@ -135,6 +135,7 @@ def duels(where, args):
                     "rate": _rate(clutch[x][0], sum(clutch[x]))} for x in range(1, 6)],
         "clutch_total": {"won": sum(v[0] for v in clutch.values()), "n": sum(sum(v) for v in clutch.values())},
         "clutch_recent": list(reversed(clutch_list))[:8],
+        **({"clutch_list": clutch_list} if full else {}),
     }
 
 

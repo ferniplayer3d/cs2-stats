@@ -333,6 +333,8 @@ def _handle(p):
         try:
             from . import analysis
             analysis.tilt_check_async()
+            from . import logros
+            logros.check_async()
         except Exception as e:
             print("[tilt]", e)
 

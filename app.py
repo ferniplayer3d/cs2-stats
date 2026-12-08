@@ -3,14 +3,14 @@ import threading
 import webbrowser
 from pathlib import Path
 
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, abort, jsonify, make_response, redirect, request, send_from_directory
 from werkzeug.utils import secure_filename
 
 import json
 import os
 from datetime import datetime
 
-from cs2stats import config, csstats_import, db, gsi, importer
+from cs2stats import config, csstats_import, db, gsi, importer, logros, remote
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 ** 3  # demos grandes
@@ -24,6 +24,72 @@ def gsi_endpoint():
         abort(403)
     gsi.handle(data)
     return "", 200
+
+
+# ---------- Ver la app desde el móvil (cs2stats/remote.py) ----------
+# Lo que entra por el puerto del móvil necesita la cookie que deja el enlace secreto del QR.
+_NO_KEY = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CS2 STATS</title><body style="font:16px system-ui;background:#120a1c;color:#eee;padding:32px;line-height:1.5">
+<h2 style="color:#c58cff">CS2 STATS</h2><p>Para entrar desde el móvil, abre la app en el PC, ve a
+<b>Configuración → Ver en el móvil</b> y escanea el código QR con la cámara.</p>
+<p style="color:#aaa">To open it from your phone, open the app on the PC, go to <b>Settings → View on your phone</b>
+and scan the QR code with the camera.</p></body>"""
+
+
+@app.before_request
+def _mobile_gate():
+    if not remote.is_remote(request.environ):
+        return None
+    if request.path.startswith("/m/"):
+        return None
+    if request.path == "/gsi" or not remote.valid(request.cookies.get(remote.COOKIE)):
+        return _NO_KEY, 403
+
+
+@app.get("/m/<tok>")
+def mobile_enter(tok):
+    if not remote.is_remote(request.environ) or not remote.valid(tok):
+        return _NO_KEY, 403
+    resp = make_response(redirect("/"))
+    resp.set_cookie(remote.COOKIE, tok, max_age=365 * 86400, httponly=True, samesite="Lax")
+    return resp
+
+
+# ---------- Logros (cs2stats/logros.py) ----------
+@app.get("/api/achievements")
+def achievements():
+
+    return jsonify(logros.refresh())
+
+
+@app.post("/api/achievements")
+def achievements_set():
+
+    body = request.get_json(silent=True) or {}
+    if body.get("seen"):
+        logros.mark_seen()
+    if "notify" in body:
+        logros.set_notify(bool(body["notify"]))
+    return jsonify(ok=True, notify=logros.notify_on())
+
+
+@app.get("/api/remote")
+def remote_status():
+    st = remote.status()
+    st["here"] = remote.is_remote(request.environ)
+    return jsonify(st)
+
+
+@app.post("/api/remote")
+def remote_toggle():
+    if remote.is_remote(request.environ):
+        abort(403)  # solo desde el PC
+    body = request.get_json(silent=True) or {}
+    if body.get("new_key"):
+        remote.new_token()
+    if "on" in body:
+        remote.set_enabled(app, bool(body["on"]))
+    return jsonify(remote.status())
 
 
 # ---------- Una cuenta cada vez ----------
@@ -664,6 +730,7 @@ def status():
     counts = importer.match_counts()
     return jsonify({
         "active_account": active,
+        "logros_nuevos": logros.new_count(),
         "account_matches": {k: counts.get(k, 0) for k in importer.accounts()},
         "account_info": importer.account_info() if request.args.get("cuentas") else None,
         "cs2_dir": str(d) if d else None,
@@ -1337,6 +1404,10 @@ if __name__ == "__main__":
                 autostart.enable()
         except Exception as e:
             print("[vigilante]", e)
+
+    logros.warm_async()                       # resume las repeticiones para la pestaña Logros
+    if remote.enabled():
+        remote.start(app)                     # ver la app desde el móvil (Configuración → Ver en el móvil)
     url = f"http://{config.HOST}:{config.PORT}"
     print(f"\n  CS2 Stats en {url}\n  (Ctrl+C para cerrar)\n")
     if not os.environ.get("CS2STATS_NO_BROWSER"):
