@@ -1,6 +1,6 @@
-"""Niveles y prestigios al estilo de Black Ops III, adaptados a CS2.
+"""Niveles y prestigios.
 
-Como en BO3: niveles del 1 al 55, 1.457.200 XP en total para llegar al 55 y, al pasarlo, subes de prestigio
+Niveles del 1 al 55, 1.457.200 XP en total para llegar al 55 y, al pasarlo, subes de prestigio
 y vuelves al nivel 1. Cada nivel cuesta más que el anterior (de 4.000 XP el primero a unos 50.000 el último).
 
 Los valores de cada acción están ajustados para que un prestigio (del nivel 1 al 55 y subir) salga en unas
@@ -8,13 +8,15 @@ Los valores de cada acción están ajustados para que un prestigio (del nivel 1 
 partida y los últimos en unas 2.
 Las partidas sin demo (csstats) no traen MVPs, KAST ni utilidad, así que dan menos XP: solo cuenta lo que se sabe.
 """
+import json
 import threading
+from datetime import datetime
 
 from . import db
 
 MAX_LEVEL = 55
-PRESTIGE_LEVEL = 1           # al subir de prestigio vuelves a este nivel (como en BO3)
-TOTAL_TO_MAX = 1457200       # XP del nivel 1 al 55 en Black Ops III
+PRESTIGE_LEVEL = 1           # al subir de prestigio vuelves a este nivel
+TOTAL_TO_MAX = 1457200       # XP del nivel 1 al 55
 FIRST_COST = 4000
 _STEP = (TOTAL_TO_MAX - FIRST_COST * (MAX_LEVEL - 1)) // sum(range(MAX_LEVEL - 1))
 COSTS = [FIRST_COST + _STEP * i for i in range(MAX_LEVEL - 1)]
@@ -91,14 +93,44 @@ _cache = {}
 _lock = threading.Lock()
 
 
+# Reinicio del progreso (Configuración → Niveles): no se borra nada, solo se cuenta desde la última partida
+# registrada en ese momento. Se guarda por cuenta, con el reinicio anterior para poder deshacerlo.
+def _reset_key():
+    return f"xp_reinicio:{db.active_account() or ''}"
+
+
+def reset_info():
+    try:
+        return json.loads(db.get_setting(_reset_key()) or "null")
+    except ValueError:
+        return None
+
+
+def reset(undo=False):
+    cur = reset_info()
+    if undo:
+        if not cur:
+            return False
+        prev = cur.get("prev")
+        db.set_setting(_reset_key(), json.dumps(prev) if prev else "null")
+        return True
+    last = db.q1("SELECT COALESCE(max(id), 0) i FROM matches")["i"]
+    if cur:
+        cur.pop("prev", None)
+    db.set_setting(_reset_key(), json.dumps({"after_id": last, "at": datetime.now().isoformat(timespec="seconds"), "prev": cur}))
+    return True
+
+
 def compute():
-    sig = (db.active_account(),) + tuple(db.q1("SELECT count(*) n, max(id) i, sum(kills) k, sum(my_score) s FROM matches WHERE status='finished'").values())
+    rs = reset_info() or {}
+    after = int(rs.get("after_id") or 0)
+    sig = (db.active_account(), after) + tuple(db.q1("SELECT count(*) n, max(id) i, sum(kills) k, sum(my_score) s FROM matches WHERE status='finished'").values())
     with _lock:
         if _cache.get("sig") == sig:
             return _cache["res"]
     ms = db.q("""SELECT id, map, played_at, result, my_score, enemy_score, kills, hs_kills, assists, mvps, opening_kills,
                         kast_rounds, enemies_flashed, utility_damage, k3, k4, k5
-                 FROM matches WHERE status='finished' AND COALESCE(mode,'') NOT IN ('custom') ORDER BY played_at""")
+                 FROM matches WHERE status='finished' AND COALESCE(mode,'') NOT IN ('custom') AND id > ? ORDER BY played_at""", (after,))
     clutches = {}
     try:
         from . import extras
@@ -124,7 +156,8 @@ def compute():
            "rates": [{"key": k, "label": lb, "xp": v} for k, lb, v in RATES],
            "sources": sorted(({"key": k, "xp": v} for k, v in by_src.items()), key=lambda x: -x["xp"]),
            "recent": list(reversed(recent))[:12],
-           "avg": round(total / len(ms)) if ms else 0}
+           "avg": round(total / len(ms)) if ms else 0,
+           "reset_at": rs.get("at"), "can_undo": bool(rs)}
     with _lock:
         _cache.update(sig=sig, res=res)
     return res

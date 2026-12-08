@@ -61,6 +61,19 @@ def xp_status():
     return jsonify(xp.compute())
 
 
+@app.post("/api/xp/reset")
+def xp_reset():
+    """Reinicia los niveles (o deshace el último reinicio). Exige confirmación: la web pregunta dos veces."""
+    body = request.get_json(silent=True) or {}
+    if body.get("undo"):
+        ok = xp.reset(undo=True)
+        return jsonify({"ok": ok, "message": "Reinicio deshecho: recuperas tu nivel anterior" if ok else "No hay ningún reinicio que deshacer"}), 200 if ok else 400
+    if body.get("confirm") != "REINICIAR":
+        return jsonify({"ok": False, "message": "Falta la confirmación"}), 400
+    xp.reset()
+    return jsonify({"ok": True, "message": "Niveles reiniciados: vuelves al nivel 1"})
+
+
 # ---------- Logros (cs2stats/logros.py) ----------
 @app.get("/api/achievements")
 def achievements():
@@ -103,7 +116,7 @@ def remote_toggle():
 # GSI y el resto de trabajos de fondo siguen viendo todas para no duplicar ni perder partidas.
 @app.before_request
 def _account_scope():
-    db.scoped(request.path.startswith("/api/") and (request.method == "GET" or request.path == "/api/money/reset"))
+    db.scoped(request.path.startswith("/api/") and (request.method == "GET" or request.path in ("/api/money/reset", "/api/xp/reset")))
 
 
 @app.teardown_request

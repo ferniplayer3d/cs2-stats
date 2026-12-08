@@ -2260,5 +2260,21 @@
 "Te faltan {0} XP para subir: unas {1} partidas": "{0} XP to the next level: about {1} matches",
 "Te faltan {0} XP para subir: más o menos 1 partida": "{0} XP to the next level: about 1 match",
 "Te faltan {0} XP para subir": "{0} XP to the next level",
-"Como en Black Ops III: {0} XP del nivel 1 al {1}, con los valores de cada acción adaptados a lo que dura una partida de CS2.": "Like Black Ops III: {0} XP from level 1 to {1}, with each action's value adapted to the length of a CS2 match."
+"Niveles": "Levels",
+"Progreso de los niveles": "Level progress",
+"Reiniciar los niveles": "Reset levels",
+"Vuelves al nivel 1 sin prestigio y solo cuentan las partidas que juegues a partir de ahora. No borra ninguna partida ni los logros. Se reinicia solo la cuenta elegida.": "You go back to level 1 with no prestige and only the matches you play from now on count. No match or achievement is deleted. Only the selected account is reset.",
+"¿Estás seguro de que quieres reiniciar los niveles?": "Are you sure you want to reset your levels?",
+"Sí, volver al nivel 1": "Yes, back to level 1",
+"Niveles reiniciados: vuelves al nivel 1": "Levels reset: you're back to level 1",
+"Reinicio deshecho: recuperas tu nivel anterior": "Reset undone: your previous level is back",
+"No se pudo leer tu nivel": "Couldn't read your level",
+"Contando desde el reinicio del {0}.": "Counting since the reset on {0}.",
+"Ahora: nivel {0} · {1} XP en {2} partidas": "Now: level {0} · {1} XP over {2} matches",
+"Ahora: nivel {0} · {1} XP en {2} partida": "Now: level {0} · {1} XP over {2} match",
+"Última comprobación: pasarás del nivel {0} al nivel {1}. ¿Seguro?": "Last check: you'll go from level {0} to level {1}. Sure?",
+"Ahora: prestigio {0} · nivel {1} · {2} XP en {3} partidas": "Now: prestige {0} · level {1} · {2} XP over {3} matches",
+"Ahora: prestigio {0} · nivel {1} · {2} XP en {3} partida": "Now: prestige {0} · level {1} · {2} XP over {3} match",
+"Última comprobación: pasarás del prestigio {0}, nivel {1}, al nivel {2}. ¿Seguro?": "Last check: you'll go from prestige {0}, level {1}, to level {2}. Sure?",
+"· contando desde el {0}": "· counting since {0}"
 }

@@ -61,7 +61,7 @@
           <div class="lvl-bar big"><i style="width:${pct.toFixed(1)}%"></i></div>
           <p>${games ? `Te faltan ${n(left)} XP para subir: ${games === 1 ? "más o menos 1 partida" : `unas ${games} partidas`}` : `Te faltan ${n(left)} XP para subir`}</p>
           <p class="aim-note">${n(x.total)} XP en ${n(x.matches)} partidas · ${n(x.avg)} XP de media por partida. El nivel máximo es el ${x.max_level}: al pasarlo subes de prestigio y vuelves al nivel ${x.prestige_level}.</p>
-          <p class="aim-note">Como en Black Ops III: ${n(x.total_to_max)} XP del nivel 1 al ${x.max_level}, con los valores de cada acción adaptados a lo que dura una partida de CS2.</p>
+          ${x.reset_at ? `<p class="aim-note">Contando desde el reinicio del ${esc(new Date(x.reset_at).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" }))}.</p>` : ""}
         </div>
       </div>
       <div class="xp-cols">
