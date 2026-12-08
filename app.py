@@ -112,6 +112,21 @@ def visor3d_prepare():
     return jsonify({k: v for k, v in j.items() if k in ("state", "step", "error", "manifest")})
 
 
+@app.get("/api/visor3d/cielos")
+def visor3d_skies():
+    from cs2stats import visor3d
+    return jsonify(visor3d.skies())
+
+
+@app.get("/api/visor3d/cielo")
+def visor3d_sky():
+    from cs2stats import visor3d
+    try:
+        return jsonify({"ok": True, "file": visor3d.sky(request.args.get("id", ""))})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+
 @app.get("/visor3d/f/<path:rel>")
 def visor3d_file(rel):
     from flask import send_file

@@ -258,9 +258,50 @@ function skyEnv() {
 }
 
 // Entorno de los reflejos (y fondo opcional): «sky» o «studio»
-function applyEnv() {
+// Cielo HDR de un mapa de CS2 (lo extrae el servidor de tu instalación). Exposición según su brillo medio y
+// la luz del sol donde está el punto más brillante.
+async function mapEnv(id) {
+  if (S.envs["map:" + id]) return S.envs["map:" + id];
+  const r = await fetch("/api/visor3d/cielo?id=" + encodeURIComponent(id)).then(x => x.json());
+  if (!r.ok) throw new Error(r.error || "cielo");
+  const tex = await new EXRLoader().setDataType(THREE.FloatType).loadAsync(FILE(r.file));
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  const { width: w, height: h, data } = tex.image;
+  let sum = 0, best = -1, bi = 0, n = 0;
+  for (let i = 0; i < w * h; i += 7) {
+    const l = .2126 * data[i * 4] + .7152 * data[i * 4 + 1] + .0722 * data[i * 4 + 2];
+    if (isFinite(l)) { sum += l; n++; if (l > best) { best = l; bi = i; } }
+  }
+  const u = (bi % w + .5) / w, v = (Math.floor(bi / w) + .5) / h, a = (u - .5) * 2 * Math.PI, el = (v - .5) * Math.PI;
+  const sun = new THREE.Vector3(Math.cos(el) * Math.cos(a), Math.sin(el), Math.cos(el) * Math.sin(a));
+  const env = { tex: S.pmrem.fromEquirectangular(tex).texture, bg: tex, gain: Math.min(4, Math.max(.15, .45 / Math.max(1e-4, sum / n))), sun };
+  S.envs["map:" + id] = env;
+  return env;
+}
+
+async function applyEnv() {
   if (!S) return;
-  const sky = (st.env || "sky") === "sky";
+  const e = st.env || "map:mirage";
+  if (e.startsWith("map:")) {
+    try {
+      msg(t("Cargando el cielo del mapa…", "Loading the map sky…"));
+      const m = await mapEnv(e.slice(4));
+      if ((st.env || "map:mirage") !== e) return;
+      S.scene.environment = m.tex;
+      S.scene.background = st.bg !== false ? m.bg : null;
+      S.scene.environmentIntensity = S.scene.backgroundIntensity = m.gain;
+      S.renderer.toneMappingExposure = 1;
+      S.keyDir = (m.sun.y > .05 ? m.sun : SUN).clone().multiplyScalar(40);
+      S.key.color.set(0xfff1dc); S.key.intensity = 1.6; S.rim.intensity = 0;
+      msg("");
+      return;
+    } catch (err) {
+      msg("");
+      console.warn("[visor3d] cielo", err);
+    }
+  }
+  S.scene.environmentIntensity = S.scene.backgroundIntensity = 1;
+  const sky = e !== "studio";
   if (!S.envs[sky ? "sky" : "studio"]) S.envs[sky ? "sky" : "studio"] = S.pmrem.fromScene(sky ? skyEnv() : studioEnv(), sky ? 0 : .04).texture;
   const tex = S.envs[sky ? "sky" : "studio"];
   S.scene.environment = tex;
@@ -652,7 +693,7 @@ function render() {
         <button class="btn ghost" id="v3Reset">${t("Centrar", "Reset view")}</button>
         <button class="btn ghost" id="v3Png">${t("Captura", "Screenshot")}</button>
       </div>
-      <label class="v3-l v3-res">${t("Luz y reflejos", "Lighting")}<select id="v3Env"><option value="sky">${t("Cielo despejado con sol", "Clear sky with sun")}</option><option value="studio">${t("Estudio", "Studio")}</option></select></label>
+      <label class="v3-l v3-res">${t("Luz y reflejos", "Lighting")}<select id="v3Env">${[["mirage", "Mirage"], ["dust2", "Dust II"], ["anubis", "Anubis"], ["inferno", "Inferno"], ["nuke", "Nuke"], ["overpass", "Overpass"], ["vertigo", "Vertigo"], ["train", "Train"], ["italy", "Italy"], ["office", "Office"]].map(([i, n]) => `<option value="map:${i}">${t("Cielo de", "Sky of")} ${n}</option>`).join("")}<option value="sky">${t("Cielo despejado con sol", "Clear sky with sun")}</option><option value="studio">${t("Estudio", "Studio")}</option></select></label>
       <label class="v3-check"><input type="checkbox" id="v3Bg"> ${t("Ver el cielo de fondo", "Show the sky as background")}</label>
       <label class="v3-l v3-res">${t("Calidad de la textura", "Texture quality")}<select id="v3Res"><option value="1024">1024</option><option value="2048">2048</option><option value="4096">4096</option></select></label>
     </aside>
@@ -687,9 +728,9 @@ function render() {
     a.click();
   };
   $("#v3Res").onchange = async () => { st.res = +$("#v3Res").value; save(); if (man) { await buildComposite(man); paint(); } };
-  $("#v3Env").value = st.env || "sky";
+  $("#v3Env").value = st.env || "map:mirage";
   $("#v3Bg").checked = st.bg !== false;
-  const syncBg = () => { $("#v3Bg").disabled = $("#v3Env").value !== "sky"; };
+  const syncBg = () => { $("#v3Bg").disabled = $("#v3Env").value === "studio"; };
   $("#v3Env").onchange = () => { st.env = $("#v3Env").value; save(); syncBg(); applyEnv(); };
   $("#v3Bg").onchange = () => { st.bg = $("#v3Bg").checked; save(); applyEnv(); };
   syncBg();

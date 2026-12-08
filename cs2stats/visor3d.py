@@ -1049,3 +1049,52 @@ def wear_name(f, en=False):
         if f < top:
             return eng if en else es
     return WEAR_NAMES[-1][2 if en else 1]
+
+
+# ------------------------------------------------------------------ cielos HDR de los mapas (luz y reflejos)
+# Son los mismos cielos que usa CS2 en cada mapa (materials/skybox/*.vtex_c, panorámicas HDR). Se sacan de tu
+# instalación la primera vez que eliges uno y se guardan como EXR en la caché; no se descarga nada.
+SKIES = [
+    ("mirage", "Mirage", "materials/skybox/sky_de_mirage_exr_"),
+    ("dust2", "Dust II", "materials/skybox/sky_de_dust2_exr_"),
+    ("anubis", "Anubis", "materials/skybox/sky_de_annubis_exr_"),
+    ("inferno", "Inferno", "materials/skybox/test/s2_de_inferno_sky01_exr_"),
+    ("nuke", "Nuke", "materials/skybox/sky_de_nuke_exr_"),
+    ("overpass", "Overpass", "materials/skybox/sky_de_overpass_01_exr_"),
+    ("vertigo", "Vertigo", "materials/skybox/sky_de_vertigo_exr_"),
+    ("train", "Train", "materials/skybox/sky_de_train03_exr_"),
+    ("italy", "Italy", "materials/skybox/cs_italy_s2_skybox_sunset_2_exr_"),
+    ("office", "Office", "materials/skybox/sky_cs_office_45_0_exr_"),
+]
+_sky_lock = threading.Lock()
+
+
+def skies():
+    return [{"id": i, "name": n} for i, n, _ in SKIES]
+
+
+def sky(sid):
+    """Ruta (dentro de la caché) del EXR del cielo de un mapa; lo extrae si aún no está."""
+    found = next((s for s in SKIES if s[0] == sid), None)
+    if not found:
+        raise ValueError("cielo desconocido")
+    out = CACHE / "cielos" / f"{sid}.exr"
+    with _sky_lock:
+        if not out.is_file():
+            import vpk
+            pak = vpk.open(str(_vpk_path()))
+            src = next((n for n in pak if n.startswith(found[2]) and n.endswith(".vtex_c")), None)
+            if not src:
+                raise RuntimeError("Este cielo no está en tu CS2")
+            tmp = CACHE / "cielos" / "_tmp"
+            shutil.rmtree(tmp, ignore_errors=True)
+            tmp.mkdir(parents=True, exist_ok=True)
+            try:
+                _cli(["-i", str(_vpk_path()), "-f", src, "-o", str(tmp), "-d", "-q"], timeout=300)
+                exr = next(tmp.rglob("*.exr"), None)
+                if not exr:
+                    raise RuntimeError("No se pudo extraer el cielo")
+                shutil.move(str(exr), str(out))
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+    return f"cielos/{sid}.exr"
