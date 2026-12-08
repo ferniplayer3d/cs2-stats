@@ -71,6 +71,9 @@ MIGRATIONS = {
         "money_earned": "INTEGER",    # $ del juego ganados (recompensas), registrado en vivo
         "money_spent": "INTEGER",     # $ del juego gastados en compras, registrado en vivo
         "rating_v": "INTEGER",        # versión del rating de la demo: 3 = rating 3.0 (winprob.py); vacío = 1.0
+        "faceit_id": "TEXT",          # id de la partida en FACEIT (cs2stats/faceit.py)
+        "faceit_elo": "INTEGER",      # tu ELO de FACEIT después de la partida (si se sabe)
+        "faceit_delta": "INTEGER",    # ELO ganado o perdido en la partida (si se sabe)
     },
     "rounds": {
         "my_equip": "INTEGER",        # valor de tu equipo al acabar la compra (demo)
@@ -92,6 +95,7 @@ with _lock:
             if col not in have:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
     _conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_matches_external ON matches(external_id)")
+    _conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_matches_faceit ON matches(faceit_id)")
     _conn.execute("CREATE INDEX IF NOT EXISTS ix_matches_steamid ON matches(my_steamid)")
     _conn.commit()
 

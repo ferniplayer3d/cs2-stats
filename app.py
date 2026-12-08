@@ -10,7 +10,7 @@ import json
 import os
 from datetime import datetime
 
-from cs2stats import config, csstats_import, db, gsi, importer, logros, remote, xp
+from cs2stats import config, csstats_import, db, faceit, gsi, importer, logros, remote, xp
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 ** 3  # demos grandes
@@ -59,6 +59,51 @@ def mobile_enter(tok):
 @app.get("/api/xp")
 def xp_status():
     return jsonify(xp.compute())
+
+
+# ---------- FACEIT (cs2stats/faceit.py) ----------
+@app.get("/api/faceit")
+def faceit_panel():
+    p = faceit.panel()
+    # Al abrir la pestaña, si hace más de 10 minutos de la última lectura, se actualiza por detrás
+    prof = faceit.cached_profile()
+    stale = True
+    if prof and prof.get("fetched_at"):
+        try:
+            stale = (datetime.now() - datetime.fromisoformat(prof["fetched_at"])).total_seconds() > 600
+        except ValueError:
+            pass
+    if p["has_key"] and stale and request.args.get("auto") and faceit.sync_async():
+        p["state"] = faceit.state() | {"running": True}
+    return jsonify(p)
+
+
+@app.post("/api/faceit/key")
+def faceit_key():
+    if remote.is_remote(request.environ):
+        return jsonify({"ok": False, "message": "La clave solo se puede cambiar desde el PC"}), 403
+    body = request.get_json(silent=True) or {}
+    if body.get("remove"):
+        faceit.set_key("")
+        return jsonify({"ok": True, "message": "Clave de FACEIT borrada"})
+    k = (body.get("key") or "").strip()
+    if not k or len(k) < 20 or any(c.isspace() for c in k):
+        return jsonify({"ok": False, "message": "Esa clave no parece válida: copia la clave «Server side» entera"}), 400
+    try:
+        faceit._get("/games/" + faceit.GAME, key=k)   # comprobar la clave antes de guardarla
+    except faceit.FaceitError as e:   # una clave mal formada da 400; una que no existe, 401
+        return jsonify({"ok": False, "message": faceit.BAD_KEY if e.code in (400, 401, 403) else str(e)}), 400
+    faceit.set_key(k)
+    faceit.sync_async()
+    return jsonify({"ok": True, "message": "Clave guardada: buscando tu perfil y tus partidas de FACEIT…"})
+
+
+@app.post("/api/faceit/sync")
+def faceit_sync():
+    if not faceit.api_key():
+        return jsonify({"ok": False, "message": "Primero pon tu clave de la API de FACEIT"}), 400
+    started = faceit.sync_async()
+    return jsonify({"ok": True, "message": "Sincronizando con FACEIT…" if started else "Ya se está sincronizando"})
 
 
 @app.post("/api/xp/reset")
@@ -1414,6 +1459,7 @@ if __name__ == "__main__":
         news.start_background(every_hours=6)  # noticias (traducidas), versión y market cap
         from cs2stats import utils_extra
         utils_extra.start_background()        # alertas de precio (cada hora) y copia semanal de la base de datos
+        faceit.start_background()             # partidas y perfil de FACEIT cada 15 min (si hay clave)
         from cs2stats import lineups
         lineups.start_background()            # demos de profesionales en demos\pro (cada 30 s)
         from cs2stats import updater

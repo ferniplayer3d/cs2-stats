@@ -84,6 +84,7 @@ window.cs2Look = (() => {
       <a href="#analisis" data-sub="an-ventaja">Ventaja numérica</a>
       <a href="#analisis" data-sub="an-roles">Rol por mapa</a>
     </div>
+    <a href="#faceit" data-view="faceit" title="FACEIT"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 3.5 9 10.2h8.3l3.2-1.9zM3.5 3.5v17l3.4-2V12.4l10.4-.1z"/></svg><span>FACEIT</span><em class="fc-side-lv" id="faceitBadge" hidden></em></a>
     <a href="#replay" data-view="replay" title="Replay"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9 5 3-5 3z"/></svg><span>Replay</span></a>
     <a href="#lineups" data-view="lineups" title="Lineups"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="2.2"/><path d="M7.8 16.6C10 9 14 5.5 18.5 5"/><circle cx="18.5" cy="5" r="2.5" stroke-dasharray="2 2"/></svg><span>Lineups</span></a>
     <a href="#clips" data-view="clips" title="Clips"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="13" height="11" rx="2.5"/><path d="m16 10.5 5-3v10l-5-3M3 4.5h13"/></svg><span>Clips</span></a>
@@ -129,6 +130,10 @@ window.cs2Look = (() => {
 
 <main id="viewGames" hidden>
   <div id="mjBody"></div>
+</main>
+
+<main id="viewFaceit" hidden>
+  <div id="faceitBody"></div>
 </main>
 
 <main id="viewLogros" hidden>
@@ -429,6 +434,7 @@ window.cs2Look = (() => {
 <script src="/static/analysis.js"></script>
 <script src="/static/nivel.js"></script>
 <script src="/static/logros.js"></script>
+<script src="/static/faceit.js"></script>
 <script src="/static/xp.js"></script>
 <script src="/static/clips.js"></script>
 <script src="/static/replay.js"></script>
