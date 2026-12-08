@@ -279,7 +279,8 @@ def import_html(src):
     if profile.get("summary"):
         profile["imported_at"] = datetime.now().isoformat(timespec="seconds")
         profile["matches_in_file"] = len(matches)
-        db.set_setting("csstats_profile", json.dumps(profile, ensure_ascii=False))
+        profile["steamid"] = me
+        db.set_setting(f"csstats_profile:{me}", json.dumps(profile, ensure_ascii=False))
     return {"ok": True, "new": new, "updated": updated, "merged": merged, "total": len(matches),
             "message": f"csstats: {new} partidas nuevas, {merged} unidas a tus demos, {updated} actualizadas "
                        f"({len(matches)} en el archivo)"}

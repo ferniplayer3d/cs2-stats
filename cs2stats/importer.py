@@ -18,9 +18,94 @@ def excluded_ids():
     return {x.strip() for x in db.get_setting("excluded_steamids", "").split(",") if x.strip()}
 
 
+def found_accounts():
+    """Cuentas añadidas con «Buscar más cuentas» (o a mano): {steamid64: nombre}."""
+    import json
+    try:
+        return json.loads(db.get_setting("cuentas_encontradas") or "{}")
+    except ValueError:
+        return {}
+
+
+def save_found_accounts(d):
+    import json
+    db.set_setting("cuentas_encontradas", json.dumps(d, ensure_ascii=False))
+
+
+def _db_accounts():
+    """Cuentas que ya tienen partidas en la app (aunque Steam ya no las recuerde en este PC)."""
+    return {r["my_steamid"]: r["my_name"] or r["my_steamid"] for r in db.q_all(
+        "SELECT my_steamid, MAX(my_name) my_name FROM matches WHERE my_steamid LIKE '7656%' "
+        "AND my_steamid NOT LIKE '765611900000%' GROUP BY my_steamid")}
+
+
 def accounts():
     ex = excluded_ids()
-    return {k: v for k, v in local_steam_accounts().items() if k not in ex}
+    out = {}
+    for src in (_db_accounts(), found_accounts(), local_steam_accounts()):   # el último nombre manda
+        out.update(src)
+    return {k: v for k, v in out.items() if k not in ex}
+
+
+def match_counts():
+    return {r["my_steamid"]: r["n"] for r in db.q_all(
+        "SELECT my_steamid, COUNT(*) n FROM matches WHERE status='finished' GROUP BY my_steamid")}
+
+
+def migrate_per_account():
+    """Datos que antes eran uno para toda la app y ahora van por cuenta: se asignan una vez a la cuenta a
+    la que pertenecían (el perfil de csstats, a la de sus partidas; el contador de dinero, a la de GSI)."""
+    import json
+    raw = db.get_setting("csstats_profile")
+    if raw:
+        r = db.q_all("SELECT my_steamid FROM matches WHERE source LIKE 'csstats%' GROUP BY my_steamid "
+                     "ORDER BY COUNT(*) DESC LIMIT 1")
+        sid = r[0]["my_steamid"] if r else db.get_setting("gsi_steamid")
+        if sid:
+            prof = json.loads(raw)
+            prof["steamid"] = sid
+            if not db.get_setting(f"csstats_profile:{sid}"):
+                db.set_setting(f"csstats_profile:{sid}", json.dumps(prof, ensure_ascii=False))
+            db.ex("DELETE FROM settings WHERE key='csstats_profile'")
+    g = db.get_setting("gsi_steamid")
+    for k in ("money_baseline", "money_baseline_prev"):
+        v = db.get_setting(k)
+        if v is not None and g:
+            if db.get_setting(f"{k}:{g}") is None:
+                db.set_setting(f"{k}:{g}", v)
+            db.ex("DELETE FROM settings WHERE key=?", (k,))
+
+
+def account_info():
+    """Resumen de cada cuenta por separado (para las tarjetas de Configuración → Mi cuenta)."""
+    out = {}
+    for r in db.q_all("""SELECT my_steamid, COUNT(*) n, SUM(result='W') w, SUM(kills) k, SUM(deaths) d,
+                                AVG(rating) rating, MAX(played_at) last
+                         FROM matches WHERE status='finished' GROUP BY my_steamid"""):
+        out[r["my_steamid"]] = {"matches": r["n"], "winrate": round(100 * (r["w"] or 0) / r["n"], 1) if r["n"] else None,
+                                "kd": round(r["k"] / r["d"], 2) if r["d"] else None,
+                                "rating": round(r["rating"], 2) if r["rating"] else None, "last": r["last"]}
+    for r in db.q_all("""SELECT my_steamid, premier_new FROM matches m WHERE premier_new IS NOT NULL
+                         AND played_at = (SELECT MAX(played_at) FROM matches x WHERE x.my_steamid = m.my_steamid
+                                          AND x.premier_new IS NOT NULL)"""):
+        out.setdefault(r["my_steamid"], {})["premier"] = r["premier_new"]
+    for sid in out:
+        out[sid]["csstats"] = bool(db.get_setting(f"csstats_profile:{sid}"))
+    return out
+
+
+def ensure_active():
+    """La cuenta que se ve en la app. Si no hay ninguna elegida (o ya no está), la de la última partida
+    en vivo y, si no, la que más partidas tiene."""
+    acc = accounts()
+    cur = db.active_account()
+    if cur in acc:
+        return cur
+    counts = match_counts()
+    g = db.get_setting("gsi_steamid")
+    pick = g if g in acc and counts.get(g) else max(acc, key=lambda k: counts.get(k, 0), default=None)
+    db.set_setting(db.ACTIVE_KEY, pick or "")
+    return pick
 
 
 def my_ids():
@@ -30,6 +115,7 @@ def my_ids():
         ids.insert(0, g)
     extra = db.get_setting("extra_steamids", "")
     ids += [x.strip() for x in extra.split(",") if x.strip()]
+    ids += [i for i in found_accounts() if i not in ids]
     ex = excluded_ids()
     return [i for i in ids if i not in ex]
 

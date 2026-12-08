@@ -92,6 +92,9 @@ def _rarity(desc):
 
 
 def my_steamid():
+    act = db.active_account()
+    if act:
+        return act   # el inventario es el de la cuenta que estás viendo en la app
     r = db.q1("SELECT my_steamid FROM matches WHERE my_steamid LIKE '7656%' GROUP BY my_steamid ORDER BY COUNT(*) DESC LIMIT 1")
     return r["my_steamid"] if r else db.get_setting("gsi_steamid")
 
@@ -145,10 +148,11 @@ def refresh():
 
 
 def latest():
-    s = db.q1("SELECT * FROM inventory_snapshots ORDER BY at DESC LIMIT 1")
+    sid = my_steamid() or ""
+    s = db.q1("SELECT * FROM inventory_snapshots WHERE steamid=? ORDER BY at DESC LIMIT 1", (sid,))
     if s:
         s["data"] = json.loads(s["data"])
-    hist = db.q("SELECT at, total_eur FROM inventory_snapshots ORDER BY at")
+    hist = db.q("SELECT at, total_eur FROM inventory_snapshots WHERE steamid=? ORDER BY at", (sid,))
     return {"snapshot": s, "history": hist, "status": status}
 
 
@@ -156,7 +160,8 @@ def start_background(every_hours=6):
     def loop():
         time.sleep(30)
         while True:
-            last = db.q1("SELECT at FROM inventory_snapshots ORDER BY at DESC LIMIT 1")
+            last = db.q1("SELECT at FROM inventory_snapshots WHERE steamid=? ORDER BY at DESC LIMIT 1",
+                         (my_steamid() or "",))
             age = (datetime.now() - datetime.fromisoformat(last["at"])).total_seconds() if last else 1e9
             if age > every_hours * 3600:
                 refresh()

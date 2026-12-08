@@ -92,10 +92,44 @@ with _lock:
             if col not in have:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
     _conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_matches_external ON matches(external_id)")
+    _conn.execute("CREATE INDEX IF NOT EXISTS ix_matches_steamid ON matches(my_steamid)")
     _conn.commit()
 
 
+# ---------------------------------------------------------------- una cuenta cada vez
+# Las páginas de la app ven solo las partidas de la cuenta elegida (ajuste «cuenta_activa»): una segunda
+# conexión tiene una vista temporal «matches» que tapa la tabla real y filtra por esa cuenta. Como el resto
+# de tablas (rondas, armas, jugadores…) se consultan a través de matches, todo queda separado sin tocar
+# cada consulta. Lo que funciona por detrás (GSI, importar demos, csstats, descargas) sigue viendo todas.
+ACTIVE_KEY = "cuenta_activa"
+_rconn = connect()
+_rconn.execute(f"""CREATE TEMP VIEW matches AS SELECT * FROM main.matches
+                   WHERE my_steamid IS NULL OR my_steamid = ''
+                      OR my_steamid = (SELECT value FROM main.settings WHERE key='{ACTIVE_KEY}')
+                      OR NOT EXISTS (SELECT 1 FROM main.settings WHERE key='{ACTIVE_KEY}' AND value != '')""")
+_scope = threading.local()
+
+
+def scoped(on=True):
+    """Activa (o no) el filtro por cuenta para las lecturas de este hilo (cada petición de la web)."""
+    _scope.on = on
+
+
+def _rc():
+    return _rconn if getattr(_scope, "on", False) else _conn
+
+
+def active_account():
+    return get_setting(ACTIVE_KEY) or None
+
+
 def q(sql, args=()):
+    with _lock:
+        return [dict(r) for r in _rc().execute(sql, args).fetchall()]
+
+
+def q_all(sql, args=()):
+    """Como q, pero viendo las partidas de todas las cuentas aunque se llame desde una página."""
     with _lock:
         return [dict(r) for r in _conn.execute(sql, args).fetchall()]
 

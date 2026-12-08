@@ -159,6 +159,57 @@ def local_steam_accounts():
     return out
 
 
+STEAMID64_BASE = 76561197960265728   # SteamID64 = esta base + el número de cuenta de las carpetas userdata
+
+
+def _steam_installs():
+    """Todas las carpetas de Steam del PC: la del registro y las típicas de cada disco (otro Steam, otro
+    usuario de Windows, una copia vieja…)."""
+    out = []
+    sp = steam_path()
+    if sp:
+        out.append(sp)
+    for drv in _fixed_drives():
+        for sub in _COMMON:
+            p = drv / sub
+            if (p / "config").is_dir() or (p / "userdata").is_dir():
+                if not any(p.resolve() == o.resolve() for o in out):
+                    out.append(p)
+    return out
+
+
+def search_steam_accounts():
+    """Busca a fondo las cuentas de Steam usadas en este PC: {steamid64: nombre}.
+
+    Lee el loginusers.vdf de cada Steam que encuentre y además las carpetas userdata (quedan aunque
+    Steam haya olvidado la cuenta en la pantalla de inicio de sesión); el nombre sale de su localconfig."""
+    out = {}
+    for sp in _steam_installs():
+        f = sp / "config" / "loginusers.vdf"
+        if f.is_file():
+            text = f.read_text(encoding="utf-8", errors="ignore")
+            for m in re.finditer(r'"(7656\d{13})"\s*\{([^}]*)\}', text):
+                out.setdefault(m.group(1), dict(_vdf_pairs(m.group(2))).get("PersonaName") or m.group(1))
+        ud = sp / "userdata"
+        if ud.is_dir():
+            for d in ud.iterdir():
+                if not (d.is_dir() and d.name.isdigit() and int(d.name) > 0):
+                    continue
+                sid = str(STEAMID64_BASE + int(d.name))
+                name = None
+                lc = d / "config" / "localconfig.vdf"
+                if lc.is_file():
+                    try:
+                        m = re.search(r'"PersonaName"\s+"([^"]*)"', lc.read_text(encoding="utf-8", errors="ignore"))
+                        name = m.group(1) if m else None
+                    except OSError:
+                        pass
+                if name or (d / "730").is_dir():   # sin nombre, solo si ha jugado a CS2 (AppID 730)
+                    if not out.get(sid) or out[sid] == sid:
+                        out[sid] = name or sid
+    return out
+
+
 def gsi_token():
     if TOKEN_FILE.exists():
         return TOKEN_FILE.read_text().strip()

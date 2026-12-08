@@ -807,8 +807,43 @@ async function pollStatus() {
     $("#scanTxt").textContent = sc.running ? `Analizando demo${sc.queue > 1 ? "s (" + sc.queue + ")" : ""}…` : s.pending ? `${s.pending} demo(s) nuevas` : "Demos al día";
     if (wasScanning && !sc.running) { refresh(); if (sc.last_message) toast(sc.last_message); }
     wasScanning = sc.running;
+    renderAccPick(s);
     return s;
   } catch { }
+}
+
+// ---------- Cuenta de Steam que se ve (cada una con sus estadísticas, sin mezclarse) ----------
+let accKey = null, accActive = undefined;
+function renderAccPick(s) {
+  const el = $("#accPick"), acc = Object.entries(s.accounts || {}), n = s.account_matches || {};
+  const key = JSON.stringify([s.active_account, acc, n]);
+  if (key === accKey) return;
+  accKey = key;
+  if (accActive !== undefined && accActive !== s.active_account) {   // cambió (a mano o al entrar en CS2 con otra)
+    toast(`Viendo las estadísticas de ${(s.accounts || {})[s.active_account] || "otra cuenta"}`, 4000);
+    refresh();
+  }
+  accActive = s.active_account;
+  if (!acc.length) { el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = `<label title="Cada cuenta tiene sus propias estadísticas: no se mezclan">Cuenta
+      <select id="accSel">${acc.map(([id, nm]) => `<option value="${id}"${id === s.active_account ? " selected" : ""}>${esc(nm)} · ${n[id] || 0} partidas</option>`).join("")}</select></label>
+    ${acc.length === 1 ? `<button id="accFind" class="btn ghost sm" title="Busca otras cuentas de Steam usadas en este PC">Buscar más cuentas</button>` : ""}`;
+  $("#accSel").onchange = async e => {
+    const r = await fetch("/api/accounts/active", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: e.target.value }) }).then(r => r.json());
+    if (!r.ok) toast(r.message, 4000);
+    pollStatus();
+  };
+  const f = $("#accFind");
+  if (f) f.onclick = () => searchAccounts();
+}
+async function searchAccounts(manual) {
+  toast("Buscando cuentas de Steam en este PC…", 2500);
+  const r = await fetch("/api/accounts/search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ manual: manual || "" }) }).then(r => r.json()).catch(() => ({ ok: false, message: "No se pudo buscar" }));
+  toast(r.message, 6000);
+  await pollStatus();
+  if ($("#settings")?.open) openSettings();
+  return r;
 }
 // ---------- Barra de progreso: procesado de la última partida ----------
 let procShown = null, procHideT = null;
@@ -1035,7 +1070,7 @@ function aboutPageHTML(upd) {
 }
 
 async function openSettings() {
-  const [s, ad, money, as, tilt, upd] = await Promise.all([api("/api/status"), api("/api/autodemo"), api("/api/money"), api("/api/autostart"), api("/api/tilt"), api("/api/update")]);
+  const [s, ad, money, as, tilt, upd] = await Promise.all([api("/api/status?cuentas=1"), api("/api/autodemo"), api("/api/money"), api("/api/autostart"), api("/api/tilt"), api("/api/update")]);
   const st = ad.status, w = ad.webapi;
   const AD_ST = { ok: ["descargada", "up"], caducada: ["caducada en Valve", ""], error: ["error", "down"], pendiente: ["Valve aún la prepara", ""] };
   const errN = s.errors.length;
@@ -1139,10 +1174,33 @@ async function openSettings() {
         <div style="margin-top:6px"><button class="btn" id="btnGsi">${s.gsi_installed ? "Reinstalar" : "Instalar"} GSI</button></div>
         <div style="color:var(--muted);font-size:calc(12px * var(--fs));margin-top:4px">Última señal del juego: ${s.gsi_last ? date(s.gsi_last) : "nunca"}</div></div>${E}
       ${P("cuenta")}
-      <div class="item"><b>Tus cuentas (detectadas en este PC)</b>
-        ${Object.entries(s.accounts).map(([id, n]) => `<div class="acc-row">${esc(n)} <code>${id}</code>${Object.keys(s.accounts).length > 1 ? ` <button class="btn ghost sm" data-acc-ex="${id}" data-acc-n="${esc(n)}">Quitar de la app</button>` : ""}</div>`).join("") || "—"}
-        ${Object.keys(s.excluded || {}).length ? `<div class="acc-ex"><small class="muted">Quitadas (sus partidas nuevas no se cuentan):</small>${Object.entries(s.excluded).map(([id, n]) => `<div class="acc-row muted">${esc(n)} <code>${id}</code> <button class="btn ghost sm" data-acc-in="${id}">Volver a añadir</button></div>`).join("")}</div>` : ""}
-        <p class="aim-note">Salen todas las cuentas que han iniciado sesión en Steam en este PC. Si alguna no es tuya (o no la quieres en tus estadísticas), quítala: se ignoran sus partidas nuevas en vivo y en las demos. Las que ya estaban importadas no se borran.</p></div>${E}
+      <div class="item acc-intro"><b>Tus cuentas (detectadas en este PC)</b>
+        <p class="aim-note">Cada cuenta va por separado: sus partidas y estadísticas no se mezclan con las de las demás. Pulsa una tarjeta para ver en la app los datos de esa cuenta (también puedes cambiarla con el selector «Cuenta» de arriba; al entrar en CS2 con otra cuenta, la app cambia sola a esa).</p></div>
+      <div class="acc-cards" role="radiogroup" aria-label="Cuenta que ves en la app">
+        ${Object.entries(s.accounts).map(([id, n]) => {
+          const on = id === s.active_account, i = (s.account_info || {})[id] || {};
+          return `<div class="acc-card${on ? " on" : ""}" role="radio" aria-checked="${on}" tabindex="0" data-acc-use="${id}">
+            <div class="acc-card-h"><span class="acc-radio" aria-hidden="true"></span><span class="acc-name" translate="no">${esc(n)}</span>${on ? `<span class="tag">la que ves ahora</span>` : ""}</div>
+            <code>${id}</code>
+            <div class="acc-stats">
+              <span><b>${(i.matches || 0).toLocaleString("es-ES")}</b> partidas</span>
+              <span><b>${i.winrate != null ? fmt(i.winrate, 1) + "%" : "—"}</b> victorias</span>
+              <span><b>${i.kd != null ? fmt(i.kd, 2) : "—"}</b> K/D</span>
+              <span><b>${i.rating != null ? fmt(i.rating, 2) : "—"}</b> rating</span>
+              ${i.premier ? `<span><b>${Number(i.premier).toLocaleString("es-ES")}</b> Premier</span>` : ""}
+            </div>
+            <small class="muted">${i.last ? "Última partida: " + date(i.last) : "Sin partidas todavía"}${i.csstats ? " · con perfil de csstats" : ""}</small>
+            ${Object.keys(s.accounts).length > 1 ? `<div class="acc-card-f"><button class="btn ghost sm" data-acc-ex="${id}" data-acc-n="${esc(n)}">Quitar de la app</button></div>` : ""}
+          </div>`; }).join("") || `<div class="item muted">No he encontrado ninguna cuenta de Steam en este PC.</div>`}
+      </div>
+      <div class="item"><b>Buscar más cuentas</b>
+        <div class="acc-find"><button class="btn sm" id="accFindSet">Buscar más cuentas</button>
+          <input id="accManual" placeholder="SteamID64 o enlace de tu perfil de Steam" aria-label="Añadir una cuenta a mano">
+          <button class="btn ghost sm" id="accAddSet">Añadir</button></div>
+        <p class="aim-note">Revisa todos los Steam del PC, también cuentas que Steam ya no recuerda; si no aparece, pega su enlace de perfil.</p></div>
+      ${Object.keys(s.excluded || {}).length ? `<div class="item"><b>Quitadas de la app (sus partidas nuevas no se cuentan)</b>${Object.entries(s.excluded).map(([id, n]) => `<div class="acc-row muted"><span translate="no">${esc(n)}</span> <code>${id}</code> <button class="btn ghost sm" data-acc-in="${id}">Volver a añadir</button></div>`).join("")}
+        <p class="aim-note">Si alguna no es tuya, quítala: se ignoran sus partidas nuevas en vivo y en las demos. Las que ya estaban importadas no se borran.</p></div>` : ""}
+      ${E}
       ${P("guardado")}<div id="savesPage"><div class="item muted">Cargando…</div></div>${E}
       ${P("carpetas")}
       <div class="item"><b>Carpetas donde busco demos (cada 10 minutos)</b>${s.demo_folders.map(f => `<code>${esc(f)}</code> <small class="muted">${f === s.upload_dir ? "carpeta de la app (demos importadas y descargadas)" : "de tu CS2, detectada automáticamente"}</small>`).join("<br>")}
@@ -1164,6 +1222,17 @@ async function openSettings() {
   document.querySelectorAll("[data-acc-ex]").forEach(b => b.onclick = async () => {
     if (!confirm(`¿Quitar la cuenta ${b.dataset.accN} de la app? Sus partidas nuevas dejarán de contarse (las ya importadas no se borran). Puedes volver a añadirla aquí mismo.`)) return;
     const r = await post("/api/accounts/exclude", { id: b.dataset.accEx, exclude: true }); toast(r.ok ? "Cuenta quitada" : r.message, 4000); openSettings(); });
+  const useAcc = async id => {
+    if (id === accActive) return;
+    const r = await post("/api/accounts/active", { id }); if (!r.ok) toast(r.message, 4000); await pollStatus(); openSettings(); };
+  document.querySelectorAll("[data-acc-use]").forEach(c => {
+    c.onclick = e => { if (!e.target.closest("button")) useAcc(c.dataset.accUse); };
+    c.onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && e.target === c) { e.preventDefault(); useAcc(c.dataset.accUse); } };
+  });
+  $("#accFindSet").onclick = () => searchAccounts();
+  const addManual = async () => { const v = $("#accManual").value.trim(); if (!v) { $("#accManual").focus(); return; } await searchAccounts(v); };
+  $("#accAddSet").onclick = addManual;
+  $("#accManual").onkeydown = e => { if (e.key === "Enter") addManual(); };
   document.querySelectorAll("[data-acc-in]").forEach(b => b.onclick = async () => {
     await post("/api/accounts/exclude", { id: b.dataset.accIn, exclude: false }); toast("Cuenta añadida de nuevo", 4000); openSettings(); });
   $("#btnGsi").onclick = async () => { const r = await api("/api/install-gsi", { method: "POST" }); toast(r.message, 6000); openSettings(); };
@@ -1868,7 +1937,7 @@ const Panels = (() => {
 // Ventana de ayuda: cómo guardar el historial de csstats.gg (la página solo trae las partidas cargadas)
 $("#btnCs").onclick = async () => {
   const st = await api("/api/status").catch(() => null);
-  const acc = Object.entries((st && st.accounts) || {});
+  const acc = Object.entries((st && st.accounts) || {}).sort(([a], [b]) => (b === st.active_account) - (a === st.active_account));
   const links = acc.length
     ? acc.map(([id, n]) => `<a class="btn primary sm" href="https://csstats.gg/player/${id}" target="_blank" rel="noopener">Abrir el perfil de ${esc(n)}</a>`).join(" ")
     : `<a class="btn primary sm" href="https://csstats.gg/" target="_blank" rel="noopener">Abrir csstats.gg</a> <small class="muted">(no he encontrado tu cuenta de Steam en este PC: búscate por tu nombre)</small>`;

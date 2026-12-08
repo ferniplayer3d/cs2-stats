@@ -84,6 +84,32 @@ button, select, input { font: inherit; color: inherit; }
 .top-center { display: flex; flex-direction: column; align-items: center; gap: 6px; justify-self: center; }
 .top-right { display: flex; align-items: center; gap: 12px; justify-content: flex-end; min-width: 0; flex-wrap: wrap; }
 .top-center .status { font-size: calc(12px * var(--fs)); }
+/* Cuenta de Steam que se ve: cada una con sus estadísticas */
+.acc-pick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center;
+  font-size: calc(12px * var(--fs)); color: var(--text-2); }
+.acc-pick[hidden] { display: none; }
+.acc-pick select, .acc-find input {
+  margin-left: 6px; background: var(--surface); border: 1px solid var(--border); color: var(--text);
+  border-radius: 8px; padding: 5px 8px; max-width: 100%;
+}
+.acc-pick select:focus, .acc-find input:focus { outline: none; border-color: var(--accent); box-shadow: var(--glow); }
+.acc-find { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.acc-find input { margin-left: 0; flex: 1 1 220px; min-width: 0; }
+/* Configuración → Mi cuenta: una tarjeta por cuenta; la elegida es la que se ve en la app */
+.acc-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.acc-card { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 10px; cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--border); transition: border-color .2s, box-shadow .2s; }
+.acc-card:hover { border-color: rgb(var(--acc-rgb) / .6); }
+.acc-card:focus-visible { outline: 2px solid var(--neon); outline-offset: 2px; }
+.acc-card.on { border-color: var(--accent); box-shadow: var(--glow); cursor: default; }
+.acc-card-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.acc-name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.acc-radio { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid var(--muted); }
+.acc-card.on .acc-radio { border-color: var(--neon); background: radial-gradient(circle, var(--neon) 0 3px, transparent 4px); }
+.acc-card code { font-size: calc(11px * var(--fs)); color: var(--muted); }
+.acc-stats { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: calc(12px * var(--fs)); color: var(--text-2); }
+.acc-stats b { color: var(--text); }
+.acc-card-f { margin-top: 2px; }
 /* Rango Premier con el color de su franja en CS2 (--tier lo pone la app según el rating) */
 .premier { --tier: #b0c3d9; display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .premier[hidden] { display: none; }

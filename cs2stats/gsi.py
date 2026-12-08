@@ -227,7 +227,10 @@ def _handle(p):
     if me in excluded:
         return  # cuenta eliminada de la app: no se registra
     if me and not me.startswith("765611900000"):  # el simulador no cuenta como tu cuenta
-        db.set_setting("gsi_steamid", me)
+        if db.get_setting("gsi_steamid") != me:
+            # Has entrado en CS2 con otra cuenta: la app pasa a enseñar esa (luego puedes cambiarla a mano)
+            db.set_setting("gsi_steamid", me)
+            db.set_setting(db.ACTIVE_KEY, me)
     m = p.get("map")
     if not m:
         return  # en el menú

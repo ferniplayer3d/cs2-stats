@@ -26,6 +26,23 @@ def gsi_endpoint():
     return "", 200
 
 
+# ---------- Una cuenta cada vez ----------
+# Las páginas (peticiones GET a /api/) solo ven las partidas de la cuenta elegida arriba (db.py). Importar,
+# GSI y el resto de trabajos de fondo siguen viendo todas para no duplicar ni perder partidas.
+@app.before_request
+def _account_scope():
+    db.scoped(request.path.startswith("/api/") and (request.method == "GET" or request.path == "/api/money/reset"))
+
+
+@app.teardown_request
+def _account_scope_end(_exc=None):
+    db.scoped(False)
+
+
+def _acc_key(k):
+    return f"{k}:{db.active_account() or ''}"
+
+
 # ---------- Filtros ----------
 def _where():
     w, a = ["status='finished'"], []
@@ -90,7 +107,7 @@ def premier_seasons():
     csstats da el rating final de cada temporada; la siguiente empieza en la primera
     partida Premier posterior a la última que terminó con ese rating.
     """
-    raw = db.get_setting("csstats_profile")
+    raw = db.get_setting(_acc_key("csstats_profile"))
     if not raw:
         return []
     prof = json.loads(raw)
@@ -422,11 +439,11 @@ def money_total():
                         COUNT(*) n, SUM(status='live') live
                  FROM matches WHERE money_spent IS NOT NULL OR money_earned IS NOT NULL""")
     # Reinicio del contador: no se borra nada, se resta lo que había en el momento de reiniciar
-    base = json.loads(db.get_setting("money_baseline") or "null") or {"earned": 0, "spent": 0, "n": 0, "at": None}
+    base = json.loads(db.get_setting(_acc_key("money_baseline")) or "null") or {"earned": 0, "spent": 0, "n": 0, "at": None}
     earned, spent = a["earned"] - base["earned"], a["spent"] - base["spent"]
     return jsonify({"earned": earned, "spent": spent, "total": earned - spent,
                     "matches": max(0, a["n"] - base["n"]), "live": bool(a["live"]), "reset_at": base["at"],
-                    "can_undo": bool(db.get_setting("money_baseline_prev"))})
+                    "can_undo": bool(db.get_setting(_acc_key("money_baseline_prev")))})
 
 
 @app.post("/api/money/reset")
@@ -434,18 +451,18 @@ def money_reset():
     """Pone GANADO/GASTADO/TOTAL a 0. Exige confirmación explícita (la web pide estar seguro dos veces)."""
     body = request.get_json(silent=True) or {}
     if body.get("undo"):
-        prev = db.get_setting("money_baseline_prev")
+        prev = db.get_setting(_acc_key("money_baseline_prev"))
         if prev is None:
             return jsonify({"ok": False, "message": "No hay ningún reinicio que deshacer"}), 400
-        db.set_setting("money_baseline", prev)
-        db.ex("DELETE FROM settings WHERE key='money_baseline_prev'")
+        db.set_setting(_acc_key("money_baseline"), prev)
+        db.ex("DELETE FROM settings WHERE key=?", (_acc_key("money_baseline_prev"),))
         return jsonify({"ok": True, "message": "Reinicio deshecho: vuelves a ver el acumulado anterior"})
     if body.get("confirm") != "REINICIAR":
         return jsonify({"ok": False, "message": "Falta la confirmación"}), 400
     a = db.q1("""SELECT COALESCE(SUM(money_earned), 0) earned, COALESCE(SUM(money_spent), 0) spent, COUNT(*) n
                  FROM matches WHERE money_spent IS NOT NULL OR money_earned IS NOT NULL""")
-    db.set_setting("money_baseline_prev", db.get_setting("money_baseline") or "null")
-    db.set_setting("money_baseline", json.dumps({"earned": a["earned"], "spent": a["spent"], "n": a["n"],
+    db.set_setting(_acc_key("money_baseline_prev"), db.get_setting(_acc_key("money_baseline")) or "null")
+    db.set_setting(_acc_key("money_baseline"), json.dumps({"earned": a["earned"], "spent": a["spent"], "n": a["n"],
                                                  "at": datetime.now().isoformat(timespec="seconds")}))
     return jsonify({"ok": True, "message": "Contador de dinero a 0"})
 
@@ -621,11 +638,16 @@ def status():
     d = config.cs2_game_dir()
     cfg = d / "cfg" / config.GSI_CFG_NAME if d else None
     ex = importer.excluded_ids()
+    active = importer.ensure_active()
+    counts = importer.match_counts()
     return jsonify({
+        "active_account": active,
+        "account_matches": {k: counts.get(k, 0) for k in importer.accounts()},
+        "account_info": importer.account_info() if request.args.get("cuentas") else None,
         "cs2_dir": str(d) if d else None,
         "cs2_how": det["how"],
         "upload_dir": str(config.UPLOAD_DIR),
-        "excluded": {i: n for i, n in config.local_steam_accounts().items() if i in ex},
+        "excluded": {i: n for i, n in {**importer.found_accounts(), **config.local_steam_accounts()}.items() if i in ex},
         "gsi_installed": bool(cfg and cfg.exists()),
         "gsi_last": gsi.live["last"],
         "accounts": importer.accounts(),
@@ -652,7 +674,83 @@ def accounts_exclude():
     else:
         ex.discard(sid)
     db.set_setting("excluded_steamids", ",".join(sorted(ex)))
+    importer.ensure_active()   # si quitas la cuenta que estabas viendo, pasa a otra
     return jsonify(ok=True)
+
+
+@app.post("/api/accounts/active")
+def accounts_active():
+    """Elegir qué cuenta se ve en la app: sus estadísticas van por separado de las demás."""
+    sid = str((request.get_json(silent=True) or {}).get("id") or "")
+    if sid not in importer.accounts():
+        return jsonify(ok=False, message="Esa cuenta no está en la app"), 400
+    db.set_setting(db.ACTIVE_KEY, sid)
+    return jsonify(ok=True, active=sid)
+
+
+@app.post("/api/accounts/search")
+def accounts_search():
+    """«Buscar más cuentas»: revisa todos los Steam del PC (también carpetas userdata) y, si se pasa
+    un SteamID64 o un enlace de perfil, añade esa cuenta a mano."""
+    b = request.get_json(silent=True) or {}
+    found = importer.found_accounts()
+    before = set(importer.accounts())
+    manual = str(b.get("manual") or "").strip()
+    if manual:
+        try:
+            sid, name = _resolve_steam_profile(manual)
+        except ValueError as e:
+            return jsonify(ok=False, message=str(e)), 400
+        found[sid] = name
+    try:
+        for sid, name in config.search_steam_accounts().items():
+            found.setdefault(sid, name)
+    except OSError as e:
+        print("[cuentas]", e)
+    importer.save_found_accounts(found)
+    ex = importer.excluded_ids()
+    if manual and sid in ex:   # añadirla a mano es volver a quererla en la app
+        ex.discard(sid)
+        db.set_setting("excluded_steamids", ",".join(sorted(ex)))
+    new = {k: v for k, v in importer.accounts().items() if k not in before}
+    hidden = {k: v for k, v in found.items() if k in importer.excluded_ids()}
+    if new:
+        msg = "Cuentas nuevas: " + ", ".join(new.values())
+    elif hidden:
+        msg = "No hay cuentas nuevas. Quitaste de la app: " + ", ".join(hidden.values()) + " (puedes volver a añadirla en Configuración → Mi cuenta)"
+    else:
+        msg = "No he encontrado más cuentas en este PC. Puedes añadir una a mano con su enlace de perfil de Steam."
+    return jsonify(ok=True, new=new, message=msg)
+
+
+def _resolve_steam_profile(text):
+    """SteamID64, steamcommunity.com/profiles/<id> o steamcommunity.com/id/<nombre> -> (steamid64, nombre)."""
+    import re
+    import urllib.parse
+    import urllib.request
+    m = re.search(r"(7656\d{13})", text)
+    vanity = None if m else re.search(r"steamcommunity\.com/id/([A-Za-z0-9_-]+)", text)
+    if not m and not vanity:
+        if re.fullmatch(r"[A-Za-z0-9_-]{2,32}", text):
+            vanity = re.match(r"(.*)", text)
+        else:
+            raise ValueError("Pega tu SteamID64 (7656…) o el enlace de tu perfil de Steam")
+    url = (f"https://steamcommunity.com/profiles/{m.group(1)}?xml=1" if m else
+           f"https://steamcommunity.com/id/{urllib.parse.quote(vanity.group(1))}?xml=1")
+    name = None
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (cs2stats-local)"})
+        xml = urllib.request.urlopen(req, timeout=8).read().decode("utf-8", "ignore")
+        sid = re.search(r"<steamID64>(\d+)</steamID64>", xml)
+        nm = re.search(r"<steamID><!\[CDATA\[(.*?)\]\]></steamID>", xml, re.S)
+        name = nm.group(1).strip() if nm else None
+        if sid:
+            return sid.group(1), name or sid.group(1)
+    except OSError:
+        pass
+    if m:
+        return m.group(1), m.group(1)
+    raise ValueError("No he encontrado ese perfil de Steam (o no hay conexión)")
 
 
 @app.post("/api/scan")
@@ -1046,7 +1144,7 @@ def ui_prefs_set():
 
 @app.get("/api/csstats-profile")
 def csstats_profile():
-    raw = db.get_setting("csstats_profile")
+    raw = db.get_setting(_acc_key("csstats_profile"))
     return jsonify(json.loads(raw) if raw else None)
 
 
@@ -1196,6 +1294,8 @@ if __name__ == "__main__":
     if config.PORT == 3030:  # una copia de pruebas en otro puerto no toca el .cfg de CS2
         ok, msg = config.install_gsi_cfg()
         print("[GSI]", msg)
+    importer.migrate_per_account()
+    importer.ensure_active()
     importer.start_background(interval=600)  # busca demos nuevas en las carpetas cada 10 minutos
     if config.PORT == 3030:  # la copia de pruebas no descarga ni actualiza sola
         from cs2stats import autodemo, inventory

@@ -99,8 +99,9 @@ def backup_path(name):
 # ---------------------------------------------------------------- Alertas de precio
 def inventory_items():
     """Objetos de tu último inventario con su precio actual (para elegir alertas)."""
-    from . import inventory  # noqa: F401  (crea su tabla si la app aún no la ha creado)
-    s = db.q1("SELECT data FROM inventory_snapshots ORDER BY at DESC LIMIT 1")
+    from . import inventory  # (crea su tabla si la app aún no la ha creado)
+    s = db.q1("SELECT data FROM inventory_snapshots WHERE steamid=? ORDER BY at DESC LIMIT 1",
+              (inventory.my_steamid() or "",))
     if not s:
         return []
     items = json.loads(s["data"])
