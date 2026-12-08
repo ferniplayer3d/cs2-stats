@@ -26,6 +26,7 @@ from pathlib import Path
 from .config import DATA_DIR, cs2_game_dir
 
 CACHE = DATA_DIR / "visor3d"
+CAT_VERSION = 2                  # solo el catalogo (nombres y lista de skins): va en el nombre de su cache
 VERSION = 9                      # súbelo si cambia el formato de lo preparado (se rehace todo)
 CLI_VERSION = "21.2"
 CLI_URL = (f"https://github.com/ValveResourceFormat/ValveResourceFormat/releases/download/{CLI_VERSION}/"
@@ -310,7 +311,7 @@ _GEMS = {"ruby": ("Rubí", "Ruby"), "sapphire": ("Zafiro", "Sapphire"), "blackpe
          "emerald": ("Esmeralda", "Emerald")}
 
 
-def _variant(kit, lang):
+def _variant(kit, lang, collection=None):
     """Etiqueta corta para distinguir paint kits que comparten nombre."""
     en = lang == "en"
     m = re.search(r"phase(\d)", kit)
@@ -319,15 +320,13 @@ def _variant(kit, lang):
     for k, (es_, en_) in _GEMS.items():
         if k in kit:
             return en_ if en else es_
-    if kit.endswith("_knife"):
-        return "knife" if en else "cuchillo"
-    return kit
+    return collection or ""
 
 
 def catalog(lang="es"):
     """Armas con sus skins (las que CS2 tiene de verdad para cada arma, por sus iconos generados)."""
     CACHE.mkdir(parents=True, exist_ok=True)
-    f = CACHE / f"catalogo-{lang}.json"
+    f = CACHE / f"catalogo{CAT_VERSION}-{lang}.json"
     stamp = _vpk_stamp()
     if f.exists():
         try:
@@ -339,7 +338,7 @@ def catalog(lang="es"):
     import vpk
     pak = vpk.open(str(_vpk_path()))
     ig = _kv1(pak.get_file("scripts/items/items_game.txt").read().decode("utf-8", "replace"))["items_game"]
-    loc = {}
+    loc, loc_en = {}, {}
     for name in (f"resource/csgo_{'english' if lang == 'en' else 'spanish'}.txt", "resource/csgo_english.txt"):
         try:
             raw = pak.get_file(name).read()
@@ -348,9 +347,17 @@ def catalog(lang="es"):
         text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8", "replace")
         for k, v in re.findall(r'"([^"\n]+)"\s+"((?:[^"\\\n]|\\.)*)"', text):
             loc.setdefault(k.lower(), v)
+            if name.endswith("english.txt"):
+                loc_en.setdefault(k.lower(), v)
 
     def tr(tag):
         return loc.get((tag or "").lstrip("#").lower()) or ""
+
+    def game_name(tag, fallback):
+        """Nombre del arma como sale en el juego: el original en ingles, que CS2 usa para casi todas
+        (Paracord, Karambit, Desert Eagle...), sin la palabra Knife."""
+        n = loc_en.get((tag or "").lstrip("#").lower()) or tr(tag) or fallback
+        return re.sub(r"\s+Knife$", "", n)
 
     prefabs = ig.get("prefabs") or {}
 
@@ -371,10 +378,10 @@ def catalog(lang="es"):
         cls = it.get("name") or ""
         model = r.get("model_player") or ""
         if cls.startswith("weapon_") and "weapons/models/" in model:
-            weapons[cls[7:]] = {"id": cls[7:], "name": tr(r.get("item_name")) or cls[7:], "model": model,
+            weapons[cls[7:]] = {"id": cls[7:], "name": game_name(r.get("item_name"), cls[7:]), "model": model,
                                 "knife": "knife" in cls or "bayonet" in cls, "icon": cls}
         elif "hands_paintable" in (it.get("prefab") or "") and "/arms/glove_" in model:
-            weapons[cls] = {"id": cls, "name": tr(r.get("item_name")) or cls, "model": model,
+            weapons[cls] = {"id": cls, "name": game_name(r.get("item_name"), cls), "model": model,
                             "knife": False, "glove": True, "icon": cls}
     kits = {}
     for idx, k in (ig.get("paint_kits") or {}).items():
@@ -382,7 +389,8 @@ def catalog(lang="es"):
             kits[k["name"]] = {"id": int(idx), "name": k["name"], "tag": tr(k.get("description_tag")) or k["name"],
                                "style": int(k.get("style") or 0), "legacy": k.get("use_legacy_model") == "1",
                                "wmin": float(k.get("wear_remap_min") or 0), "wmax": float(k.get("wear_remap_max") or 1),
-                               "comp": k.get("composite_material_path")}
+                               "comp": k.get("composite_material_path"),
+                               "family": k.get("same_name_family_aggregate")}
     rarity = {}
     for k, v in (ig.get("paint_kits_rarity") or {}).items():
         rarity[k] = RARITY.get(v)
@@ -404,9 +412,20 @@ def catalog(lang="es"):
         if not kit:
             continue
         pairs.setdefault(w, set()).add(kit)
+    # Coleccion de cada arma+skin, para distinguir skins distintas que se llaman igual (MAG-7 Capa de herrumbre)
+    coll = {}
+    for sd in (ig.get("item_sets") or {}).values():
+        if isinstance(sd, dict) and isinstance(sd.get("items"), dict):
+            for key in sd["items"]:
+                coll.setdefault(key, tr(sd.get("name")))
     out_w = []
     for w, ks in pairs.items():
         wd = weapons[w]
+        # El juego tiene dos versiones de algunos acabados de cuchillo: la antigua y la rehecha para CS2
+        # (aq_oiled y aq_oiled_knife) y las trata como la misma skin. Se deja una: en los cuchillos la nueva,
+        # en el resto la original. (Las fases de Doppler también comparten familia, pero son skins distintas.)
+        for k in [k for k in ks if k.endswith("_knife") and k[:-6] in ks]:
+            ks.discard(k[:-6] if wd["knife"] else k)
         lst = sorted(({"kit": k, "name": kits[k]["tag"], "color": rarity.get(k), "wmin": kits[k]["wmin"],
                        "wmax": kits[k]["wmax"]} for k in ks), key=lambda x: x["name"].lower())
         count = {}
@@ -414,7 +433,7 @@ def catalog(lang="es"):
             count[s["name"]] = count.get(s["name"], 0) + 1
         for s in lst:                       # mismos nombres (fases de Doppler, versión de cuchillo...)
             if count[s["name"]] > 1:
-                s["variant"] = _variant(s["kit"], lang)
+                s["variant"] = _variant(s["kit"], lang, coll.get(f"[{s['kit']}]{wd['icon']}"))
         lst.sort(key=lambda x: (x["name"].lower(), x.get("variant", "")))
         out_w.append({**wd, "skins": lst})
     out_w.sort(key=lambda x: (bool(x.get("glove")), x["knife"], x["name"].lower()))
