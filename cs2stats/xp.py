@@ -3,9 +3,9 @@
 Como en BO3: niveles del 1 al 55, 1.457.200 XP en total para llegar al 55 y, al pasarlo, subes de prestigio
 y vuelves al nivel 1. Cada nivel cuesta más que el anterior (de 4.000 XP el primero a unos 50.000 el último).
 
-Los valores de cada acción están en la escala de BO3 (una baja = 100 XP allí) pero extrapolados a CS2: una
-partida de CS2 dura lo que 3 o 4 de BO3 y cada baja cuesta mucho más, así que todo vale el doble. Una partida
-media da unas 8.000–9.000 XP: los primeros niveles salen en una partida y los últimos en unas 5–6.
+Los valores de cada acción están ajustados para que un prestigio (del nivel 1 al 55 y subir) salga en unas
+60 partidas: una partida media da unas 25.000 XP (una baja = 700). Los primeros niveles salen en un tercio de
+partida y los últimos en unas 2.
 Las partidas sin demo (csstats) no traen MVPs, KAST ni utilidad, así que dan menos XP: solo cuenta lo que se sabe.
 """
 import threading
@@ -23,22 +23,22 @@ PRESTIGE_COST = COSTS[-1]                # pasar del 55 al siguiente prestigio c
 
 # XP de cada cosa (clave, texto, XP por unidad)
 RATES = [
-    ("played", "Partida terminada", 1000),
-    ("win", "Victoria", 2000),
-    ("tie", "Empate", 1000),
-    ("round", "Ronda ganada", 100),
-    ("kill", "Baja", 200),
-    ("hs", "Baja a la cabeza (extra)", 50),
-    ("assist", "Asistencia", 100),
-    ("mvp", "MVP de la ronda", 200),
-    ("open", "Duelo inicial ganado", 150),
-    ("kast", "Ronda en la que aportas (KAST)", 50),
-    ("flash", "Enemigo cegado", 50),
-    ("util", "Cada 10 de daño con granadas", 10),
-    ("k3", "Ronda de 3 bajas", 250),
-    ("k4", "Ronda de 4 bajas", 500),
-    ("k5", "ACE", 1000),
-    ("clutch", "Clutch ganado (por cada rival)", 300),
+    ("played", "Partida terminada", 3000),
+    ("win", "Victoria", 7000),
+    ("tie", "Empate", 3000),
+    ("round", "Ronda ganada", 300),
+    ("kill", "Baja", 700),
+    ("hs", "Baja a la cabeza (extra)", 150),
+    ("assist", "Asistencia", 350),
+    ("mvp", "MVP de la ronda", 700),
+    ("open", "Duelo inicial ganado", 500),
+    ("kast", "Ronda en la que aportas (KAST)", 150),
+    ("flash", "Enemigo cegado", 150),
+    ("util", "Cada 10 de daño con granadas", 35),
+    ("k3", "Ronda de 3 bajas", 800),
+    ("k4", "Ronda de 4 bajas", 1700),
+    ("k5", "ACE", 3500),
+    ("clutch", "Clutch ganado (por cada rival)", 1000),
 ]
 RATE = {k: v for k, _, v in RATES}
 
