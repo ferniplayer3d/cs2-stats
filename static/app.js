@@ -808,6 +808,7 @@ async function pollStatus() {
     if (wasScanning && !sc.running) { refresh(); if (sc.last_message) toast(sc.last_message); }
     wasScanning = sc.running;
     renderAccPick(s);
+    if (typeof renderXp === "function" && s.xp) renderXp(s.xp, s.active_account);
     if (typeof setLogrosBadge === "function") setLogrosBadge(curView === "logros" ? 0 : s.logros_nuevos || 0);
     return s;
   } catch { }

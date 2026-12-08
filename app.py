@@ -10,7 +10,7 @@ import json
 import os
 from datetime import datetime
 
-from cs2stats import config, csstats_import, db, gsi, importer, logros, remote
+from cs2stats import config, csstats_import, db, gsi, importer, logros, remote, xp
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 ** 3  # demos grandes
@@ -53,6 +53,12 @@ def mobile_enter(tok):
     resp = make_response(redirect("/"))
     resp.set_cookie(remote.COOKIE, tok, max_age=365 * 86400, httponly=True, samesite="Lax")
     return resp
+
+
+# ---------- Niveles y prestigios (cs2stats/xp.py) ----------
+@app.get("/api/xp")
+def xp_status():
+    return jsonify(xp.compute())
 
 
 # ---------- Logros (cs2stats/logros.py) ----------
@@ -731,6 +737,7 @@ def status():
     return jsonify({
         "active_account": active,
         "logros_nuevos": logros.new_count(),
+        "xp": xp.brief(),
         "account_matches": {k: counts.get(k, 0) for k in importer.accounts()},
         "account_info": importer.account_info() if request.args.get("cuentas") else None,
         "cs2_dir": str(d) if d else None,
