@@ -26,7 +26,7 @@ from pathlib import Path
 from .config import DATA_DIR, cs2_game_dir
 
 CACHE = DATA_DIR / "visor3d"
-VERSION = 8                      # súbelo si cambia el formato de lo preparado (se rehace todo)
+VERSION = 9                      # súbelo si cambia el formato de lo preparado (se rehace todo)
 CLI_VERSION = "21.2"
 CLI_URL = (f"https://github.com/ValveResourceFormat/ValveResourceFormat/releases/download/{CLI_VERSION}/"
            "cli-windows-x64.zip")
@@ -311,10 +311,12 @@ def catalog(lang="es"):
         r = resolve(it)
         cls = it.get("name") or ""
         model = r.get("model_player") or ""
-        if not cls.startswith("weapon_") or "weapons/models/" not in model:
-            continue
-        weapons[cls[7:]] = {"id": cls[7:], "name": tr(r.get("item_name")) or cls[7:], "model": model,
-                            "knife": "knife" in cls or "bayonet" in cls}
+        if cls.startswith("weapon_") and "weapons/models/" in model:
+            weapons[cls[7:]] = {"id": cls[7:], "name": tr(r.get("item_name")) or cls[7:], "model": model,
+                                "knife": "knife" in cls or "bayonet" in cls, "icon": cls}
+        elif "hands_paintable" in (it.get("prefab") or "") and "/arms/glove_" in model:
+            weapons[cls] = {"id": cls, "name": tr(r.get("item_name")) or cls, "model": model,
+                            "knife": False, "glove": True, "icon": cls}
     kits = {}
     for idx, k in (ig.get("paint_kits") or {}).items():
         if isinstance(k, dict) and k.get("name") and k["name"] != "default":
@@ -325,19 +327,22 @@ def catalog(lang="es"):
     rarity = {}
     for k, v in (ig.get("paint_kits_rarity") or {}).items():
         rarity[k] = RARITY.get(v)
-    # Parejas arma+skin: panorama/images/econ/default_generated/weapon_<arma>_<skin>_light_png.vtex_c
+    # Parejas arma+skin por los iconos que genera CS2:
+    # panorama/images/econ/default_generated/<weapon_arma | guantes>_<skin>_light_png.vtex_c
+    # (los iconos de skins retiradas, sin paint kit ni material, se quedan fuera: no se pueden pintar)
     pairs = {}
-    wnames = sorted(weapons, key=len, reverse=True)
-    pre = "panorama/images/econ/default_generated/weapon_"
+    by_icon = sorted(((wd["icon"], w) for w, wd in weapons.items()), key=lambda x: len(x[0]), reverse=True)
+    lower = {k.lower(): k for k in kits}
+    pre = "panorama/images/econ/default_generated/"
     for n in pak:
         if not n.startswith(pre) or not n.endswith("_light_png.vtex_c"):
             continue
         rest = n[len(pre):-len("_light_png.vtex_c")]
-        w = next((w for w in wnames if rest.startswith(w + "_")), None)
+        w = next((w for ic, w in by_icon if rest.startswith(ic + "_")), None)
         if not w:
             continue
-        kit = rest[len(w) + 1:]
-        if kit not in kits:
+        kit = lower.get(rest[len(weapons[w]["icon"]) + 1:].lower())
+        if not kit:
             continue
         pairs.setdefault(w, set()).add(kit)
     out_w = []
@@ -353,7 +358,7 @@ def catalog(lang="es"):
                 s["variant"] = _variant(s["kit"], lang)
         lst.sort(key=lambda x: (x["name"].lower(), x.get("variant", "")))
         out_w.append({**wd, "skins": lst})
-    out_w.sort(key=lambda x: (x["knife"], x["name"].lower()))
+    out_w.sort(key=lambda x: (bool(x.get("glove")), x["knife"], x["name"].lower()))
     c = {"v": VERSION, "stamp": stamp, "weapons": out_w, "kits": kits}
     f.write_text(json.dumps(c, ensure_ascii=False), encoding="utf-8")
     return c
@@ -492,10 +497,22 @@ def _glsl_parse(src):
             "outputs": outputs, "body": s.strip()}
 
 
+def _gles_fixes(code):
+    """Lo de GLSL 4.60 que WebGL 2 no tiene."""
+    code = re.sub(r"^\s*#extension[^\n]*\n", "", code, flags=re.M)
+    code = re.sub(r"\b(dFd[xy])(?:Fine|Coarse)\b", r"\1", code)
+    code = re.sub(r"\bfwidth(?:Fine|Coarse)\b", "fwidth", code)
+    # Arrays de dos dimensiones (int a[8][9]) -> una dimensión (int a[72]) con a[i * 9 + j]
+    for t, n, d1, d2 in re.findall(r"\b(\w+)\s+(\w+)\[(\d+)\]\[(\d+)\]\s*;", code):
+        code = re.sub(r"\b%s\s+%s\[%s\]\[%s\]" % (t, n, d1, d2), f"{t} {n}[{int(d1) * int(d2)}]", code)
+        code = re.sub(r"\b%s\[([^\[\]]+)\]\[([^\[\]]+)\]" % n, lambda m, k=d2: f"{n}[({m.group(1)}) * {k} + ({m.group(2)})]", code)
+    return code
+
+
 def translate_ps(src):
     """Pixel shader descompilado -> {"frag": GLSL ES 3.00, uniforms, textures, samplers, inputs}."""
     p = _glsl_parse(src) if "#version" in src else _hlsl_to_glsl(src)
-    body = _splat_swizzles(p["body"])
+    body = _gles_fixes(_splat_swizzles(p["body"]))
     decl = []
     for t, n in p["uniforms"]:
         decl.append(f"uniform {t} {n};")
@@ -505,6 +522,7 @@ def translate_ps(src):
     decl += [f"layout(location = {loc}) out {t} {n};" for t, n, loc in p["outputs"]]
     tail = """
 uniform int cs2_post;      // 1: el destino de CS2 es sRGB y aquí no -> se deshace la conversión
+uniform ivec2 cs2_ch;      // post 4: qué canales van a G (rugosidad) y B (metal)
 vec3 cs2_to_linear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
 vec3 cs2_to_srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
 void main() {
@@ -512,12 +530,41 @@ void main() {
     if (cs2_post == 1) output_0.rgb = cs2_to_srgb(output_0.rgb);
     if (cs2_post == 2) output_0 = vec4(1.0, cs2_to_srgb(output_0.rgb).xy, 1.0).xyzw;
     if (cs2_post == 3) output_0.rgb = cs2_to_linear(clamp(output_0.rgb, 0.0, 1.0));   // CS2 compone en gamma; el material lo decodifica
+    if (cs2_post == 4) { vec3 s = cs2_to_srgb(output_0.rgb); output_0 = vec4(1.0, s[cs2_ch.x], s[cs2_ch.y], 1.0); }
+    if (cs2_post == 5) {   // normal octaédrica (guantes) -> normal de espacio tangente corriente
+        vec2 e = cs2_to_srgb(output_0.rgb).xy * 2.0 - 1.0;
+        vec2 xy = vec2(e.x + e.y, e.x - e.y) * 0.5;
+        vec3 n = normalize(vec3(xy.x, -xy.y, max(0.0, 1.0 - abs(xy.x) - abs(xy.y))));
+        output_0 = vec4(n * 0.5 + 0.5, 1.0);
+    }
 }
 """
     frag = GLES_PRELUDE + "\n".join(decl) + "\n" + body + "\n" + tail
     return {"frag": frag, "uniforms": [{"type": t, "name": n} for t, n in p["uniforms"]],
             "textures": p["textures"], "samplers": p["samplers"],
             "inputs": [{"type": t, "name": n, "loc": l} for t, n, l in p["inputs"]]}
+
+
+def translate_vs(src):
+    """Vertex shader descompilado (GLSL) -> GLSL ES 3.00 que pinta la textura entera: cada vértice va a su UV
+    (con g_vViewport = (0, 0, 1, 1)). Sus salidas output_N son las input_N del pixel shader. None si es HLSL."""
+    if "#version" not in src:
+        return None
+    p = _glsl_parse(src)
+    body = re.sub(r"\boutput_(\d+)\b", r"input_\1", _gles_fixes(_splat_swizzles(p["body"])))
+    decl = [f"uniform {t} {n};" for t, n in p["uniforms"]]
+    decl += [f"{t} {n};" for t, n, _ in p["inputs"]]            # las entradas de CS2 se rellenan en main()
+    decl += [f"out {t} {n.replace('output_', 'input_')};" for t, n, _ in p["outputs"]]
+    fill = []
+    for t, n, _ in p["inputs"]:
+        if n == "vPositionSs" or t == "vec2":
+            fill.append(f"{n} = uv;")
+        else:
+            fill.append(f"{n} = {t}(1.0);")
+    tail = "\nin vec2 uv;\nvoid main() {\n    " + "\n    ".join(fill) + \
+        "\n    cs2_main();\n    gl_Position.z = 0.0;\n}\n"
+    return {"vert": GLES_PRELUDE + "\n".join(decl) + "\n" + body + tail,
+            "uniforms": [{"type": t, "name": n} for t, n in p["uniforms"]]}
 
 
 # ------------------------------------------------------------------ preparar un arma + skin
@@ -615,7 +662,8 @@ def _vcompmat_vars(path):
             for v in o.get("m_vecLooseVariables") or []:
                 if isinstance(v, dict) and v.get("m_strName"):
                     out[v["m_strName"]] = v
-            if o.get("m_strRandomRollInputVars_SeedInputVar"):
+            # Solo las tiradas con el seed del objeto (las de g_nRandomSeedAlt / la otra mano van aparte)
+            if (o.get("m_strRandomRollInputVars_SeedInputVar") or "").endswith(".g_nRandomSeed"):
                 rolls.extend(o.get("m_vecRandomRollInputVars_InputVarsToRoll") or [])
             for x in o.values():
                 walk(x)
@@ -746,6 +794,22 @@ def _model(model_path, wdir, j):
     return gl[0]
 
 
+# Pasadas de la composición: qué fija cada una, cómo se guarda la salida (cs2_post) y en qué textura.
+# Armas (csgo_customweapon): color y (rugosidad, metal). Guantes (csgo_customglove, F_OUTPUT_MODE):
+# 0 color, 1 normal octaédrica, 2 (_, metal, tela), 3 oclusión, 4 rugosidad.
+WEAPON_PASSES = [
+    {"rt": "color", "over": {"F_ROUGHNESS_MODE": 0, "F_SEPARATE_CHANNEL_INPUTS": 1}, "post": 3},
+    {"rt": "rough", "over": {"F_ROUGHNESS_MODE": 1, "F_SEPARATE_CHANNEL_INPUTS": 1}, "post": 2},
+]
+GLOVE_PASSES = [
+    {"rt": "color", "over": {"F_OUTPUT_MODE": 0}, "post": 3},
+    {"rt": "rough", "over": {"F_OUTPUT_MODE": 4}, "post": 4, "ch": [0, 0]},
+    {"rt": "metal", "over": {"F_OUTPUT_MODE": 2}, "post": 4, "ch": [1, 1]},
+    {"rt": "normal", "over": {"F_OUTPUT_MODE": 1}, "post": 5},
+    {"rt": "ao", "over": {"F_OUTPUT_MODE": 3}, "post": 1},
+]
+
+
 def _build(weapon, kit, out_dir, j):
     if not cli_path():
         raise RuntimeError("Falta Source 2 Viewer CLI")
@@ -763,6 +827,9 @@ def _build(weapon, kit, out_dir, j):
     has_variants = any(n.endswith(("_legacy", ".body_legacy")) for n in meshes) and \
         any(n.endswith(("_hd", ".body_hd")) for n in meshes)
     show = [n for n in meshes if not has_variants or not re.search(r"(legacy|hd)$", n) or n.endswith(want)]
+    glove = bool(w.get("glove"))
+    if glove and any(n.endswith("viewmodel") for n in meshes):     # guantes: los de primera persona
+        show = [n for n in meshes if n.endswith("viewmodel")]
     # Material del arma que pinta la skin (el que tiene composite_inputs) en las mallas que se ven
     targets = {}
     for mi, mat in enumerate(g.get("materials", [])):
@@ -775,25 +842,45 @@ def _build(weapon, kit, out_dir, j):
                 if p.get("material") is not None:
                     used.add(p["material"])
     j["step"] = "Leyendo los materiales…"
-    target_mat, target_params, comp_params = None, None, None
+    target_mat, target_params, comp_params, tmats = None, None, None, []
+    empty = {"int": {}, "float": {}, "vector": {}, "texture": {}, "string": {}}
     for mi in sorted(used):
         name = targets.get(mi)
         if not name or "sticker_gaps" in name:
             continue
         prm = _mat_params(name)
         ci = prm["string"].get("composite_inputs")
-        if ci:
+        if ci and not glove:
             target_mat, target_params, comp_params = mi, prm, _mat_params(ci)
+            tmats = [mi]
             break
+        if glove and prm["string"].get("composite_target"):     # guante izquierdo y derecho: la misma textura
+            tmats.append(mi)
+            if target_mat is None:
+                target_mat, target_params, comp_params = mi, prm, empty
     if target_mat is None:
         raise RuntimeError("Este modelo no tiene entradas para skins")
     # La skin: su .vcompmat (variables y rangos del seed) y el material de pintura
-    comp_path = k.get("comp") or f"weapons/paints/legacy/{kit}.vcompmat"
+    comp_path = k.get("comp") or (f"gloves/paints/{kit}.vcompmat" if glove else f"weapons/paints/legacy/{kit}.vcompmat")
     j["step"] = "Leyendo la skin…"
     loose, rolls = _vcompmat_vars(comp_path)
-    paint_vmat = next((m for a, m in loose.get("__containers__", []) if a == "paint"), None) or \
-        f"materials/models/weapons/customization/paints/vmats/{kit}.vmat"
+    conts = loose.get("__containers__", [])
+    paint_vmat = next((m for a, m in conts if a == "paint"), None) or \
+        next((m for a, m in conts if (a or "").startswith("paint")), None) or \
+        (f"gloves/paints/{kit}.vmat" if glove else f"materials/models/weapons/customization/paints/vmats/{kit}.vmat")
     paint = _mat_params(paint_vmat)
+    # Guantes nuevos: la plantilla (paint_compositor) pone el shader y la skin es un material aparte
+    # (m_strResourceMaterial) con sus texturas y valores; las features de la plantilla siguen a las de la skin
+    res = (loose.get("m_strResourceMaterial") or {}).get("m_strResourceMaterial")
+    combo = ""
+    if res:
+        skin = _mat_params(res)
+        for n in [n for n in paint["int"] if n.startswith("F_")]:
+            if n not in ("F_ANISOTROPIC_GLOSS", "F_CLOTH_SHADING", "F_BACKWARDS_COMPATIBILITY"):
+                paint["int"][n] = skin["int"].get(n, 0)
+        for kind in ("int", "float", "vector", "texture"):
+            paint[kind].update(skin[kind])
+        combo = ",".join(f"S_{n[2:]}=1" for n in ("F_BACKWARDS_COMPATIBILITY", "F_TINT_ID") if paint["int"].get(n))
     # Orden de CS2: material de pintura <- variables de la skin <- composite_inputs del arma
     params = {"int": dict(paint["int"]), "float": dict(paint["float"]), "vector": dict(paint["vector"]),
               "texture": dict(paint["texture"])}
@@ -811,9 +898,11 @@ def _build(weapon, kit, out_dir, j):
         params[kind].update(comp_params[kind])
     # Shader: el que elige el propio material de pintura (con sus combos)
     j["step"] = "Descompilando el shader de CS2…"
-    sh = _cli(["-i", str(_vpk_path()), "-f", paint_vmat + "_c", "--shader_combo", "", "-q"])
-    ps_src = sh[sh.find("// PixelShader program"):] if "// PixelShader program" in sh else sh
+    sh = _cli(["-i", str(_vpk_path()), "-f", paint_vmat + "_c", "--shader_combo", combo, "-q"])
+    cut = sh.find("// PixelShader program")
+    ps_src = sh[cut:] if cut >= 0 else sh
     ps = translate_ps(ps_src)
+    vs = translate_vs(sh[:cut]) if cut > 0 else None
     shader_name = re.search(r'Shader "([^".]+)', sh)
     info = _shader_info(shader_name.group(1) if shader_name else "csgo_customweapon")
     # Los nombres de los parámetros sueltos y del material también pueden salir en las expresiones
@@ -827,6 +916,8 @@ def _build(weapon, kit, out_dir, j):
     if target_params["texture"].get("g_tMetalness"):
         need.setdefault("g_tMetalness", target_params["texture"]["g_tMetalness"])
     final = {n: target_params["texture"].get(n) for n in ("g_tNormal", "g_tAmbientOcclusion")}
+    if glove:       # la normal y la oclusión las saca la propia composición (pasadas)
+        final = {}
     tdir = CACHE / "tex"
     files = _decode_textures(list(need.values()) + list(final.values()), tdir)
     rel = lambda p: files[p].relative_to(CACHE).as_posix() if p in files else None   # noqa: E731
@@ -847,8 +938,10 @@ def _build(weapon, kit, out_dir, j):
     m = {
         "v": VERSION, "stamp": _vpk_stamp(), "weapon": weapon, "kit": kit, "name": k["tag"],
         "weapon_name": w["name"], "wmin": k["wmin"], "wmax": k["wmax"], "style": k["style"],
-        "model": gl_rel, "show": show, "target_material": target_mat,
+        "model": gl_rel, "show": show, "target_material": target_mat, "targets": tmats,
+        "glove": glove, "passes": GLOVE_PASSES if glove else WEAPON_PASSES,
         "shader": {"frag": ps["frag"], "uniforms": ps["uniforms"], "inputs": ps["inputs"],
+                   "vert": vs and vs["vert"], "vs_uniforms": vs["uniforms"] if vs else [],
                    "textures": {n: {"file": rel(p), "srgb": info.get("srgb", {}).get(n, n in SRGB),
                                     "sampler": ps["samplers"].get(n, "")}
                                 for n, p in need.items()}},

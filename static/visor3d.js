@@ -7,7 +7,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/GLTFLoader.js";
 import { OrbitControls } from "three/addons/OrbitControls.js";
-import { RoomEnvironment } from "three/addons/RoomEnvironment.js";
 import { EXRLoader } from "three/addons/EXRLoader.js";
 
 const EN = window.I18N && I18N.lang === "en";
@@ -70,8 +69,35 @@ const FN = {
   30: a => a.map(c => c <= .0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - .055), 31: a => a.map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4),
   33: a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l, a[3]]; }, 34: a => splat(Math.hypot(a[0], a[1], a[2])),
   35: a => a.map(x => x * x),
+  // Matrices de color (guantes nuevos): 16 valores por filas, que actúan sobre (r, g, b, 1)
+  40: () => [.5, .5, .5, 1],                                            // TextureAverageColor (aprox.: gris medio)
+  41: () => mIdent(),                                                   // MatrixIdentity
+  42: a => [a[0], 0, 0, 0, 0, a[1], 0, 0, 0, 0, a[2], 0, 0, 0, 0, 1],   // MatrixScale
+  46: (a, b) => mMul(mat(a), mat(b)),                                   // MatrixMultiply
+  48: (csb, avg) => colorCorrect(csb, avg),                             // MatrixColorCorrect2
+  49: (t, a) => colorTint(t, a), 54: (t, a) => colorTint(t, a), 55: (t, a) => colorTint(t, a),   // MatrixColorTint(2, 3)
 };
-const ARGS = { 7: 3, 8: 3, 9: 2, 10: 2, 11: 2, 21: 2, 22: 2, 23: 3, 24: 4, 25: 3, 26: 2, 27: 0, 28: 2, 29: 2 };
+const ARGS = { 7: 3, 8: 3, 9: 2, 10: 2, 11: 2, 21: 2, 22: 2, 23: 3, 24: 4, 25: 3, 26: 2, 27: 0, 28: 2, 29: 2,
+  40: 1, 41: 0, 42: 1, 46: 2, 48: 2, 49: 2, 54: 2, 55: 2 };
+const LUM = [.2126, .7152, .0722];
+const mIdent = () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const mat = a => a.length === 16 ? a : mIdent();
+const mMul = (A, B) => Array.from({ length: 16 }, (_, k) => { const r = k >> 2, c = k & 3; let s = 0; for (let i = 0; i < 4; i++) s += A[r * 4 + i] * B[i * 4 + c]; return s; });
+// Tinte que conserva la luminancia: el gris pasa a ser el color del tinte con el mismo brillo
+function colorTint(t, a) {
+  const l = Math.max(1e-4, t[0] * LUM[0] + t[1] * LUM[1] + t[2] * LUM[2]), k = X(a), m = mIdent();
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) m[r * 4 + c] = (r === c ? 1 - k : 0) + k * t[r] / l * LUM[c];
+  return m;
+}
+// Contraste (alrededor del color medio), saturación y brillo
+function colorCorrect(csb, avg) {
+  const [con, sat, bri] = csb, p = avg[0] * LUM[0] + avg[1] * LUM[1] + avg[2] * LUM[2], m = mIdent();
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) m[r * 4 + c] = bri * con * ((r === c ? sat : 0) + (1 - sat) * LUM[c]);
+    m[r * 4 + 3] = bri * p * (1 - con);
+  }
+  return m;
+}
 
 function vfxEval(hex, getVar) {
   const b = new Uint8Array(hex.match(/../g).map(h => parseInt(h, 16)));
@@ -104,7 +130,7 @@ function vfxEval(hex, getVar) {
         st.push(x.map((v, i) => [v + y[i], v - y[i], v * y[i], v / y[i], v % y[i]][op - 0x13])); break;
       }
       case 0x18: st.push(st.pop().map(v => -v)); break;
-      case 0x1A: st.push(getVar(null, u16(pc))); pc += 2; break;      // feature (F_*) por su posición
+      case 0x1A: st.push(getVar(null, b[pc++])); break;      // feature (F_*) por su posición (1 byte)
       case 0x1D: st.push(getVar(dv.getUint32(pc, true) >>> 0)); pc += 4; break;
       case 0x1E: { const s = b[pc++], v = st.pop(); st.push([s & 3, (s >> 2) & 3, (s >> 4) & 3, (s >> 6) & 3].map(c => v[c])); break; }
       default: throw new Error("op 0x" + op.toString(16));
@@ -152,10 +178,10 @@ function rollSeed(man, seed) {
   const out = {}, rnd = new SourceRandom(seed | 0);
   for (const r of man.rolls || []) {
     const [, name, comps] = r.split(".");
-    const b = man.bounds[name];
-    if (!b) continue;
+    const b = man.bounds[name] || [[0, 1]];      // sin rango: la tirada se gasta igual (no descuadra las siguientes)
     const base = (out[name] || [0, 0, 0, 0]).slice();
     [...(comps || "x")].forEach((c, i) => { const bb = b[i] || b[0]; base["xyzw".indexOf(c)] = rnd.float(bb[0], bb[1]); });
+    if (!man.bounds[name]) continue;
     out[name] = name.startsWith("g_fl") ? splat(base[0]) : base;
   }
   return out;
@@ -167,6 +193,28 @@ let cat = null, cur = null, man = null, texCache = new Map(), busy = false, auto
 const st = (() => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch { return {}; } })();
 const save = () => localStorage.setItem(LS, JSON.stringify(st));
 
+// Estudio para los reflejos: cielo en degradado con dos luces grandes y suaves. Las de RoomEnvironment son
+// paneles rectangulares de bordes duros y en el metal pintado (cargadores, hojas) se veían como franjas.
+function studioEnv() {
+  const scene = new THREE.Scene();
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    vertexShader: "varying vec3 d; void main() { d = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: `varying vec3 d;
+      float lobe(vec3 dir, float p) { return pow(max(dot(normalize(d), normalize(dir)), 0.0), p); }
+      void main() {
+        float y = normalize(d).y;
+        vec3 c = y > 0.0 ? mix(vec3(0.42, 0.40, 0.46), vec3(0.85, 0.84, 0.88), pow(y, 0.7))
+                         : mix(vec3(0.42, 0.40, 0.46), vec3(0.08, 0.07, 0.10), pow(-y, 0.6));
+        c += vec3(1.0, 0.98, 0.95) * lobe(vec3(0.6, 0.7, 0.5), 6.0) * 1.6;      // luz principal
+        c += vec3(0.75, 0.65, 1.0) * lobe(vec3(-0.7, 0.3, -0.6), 5.0) * 0.7;    // contraluz
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+  });
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 64, 32), mat));
+  return scene;
+}
+
 function initScene(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
@@ -174,7 +222,7 @@ function initScene(canvas) {
   renderer.toneMappingExposure = 1.05;
   const scene = new THREE.Scene();
   const pm = new THREE.PMREMGenerator(renderer);
-  scene.environment = pm.fromScene(new RoomEnvironment(), .04).texture;
+  scene.environment = pm.fromScene(studioEnv(), .04).texture;
   const camera = new THREE.PerspectiveCamera(30, 1, .1, 1000);
   camera.position.set(0, 4, 60);
   const controls = new OrbitControls(camera, canvas);
@@ -206,8 +254,8 @@ function frameModel(obj) {
   // Solo lo que se ve (el modelo trae la malla legacy y la HD superpuestas)
   obj.position.set(0, 0, 0);
   obj.updateMatrixWorld(true);
-  const box = new THREE.Box3();
-  obj.traverse(o => { if (o.isMesh && o.visible) box.expandByObject(o); });
+  const box = obj.userData.frameBox ? obj.userData.frameBox.clone() : new THREE.Box3();   // guantes: la de sus huesos
+  if (box.isEmpty()) obj.traverse(o => { if (o.isMesh && o.visible) box.expandByObject(o); });
   if (box.isEmpty()) box.setFromObject(obj);
   const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
   obj.position.sub(c);
@@ -243,9 +291,9 @@ const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
 const ADDR = [THREE.RepeatWrapping, THREE.MirroredRepeatWrapping, THREE.ClampToEdgeWrapping, THREE.ClampToEdgeWrapping, THREE.MirroredRepeatWrapping];
 
 // ---------------------------------------------------------------- composición de la skin con el shader de CS2
-function vertexShader(inputs) {
+function vertexShader(inputs, glove) {
   const lines = inputs.map(i => {
-    if (i.loc === 0) return `${i.name} = ${i.type}(vec4(1.0));`;
+    if (i.loc === 0) return glove ? `${i.name} = ${i.type}(vec4(t, t));` : `${i.name} = ${i.type}(vec4(1.0));`;
     if (i.loc === 1) return `${i.name} = vec4(t, dot(t, g_vPatternTexCoordXform0.xy) + g_vPatternTexCoordXform0.w, dot(t, g_vPatternTexCoordXform1.xy) + g_vPatternTexCoordXform1.w);`;
     if (i.loc === 2) return `${i.name} = vec4(dot(t, g_vWearTexCoordXform0.xy) + g_vWearTexCoordXform0.w, dot(t, g_vWearTexCoordXform1.xy) + g_vWearTexCoordXform1.w, dot(t, g_vGrungeTexCoordXform0.xy) + g_vGrungeTexCoordXform0.w, dot(t, g_vGrungeTexCoordXform1.xy) + g_vGrungeTexCoordXform1.w);`;
     return `${i.name} = ${i.type === "vec2" ? "" : i.type}(${i.type === "vec2" ? "cs2_ov(t)" : "vec4(cs2_ov(t), 0.0, 0.0)"});`;
@@ -271,12 +319,68 @@ void main() {
 const VS_UNIFORMS = ["g_vPatternTexCoordXform0", "g_vPatternTexCoordXform1", "g_vWearTexCoordXform0", "g_vWearTexCoordXform1",
   "g_vGrungeTexCoordXform0", "g_vGrungeTexCoordXform1", "g_vOverlayTexCoordXform0", "g_vOverlayTexCoordXform1"];
 
-let comp = null;   // { material, mesh, scene, cam, rtColor, rtRough, size }
+// WebGL deja 16 texturas por shader y el de los guantes usa más de 20: las que se repiten (las de tela,
+// suciedad, daño…) se meten en arrays de texturas, una sRGB y otra lineal, y el shader las lee por capa.
+// Se copian en la GPU (no con un canvas, que estropea el color donde el alfa es 0).
+let packed = [];
+function packArrays(frag, defs, uniforms) {
+  packed.forEach(rt => rt.dispose()); packed = [];
+  const r = S.renderer, names = Object.keys(defs).filter(n => new RegExp(`\\b${n}\\b`).test(frag));
+  if (names.length <= r.capabilities.maxTextures) return frag;
+  const ok = n => {
+    const tx = uniforms[n].value;
+    return (tx === white || (!tx.isDataTexture && tx.wrapS === THREE.RepeatWrapping && tx.wrapT === THREE.RepeatWrapping)) &&
+      !/Point/i.test(defs[n].sampler || "") && !new RegExp(`textureSize\\(\\s*${n}\\b`).test(frag);
+  };
+  const groups = [names.filter(n => ok(n) && defs[n].srgb), names.filter(n => ok(n) && !defs[n].srgb)].filter(g => g.length);
+  const copy = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { src: { value: null } },
+    vertexShader: "in vec3 position; in vec2 uv; out vec2 v; void main() { v = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
+    fragmentShader: "precision highp float; uniform sampler2D src; in vec2 v; out vec4 o; void main() { o = texture(src, v); }" });
+  const scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), copy); quad.frustumCulled = false; scene.add(quad);
+  const prev = r.getRenderTarget(), prevTM = r.toneMapping; r.toneMapping = THREE.NoToneMapping;
+  let head = "precision highp sampler2DArray;\n";
+  groups.forEach((g, gi) => {
+    const N = Math.min(1024, Math.max(...g.map(n => uniforms[n].value.image?.width || 1)));
+    const rt = new THREE.WebGLArrayRenderTarget(N, N, g.length, {
+      colorSpace: defs[g[0]].srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace, generateMipmaps: true,
+      minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+    rt.texture.wrapS = rt.texture.wrapT = THREE.RepeatWrapping; rt.texture.anisotropy = 8;
+    g.forEach((n, li) => { copy.uniforms.src.value = uniforms[n].value; r.setRenderTarget(rt, li); r.render(scene, cam); });
+    packed.push(rt);
+    const A = `cs2_arr${gi}`;
+    uniforms[A] = { value: rt.texture };
+    head += `uniform sampler2DArray ${A};
+vec4 cs2_t${gi}(float i, vec2 uv) { return texture(${A}, vec3(uv, i)); }
+vec4 cs2_t${gi}(float i, vec2 uv, float b) { return texture(${A}, vec3(uv, i), b); }
+vec4 cs2_l${gi}(float i, vec2 uv, float l) { return textureLod(${A}, vec3(uv, i), l); }
+vec4 cs2_g${gi}(float i, vec2 uv, vec2 dx, vec2 dy) { return textureGrad(${A}, vec3(uv, i), dx, dy); }
+`;
+    g.forEach((n, li) => {
+      delete uniforms[n];
+      frag = frag.replace(new RegExp(`uniform\\s+sampler2D\\s+${n}\\s*;`), "")
+        .replace(new RegExp(`\\btexture\\(\\s*${n}\\s*,`, "g"), `cs2_t${gi}(${li}.0,`)
+        .replace(new RegExp(`\\btextureLod\\(\\s*${n}\\s*,`, "g"), `cs2_l${gi}(${li}.0,`)
+        .replace(new RegExp(`\\btextureGrad\\(\\s*${n}\\s*,`, "g"), `cs2_g${gi}(${li}.0,`);
+    });
+  });
+  r.setRenderTarget(prev); r.toneMapping = prevTM;
+  copy.dispose(); quad.geometry.dispose();
+  // Las declaraciones van justo tras las precisiones del principio (antes de cualquier uso)
+  return frag.replace(/(precision highp sampler2D;\n)/, `$1${head}`);
+}
+
+let comp = null;   // { material, scene, cam, rts: {color, rough, …}, size }
+const PASSES = [{ rt: "color", over: { F_ROUGHNESS_MODE: 0, F_SEPARATE_CHANNEL_INPUTS: 1 }, post: 3 },
+  { rt: "rough", over: { F_ROUGHNESS_MODE: 1, F_SEPARATE_CHANNEL_INPUTS: 1 }, post: 2 }];
+const vsUniforms = m => m.shader.vert ? (m.shader.vs_uniforms || []) : VS_UNIFORMS.map(name => ({ name, type: "vec4" }))
+  .concat([{ name: "g_bOverlayUsesPatternUVs", type: "int" }, { name: "g_bOverlayUsesUniqueUVs", type: "int" }]);
+const uval = type => type === "mat4" ? new THREE.Matrix4() : type === "mat3" ? new THREE.Matrix3() :
+  /^i?vec/.test(type) ? new ({ 2: THREE.Vector2, 3: THREE.Vector3, 4: THREE.Vector4 })[type.slice(-1)]() : 0;
 async function buildComposite(m) {
   const sh = m.shader;
-  const uniforms = { cs2_post: { value: 0 }, g_bOverlayUsesPatternUVs: { value: 0 }, g_bOverlayUsesUniqueUVs: { value: 0 } };
-  VS_UNIFORMS.forEach(n => uniforms[n] = { value: new THREE.Vector4() });
-  sh.uniforms.forEach(u => uniforms[u.name] = { value: u.type.startsWith("vec") ? new (u.type === "vec2" ? THREE.Vector2 : u.type === "vec3" ? THREE.Vector3 : THREE.Vector4)() : 0 });
+  const uniforms = { cs2_post: { value: 0 }, cs2_ch: { value: new THREE.Vector2(0, 1) } };
+  vsUniforms(m).concat(sh.uniforms).forEach(u => { uniforms[u.name] = { value: uval(u.type) }; });
   const sampling = n => {
     const v = m.params.int || {};
     return [ADDR[v.g_nPatternTextureHorizontalSampling | 0] ?? THREE.RepeatWrapping, ADDR[v.g_nPatternTextureVerticalSampling | 0] ?? THREE.RepeatWrapping];
@@ -289,25 +393,35 @@ async function buildComposite(m) {
     if (tx !== white) {
       const s = d.sampler || "";
       const [wu, wv] = /Clamp/i.test(s) ? [THREE.ClampToEdgeWrapping, THREE.ClampToEdgeWrapping] : /dynamic/i.test(s) ? sampling(n) : [THREE.RepeatWrapping, THREE.RepeatWrapping];
-      tx.wrapS = wu; tx.wrapT = wv; tx.anisotropy = 8; tx.needsUpdate = true;
+      tx.wrapS = wu; tx.wrapT = wv; tx.anisotropy = 8;
+      if (/Point/i.test(s)) { tx.minFilter = tx.magFilter = THREE.NearestFilter; tx.generateMipmaps = false; }
+      tx.needsUpdate = true;
     }
     uniforms[n] = { value: tx };
   }));
+  const frag = packArrays(sh.frag, sh.textures, uniforms);
   const noVer = src => src.replace(/^\s*#version[^\n]*\n/, "");   // three.js pone el #version (GLSL3) delante de sus #define
-  const material = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: noVer(vertexShader(sh.inputs)), fragmentShader: noVer(sh.frag), uniforms, depthTest: false, depthWrite: false });
+  const vert = sh.vert || vertexShader(sh.inputs, m.glove);
+  const material = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: noVer(vert), fragmentShader: noVer(frag), uniforms, depthTest: false, depthWrite: false });
   const scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material); mesh.frustumCulled = false; scene.add(mesh);
   const size = +(st.res || 2048);
-  const opt = { type: THREE.UnsignedByteType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 8 };
-  const rtColor = new THREE.WebGLRenderTarget(size, size, { ...opt, colorSpace: THREE.SRGBColorSpace });
-  const rtRough = new THREE.WebGLRenderTarget(size, size, { ...opt, colorSpace: THREE.NoColorSpace });
-  if (comp) { comp.rtColor.dispose(); comp.rtRough.dispose(); comp.material.dispose(); }
-  comp = { material, scene, cam, rtColor, rtRough, size };
+  // Repeat: hay piezas (el cargador del AK, por ejemplo) con UV fuera de 0–1; con Clamp salían franjas del borde
+  const opt = { type: THREE.UnsignedByteType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
+    anisotropy: 8, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping };
+  const rts = {};
+  for (const p of m.passes || PASSES)    // el color va en sRGB; rugosidad, metal, normal y oclusión, tal cual
+    rts[p.rt] = new THREE.WebGLRenderTarget(size, size, { ...opt, colorSpace: p.rt === "color" ? THREE.SRGBColorSpace : THREE.NoColorSpace });
+  if (comp) { Object.values(comp.rts).forEach(r => r.dispose()); comp.material.dispose(); }
+  comp = { material, scene, cam, rts, size };
 }
 
 function setUniform(u, type, v) {
   if (!u) return;
-  if (u.value && u.value.isVector4) u.value.set(v[0], v[1], v[2], v[3]);
+  // Matriz: las filas de CS2 van como columnas de GLSL (el shader hace vector * matriz)
+  if (u.value && u.value.isMatrix4) u.value.fromArray(v.length === 16 ? v : mIdent());
+  else if (u.value && u.value.isMatrix3) u.value.identity();
+  else if (u.value && u.value.isVector4) u.value.set(v[0], v[1], v[2], v[3]);
   else if (u.value && u.value.isVector3) u.value.set(v[0], v[1], v[2]);
   else if (u.value && u.value.isVector2) u.value.set(v[0], v[1]);
   else u.value = type === "int" ? Math.round(v[0]) : v[0];
@@ -319,22 +433,58 @@ function paint() {
   const base = { ...rollSeed(man, seed), g_flWearAmount: splat(wear), g_nRandomSeed: splat(seed) };
   const r = S.renderer, prevRT = r.getRenderTarget(), prevTM = r.toneMapping;
   r.toneMapping = THREE.NoToneMapping;
-  for (const pass of [0, 1]) {
-    const over = { ...base, F_ROUGHNESS_MODE: splat(pass), F_SEPARATE_CHANNEL_INPUTS: splat(1) };
+  const U = comp.material.uniforms;
+  for (const p of man.passes || PASSES) {
+    const over = { ...base };
+    for (const [k, v] of Object.entries(p.over || {})) over[k] = splat(v);
     const val = makeResolver(man, over, "ps"), valVs = makeResolver(man, over, "vs");
-    VS_UNIFORMS.forEach(n => setUniform(comp.material.uniforms[n], "vec4", valVs(n)));
-    ["g_bOverlayUsesPatternUVs", "g_bOverlayUsesUniqueUVs"].forEach(n => setUniform(comp.material.uniforms[n], "int", valVs(n)));
-    man.shader.uniforms.forEach(u => setUniform(comp.material.uniforms[u.name], u.type, val(u.name)));
-    comp.material.uniforms.cs2_post.value = pass ? 2 : 3;
-    r.setRenderTarget(pass ? comp.rtRough : comp.rtColor);
+    vsUniforms(man).forEach(u => setUniform(U[u.name], u.type, valVs(u.name)));
+    man.shader.uniforms.forEach(u => setUniform(U[u.name], u.type, val(u.name)));
+    if (U.g_vViewport) U.g_vViewport.value.set(0, 0, 1, 1);      // el vertex shader de CS2 pinta la textura entera
+    U.cs2_post.value = p.post;
+    U.cs2_ch.value.set(...(p.ch || [0, 1]));
+    r.setRenderTarget(comp.rts[p.rt]);
     r.render(comp.scene, comp.cam);
   }
   r.setRenderTarget(prevRT);
   r.toneMapping = prevTM;
-  if (S.finalMat) { S.finalMat.map = comp.rtColor.texture; S.finalMat.roughnessMap = S.finalMat.metalnessMap = comp.rtRough.texture; S.finalMat.needsUpdate = true; }
+  const f = S.finalMat, R = comp.rts;
+  if (f) {
+    f.map = R.color.texture;
+    f.roughnessMap = R.rough.texture;
+    f.metalnessMap = (R.metal || R.rough).texture;
+    if (R.normal) f.normalMap = R.normal.texture;
+    if (R.ao) f.aoMap = R.ao.texture;
+    f.needsUpdate = true;
+  }
 }
 
 // ---------------------------------------------------------------- modelo
+// Los guantes vienen con los brazos abiertos (pose de primera persona): se juntan las manos, como en el
+// icono del inventario, moviendo cada brazo entero desde su hueso de arriba.
+function pairGloves(root) {
+  root.updateMatrixWorld(true);
+  const bones = {};
+  root.traverse(o => { if (o.isBone) bones[o.name.toLowerCase()] = o; });
+  const armL = bones.arm_upper_l, armR = bones.arm_upper_r, hL = bones.hand_l, hR = bones.hand_r;
+  if (!armL || !armR || !hL || !hR) return;
+  const P = o => o.getWorldPosition(new THREE.Vector3());
+  const cL = P(hL), cR = P(hR), mid = cL.clone().add(cR).multiplyScalar(.5), dir = cR.clone().sub(cL).normalize();
+  const tip = bones.finger_middle_2_l, len = tip ? P(tip).distanceTo(cL) : cL.distanceTo(cR) / 6;
+  const move = (arm, from, to) => {
+    const w = P(arm).add(to.clone().sub(from));
+    arm.position.copy(arm.parent ? arm.parent.worldToLocal(w) : w);
+  };
+  move(armL, cL, mid.clone().addScaledVector(dir, -len * .5));
+  move(armR, cR, mid.clone().addScaledVector(dir, len * .5));
+  root.updateMatrixWorld(true);
+  // Encuadre: por los huesos de las manos y los dedos (la caja de una malla con esqueleto no sigue a los huesos)
+  const box = new THREE.Box3();
+  for (const [n, b] of Object.entries(bones)) if (/^(hand|finger)_/.test(n)) box.expandByPoint(P(b));
+  root.userData.frameBox = box.expandByScalar(len * .35);
+  root.traverse(o => { if (o.isSkinnedMesh) o.frustumCulled = false; });
+}
+
 async function loadModel(m) {
   const gltf = await new GLTFLoader().loadAsync(FILE(m.model));
   const root = gltf.scene;
@@ -346,15 +496,18 @@ async function loadModel(m) {
   // GLTFLoader limpia los nombres (quita los puntos): se comparan igual de limpios, mirando también al padre
   const keep = m.show.map(n => THREE.PropertyBinding.sanitizeNodeName(n));
   const wanted = o => { for (let p = o; p; p = p.parent) if (keep.some(n => p.name === n || p.name.startsWith(n + "_"))) return true; return false; };
+  const targets = m.targets || [m.target_material];
+  if (m.glove) { fin.normalScale = new THREE.Vector2(1, -1); fin.side = THREE.DoubleSide; }
   root.traverse(o => {
     if (!o.isMesh) return;
     const idx = o.material && /^m(\d+)$/.test(o.material.name) ? +o.material.name.slice(1) : -1;
-    o.visible = wanted(o) && idx === m.target_material;
-    o.material = idx === m.target_material ? fin : other;
+    o.visible = wanted(o) && targets.includes(idx);
+    o.material = targets.includes(idx) ? fin : other;
   });
   S.group.clear();
   S.group.rotation.set(0, 0, 0);
   S.group.add(root);
+  if (m.glove) pairGloves(root);
   frameModel(root);
   S.finalMat = fin;
 }
@@ -390,11 +543,12 @@ function render() {
     </aside>
     <section class="card v3-stage"><canvas id="v3C"></canvas><div class="v3-msg" id="v3Msg"></div><div class="v3-name" id="v3Name"></div></section>
   </div>
-  <p class="aim-note">${t("Modelo, texturas y shader salen de tu propia instalación de CS2 (solo se leen) y se guardan en este PC. La skin se pinta con el shader original de CS2 («csgo_customweapon»), descompilado y traducido a WebGL; el patrón se reparte con el seed igual que en el juego. La luz y el fondo no son los del inventario del juego.",
-    "Model, textures and shader come from your own CS2 install (read only) and are stored on this PC. The skin is painted with CS2's original shader (“csgo_customweapon”), decompiled and translated to WebGL; the pattern is placed with the seed just like the game. Lighting and background are not the in-game inventory ones.")}</p>`;
+  <p class="aim-note">${t("Modelo, texturas y shader salen de tu propia instalación de CS2 (solo se leen) y se guardan en este PC. La skin se pinta con el shader original de CS2 («csgo_customweapon» y, en los guantes, «csgo_customglove»), descompilado y traducido a WebGL; el patrón se reparte con el seed igual que en el juego. La luz y el fondo no son los del inventario del juego.",
+    "Model, textures and shader come from your own CS2 install (read only) and are stored on this PC. The skin is painted with CS2's original shader (“csgo_customweapon”, and “csgo_customglove” for gloves), decompiled and translated to WebGL; the pattern is placed with the seed just like the game. Lighting and background are not the in-game inventory ones.")}</p>`;
   initScene($("#v3C"));
   const ws = cat.weapons;
-  const groups = [[t("Armas", "Weapons"), ws.filter(w => !w.knife)], [t("Cuchillos", "Knives"), ws.filter(w => w.knife)]];
+  const groups = [[t("Armas", "Weapons"), ws.filter(w => !w.knife && !w.glove)], [t("Cuchillos", "Knives"), ws.filter(w => w.knife)],
+    [t("Guantes", "Gloves"), ws.filter(w => w.glove)]].filter(g => g[1].length);
   $("#v3W").innerHTML = groups.map(([g, l]) => `<optgroup label="${g}">${l.map(w => `<option value="${w.id}">${esc(w.name)} (${w.skins.length})</option>`).join("")}</optgroup>`).join("");
   if (!ws.some(w => w.id === st.weapon)) st.weapon = (ws.find(w => w.id === "ak47") || ws[0]).id;
   $("#v3W").value = st.weapon;
@@ -526,11 +680,14 @@ async function poll() {
 }
 
 window.loadVisor3d = load;
-// Depuración: la textura que ha pintado el shader (0 = color, 1 = rugosidad/metal) como imagen
+// Depuración: una textura que ha pintado el shader ("color", "rough", "metal", "normal", "ao") como imagen
 window.Visor3D = {
-  dump(which = 0, size = 512) {
-    if (!comp) return null;
-    const rt = which ? comp.rtRough : comp.rtColor, n = comp.size, buf = new Uint8Array(n * n * 4);
+  get scene() { return S; },
+  get comp() { return comp; },
+  get man() { return man; },
+  dump(which = "color", size = 512) {
+    if (!comp || !comp.rts[which]) return null;
+    const rt = comp.rts[which], n = comp.size, buf = new Uint8Array(n * n * 4);
     S.renderer.readRenderTargetPixels(rt, 0, 0, n, n, buf);
     const c = document.createElement("canvas"); c.width = c.height = n;
     const img = new ImageData(new Uint8ClampedArray(buf.buffer), n, n);
