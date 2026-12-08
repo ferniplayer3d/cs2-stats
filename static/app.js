@@ -814,6 +814,9 @@ async function pollStatus() {
 
 // ---------- Cuenta de Steam que se ve (cada una con sus estadísticas, sin mezclarse) ----------
 let accKey = null, accActive = undefined;
+// El selector de arriba va oculto salvo que lo actives en Configuración → Mi cuenta (se guarda con el resto de opciones)
+const ACC_HEADER = "cs2fp.accHeader";
+const accHeaderOn = () => { try { return localStorage.getItem(ACC_HEADER) === "1"; } catch { return false; } };
 function renderAccPick(s) {
   const el = $("#accPick"), acc = Object.entries(s.accounts || {}), n = s.account_matches || {};
   const key = JSON.stringify([s.active_account, acc, n]);
@@ -824,7 +827,7 @@ function renderAccPick(s) {
     refresh();
   }
   accActive = s.active_account;
-  if (!acc.length) { el.hidden = true; return; }
+  if (!acc.length || !accHeaderOn()) { el.hidden = true; el.innerHTML = ""; return; }
   el.hidden = false;
   el.innerHTML = `<label title="Cada cuenta tiene sus propias estadísticas: no se mezclan">Cuenta
       <select id="accSel">${acc.map(([id, nm]) => `<option value="${id}"${id === s.active_account ? " selected" : ""}>${esc(nm)} · ${n[id] || 0} partidas</option>`).join("")}</select></label>
@@ -1175,7 +1178,8 @@ async function openSettings() {
         <div style="color:var(--muted);font-size:calc(12px * var(--fs));margin-top:4px">Última señal del juego: ${s.gsi_last ? date(s.gsi_last) : "nunca"}</div></div>${E}
       ${P("cuenta")}
       <div class="item acc-intro"><b>Tus cuentas (detectadas en este PC)</b>
-        <p class="aim-note">Cada cuenta va por separado: sus partidas y estadísticas no se mezclan con las de las demás. Pulsa una tarjeta para ver en la app los datos de esa cuenta (también puedes cambiarla con el selector «Cuenta» de arriba; al entrar en CS2 con otra cuenta, la app cambia sola a esa).</p></div>
+        <p class="aim-note">Cada cuenta va por separado: sus partidas y estadísticas no se mezclan con las de las demás. Pulsa una tarjeta para ver en la app los datos de esa cuenta (al entrar en CS2 con otra cuenta, la app cambia sola a esa).</p>
+        <label class="switch"><input type="checkbox" id="accHeaderOn"${accHeaderOn() ? " checked" : ""}> Mostrar el selector de cuenta arriba, en la cabecera de la app</label></div>
       <div class="acc-cards" role="radiogroup" aria-label="Cuenta que ves en la app">
         ${Object.entries(s.accounts).map(([id, n]) => {
           const on = id === s.active_account, i = (s.account_info || {})[id] || {};
@@ -1230,6 +1234,11 @@ async function openSettings() {
     c.onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && e.target === c) { e.preventDefault(); useAcc(c.dataset.accUse); } };
   });
   $("#accFindSet").onclick = () => searchAccounts();
+  $("#accHeaderOn").onchange = e => {
+    try { localStorage.setItem(ACC_HEADER, e.target.checked ? "1" : "0"); } catch { }
+    accKey = null; pollStatus();
+    toast(e.target.checked ? "Selector de cuenta visible arriba" : "Selector de cuenta oculto: cámbiala desde aquí", 3500);
+  };
   const addManual = async () => { const v = $("#accManual").value.trim(); if (!v) { $("#accManual").focus(); return; } await searchAccounts(v); };
   $("#accAddSet").onclick = addManual;
   $("#accManual").onkeydown = e => { if (e.key === "Enter") addManual(); };
