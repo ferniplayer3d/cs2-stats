@@ -1812,3 +1812,6 @@ html.rm .side-lvl.lvl-up { animation: none; }
   .fc-list .fc-l, .fc-list .fc-d { display: none; }
   .fc-maps th:nth-child(5), .fc-maps td:nth-child(5), .fc-maps th:nth-child(6), .fc-maps td:nth-child(6) { display: none; }
 }
+/* Logo de FACEIT (relleno con su naranja, no de trazo como los demás iconos) */
+.side-tabs svg.fc-logo { fill: #ff5500; stroke: none; }
+.side-tabs.tabs > a.on svg.fc-logo { fill: #ff5500; filter: drop-shadow(0 0 4px rgb(255 85 0 / calc(.7 * var(--nk)))); }
