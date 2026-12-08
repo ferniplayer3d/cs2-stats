@@ -2259,5 +2259,6 @@
 "Aún no hay partidas.": "No matches yet.",
 "Te faltan {0} XP para subir: unas {1} partidas": "{0} XP to the next level: about {1} matches",
 "Te faltan {0} XP para subir: más o menos 1 partida": "{0} XP to the next level: about 1 match",
-"Te faltan {0} XP para subir": "{0} XP to the next level"
+"Te faltan {0} XP para subir": "{0} XP to the next level",
+"Como en Black Ops III: {0} XP del nivel 1 al {1}, con los valores de cada acción adaptados a lo que dura una partida de CS2.": "Like Black Ops III: {0} XP from level 1 to {1}, with each action's value adapted to the length of a CS2 match."
 }

@@ -1,7 +1,11 @@
-"""Niveles y prestigios: cada partida da XP según lo que hiciste por tu equipo.
+"""Niveles y prestigios al estilo de Black Ops III, adaptados a CS2.
 
-Nivel 1 a 55. Al pasar del 55 subes de prestigio y vuelves al nivel 10. Cada nivel cuesta un poco más
-que el anterior: los primeros salen en 1–2 partidas y los últimos en unas 6–7 (en CS2 cuesta bastante más).
+Como en BO3: niveles del 1 al 55, 1.457.200 XP en total para llegar al 55 y, al pasarlo, subes de prestigio
+y vuelves al nivel 1. Cada nivel cuesta más que el anterior (de 4.000 XP el primero a unos 50.000 el último).
+
+Los valores de cada acción están en la escala de BO3 (una baja = 100 XP allí) pero extrapolados a CS2: una
+partida de CS2 dura lo que 3 o 4 de BO3 y cada baja cuesta mucho más, así que todo vale el doble. Una partida
+media da unas 8.000–9.000 XP: los primeros niveles salen en una partida y los últimos en unas 5–6.
 Las partidas sin demo (csstats) no traen MVPs, KAST ni utilidad, así que dan menos XP: solo cuenta lo que se sabe.
 """
 import threading
@@ -9,34 +13,39 @@ import threading
 from . import db
 
 MAX_LEVEL = 55
-PRESTIGE_LEVEL = 10          # al subir de prestigio vuelves a este nivel
-BASE_COST, STEP_COST = 1000, 60
+PRESTIGE_LEVEL = 1           # al subir de prestigio vuelves a este nivel (como en BO3)
+TOTAL_TO_MAX = 1457200       # XP del nivel 1 al 55 en Black Ops III
+FIRST_COST = 4000
+_STEP = (TOTAL_TO_MAX - FIRST_COST * (MAX_LEVEL - 1)) // sum(range(MAX_LEVEL - 1))
+COSTS = [FIRST_COST + _STEP * i for i in range(MAX_LEVEL - 1)]
+COSTS[-1] += TOTAL_TO_MAX - sum(COSTS)   # el redondeo, al último nivel: suma exacta 1.457.200
+PRESTIGE_COST = COSTS[-1]                # pasar del 55 al siguiente prestigio cuesta como el último nivel
 
 # XP de cada cosa (clave, texto, XP por unidad)
 RATES = [
-    ("played", "Partida terminada", 100),
-    ("win", "Victoria", 150),
-    ("tie", "Empate", 50),
-    ("round", "Ronda ganada", 8),
-    ("kill", "Baja", 12),
-    ("hs", "Baja a la cabeza (extra)", 3),
-    ("assist", "Asistencia", 5),
-    ("mvp", "MVP de la ronda", 15),
-    ("open", "Duelo inicial ganado", 10),
-    ("kast", "Ronda en la que aportas (KAST)", 3),
-    ("flash", "Enemigo cegado", 3),
-    ("util", "Cada 10 de daño con granadas", 1),
-    ("k3", "Ronda de 3 bajas", 15),
-    ("k4", "Ronda de 4 bajas", 30),
-    ("k5", "ACE", 60),
-    ("clutch", "Clutch ganado (por cada rival)", 20),
+    ("played", "Partida terminada", 1000),
+    ("win", "Victoria", 2000),
+    ("tie", "Empate", 1000),
+    ("round", "Ronda ganada", 100),
+    ("kill", "Baja", 200),
+    ("hs", "Baja a la cabeza (extra)", 50),
+    ("assist", "Asistencia", 100),
+    ("mvp", "MVP de la ronda", 200),
+    ("open", "Duelo inicial ganado", 150),
+    ("kast", "Ronda en la que aportas (KAST)", 50),
+    ("flash", "Enemigo cegado", 50),
+    ("util", "Cada 10 de daño con granadas", 10),
+    ("k3", "Ronda de 3 bajas", 250),
+    ("k4", "Ronda de 4 bajas", 500),
+    ("k5", "ACE", 1000),
+    ("clutch", "Clutch ganado (por cada rival)", 300),
 ]
 RATE = {k: v for k, _, v in RATES}
 
 
 def level_cost(level):
-    """XP para pasar de este nivel al siguiente."""
-    return BASE_COST + STEP_COST * (level - 1)
+    """XP para pasar de este nivel al siguiente (en el 55: para subir de prestigio)."""
+    return COSTS[level - 1] if level < MAX_LEVEL else PRESTIGE_COST
 
 
 def place(total):
@@ -111,7 +120,7 @@ def compute():
                        "level_up": (after["prestige"], after["level"]) != (before["prestige"], before["level"]),
                        "prestige_up": after["prestige"] > before["prestige"],
                        "after": {"prestige": after["prestige"], "level": after["level"]}})
-    res = {**place(total), "total": total, "matches": len(ms), "max_level": MAX_LEVEL, "prestige_level": PRESTIGE_LEVEL,
+    res = {**place(total), "total": total, "total_to_max": TOTAL_TO_MAX, "matches": len(ms), "max_level": MAX_LEVEL, "prestige_level": PRESTIGE_LEVEL,
            "rates": [{"key": k, "label": lb, "xp": v} for k, lb, v in RATES],
            "sources": sorted(({"key": k, "xp": v} for k, v in by_src.items()), key=lambda x: -x["xp"]),
            "recent": list(reversed(recent))[:12],

@@ -2,7 +2,7 @@
 // El cálculo está en cs2stats/xp.py; la barra se refresca con /api/status (pollStatus en app.js).
 (() => {
   const SEEN = "cs2fp.xpSeen";
-  const n = v => Number(v || 0).toLocaleString("es-ES");
+  const n = v => Number(v || 0).toLocaleString("es-ES", { useGrouping: "always" });   // también 1.000 (no «1000»)
   // Color del nivel por tramos, como las insignias de perfil
   const band = l => l >= 50 ? "b6" : l >= 40 ? "b5" : l >= 30 ? "b4" : l >= 20 ? "b3" : l >= 10 ? "b2" : "b1";
   const badge = (x, big) => `<span class="lvl-badge ${band(x.level)}${big ? " big" : ""}" aria-hidden="true"><b>${x.level}</b>${x.prestige ? `<i class="lvl-pres" title="Prestigio ${x.prestige}">★${x.prestige}</i>` : ""}</span>`;
@@ -61,12 +61,13 @@
           <div class="lvl-bar big"><i style="width:${pct.toFixed(1)}%"></i></div>
           <p>${games ? `Te faltan ${n(left)} XP para subir: ${games === 1 ? "más o menos 1 partida" : `unas ${games} partidas`}` : `Te faltan ${n(left)} XP para subir`}</p>
           <p class="aim-note">${n(x.total)} XP en ${n(x.matches)} partidas · ${n(x.avg)} XP de media por partida. El nivel máximo es el ${x.max_level}: al pasarlo subes de prestigio y vuelves al nivel ${x.prestige_level}.</p>
+          <p class="aim-note">Como en Black Ops III: ${n(x.total_to_max)} XP del nivel 1 al ${x.max_level}, con los valores de cada acción adaptados a lo que dura una partida de CS2.</p>
         </div>
       </div>
       <div class="xp-cols">
         <section>
           <h4>Cómo se gana XP</h4>
-          <table class="xp-rates"><tbody>${x.rates.map(r => `<tr><td>${esc(r.label)}</td><td class="n">+${r.xp}</td></tr>`).join("")}</tbody></table>
+          <table class="xp-rates"><tbody>${x.rates.map(r => `<tr><td>${esc(r.label)}</td><td class="n">+${n(r.xp)}</td></tr>`).join("")}</tbody></table>
           <p class="aim-note">Las partidas importadas de csstats no traen MVPs, KAST ni utilidad: con demo o en vivo se gana más XP.</p>
         </section>
         <section>
