@@ -251,12 +251,22 @@ function applyEnv() {
   S.scene.background = sky && st.bg !== false ? tex : null;
   S.renderer.toneMappingExposure = sky ? .9 : 1.05;
   if (sky) {
-    S.key.position.copy(SUN).multiplyScalar(40); S.key.color.set(0xfff1dc); S.key.intensity = 2.2;
+    S.keyDir = SUN.clone().multiplyScalar(40); S.key.color.set(0xfff1dc); S.key.intensity = 2.2;
     S.rim.intensity = 0;
   } else {
-    S.key.position.set(20, 30, 25); S.key.color.set(0xffffff); S.key.intensity = 1.6;
+    S.keyDir = new THREE.Vector3(20, 30, 25); S.key.color.set(0xffffff); S.key.intensity = 1.6;
     S.rim.intensity = .7;
   }
+}
+
+// El cielo, el sol y las luces van pegados a la cámara: al girar alrededor del arma el fondo se queda quieto
+// y el sol siempre queda detrás del que mira, así los reflejos se ven por cualquier lado de la skin.
+function followCamera() {
+  const q = S.camera.quaternion;
+  S.scene.environmentRotation.setFromQuaternion(q);
+  S.scene.backgroundRotation.setFromQuaternion(q);
+  if (S.keyDir) S.key.position.copy(S.keyDir).applyQuaternion(q);
+  S.rim.position.copy(S.rimDir).applyQuaternion(q);
 }
 
 function initScene(canvas) {
@@ -274,7 +284,7 @@ function initScene(canvas) {
   const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(20, 30, 25); scene.add(key);
   const rim = new THREE.DirectionalLight(0xc9a8ff, .7); rim.position.set(-25, 10, -20); scene.add(rim);
   const group = new THREE.Group(); scene.add(group);
-  S = { renderer, scene, camera, controls, group, canvas, pmrem, key, rim, envs: {} };
+  S = { renderer, scene, camera, controls, group, canvas, pmrem, key, rim, envs: {}, rimDir: rim.position.clone() };
   applyEnv();
   const resize = () => {
     const r = canvas.parentElement.getBoundingClientRect();
@@ -289,6 +299,7 @@ function initScene(canvas) {
     if (!canvas.isConnected || document.body.dataset.view !== "visor3d") return;
     if (autoRot) S.group.rotation.y += .004;
     controls.update();
+    followCamera();
     renderer.render(scene, camera);
   };
   loop();
