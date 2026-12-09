@@ -1294,6 +1294,7 @@ def clip3d_start():
                   "t0": int(x["t0"]), "t1": int(x["t1"])} for x in b.get("items") or []]
         return jsonify(clip3d.start(items, b.get("name") or "cs2-3d", {"hud": b.get("hud"), "q": str(b.get("q") or "1080"),
                                                                      "fps": str(b.get("fps") or "60"), "pre": 1,
+                                                                     "fmt": "9:16" if b.get("fmt") == "9:16" else "16:9",
                                                                      "dest": b.get("dest") or None}))
     except (KeyError, TypeError, ValueError) as e:
         return jsonify(ok=False, message=f"Datos no válidos: {e}"), 400

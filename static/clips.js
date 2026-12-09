@@ -1010,10 +1010,13 @@ function renderClips3D() {
       <label class="clip-o"><span>Interfaz del juego</span><div class="seg" id="c3Hud">
         <button data-v="full"${c3Opts.hud === "full" ? ' class="on"' : ""}>Completa</button>
         <button data-v="killfeed"${c3Opts.hud === "killfeed" ? ' class="on"' : ""}>Solo bajas (killfeed)</button></div></label>
+      <label class="clip-o"><span>Formato <small class="muted">(el mismo que en Clips 2D)</small></span><div class="seg" id="c3Fmt">
+        ${[["16:9", "Horizontal 16:9"], ["9:16", "Vertical 9:16"]].map(([v, l]) => `<button data-v="${v}"${clipOpts.fmt === v ? ' class="on"' : ""}>${l}</button>`).join("")}</div></label>
       <label class="clip-o"><span>Calidad <small class="muted">(la misma que en Clips 2D)</small></span><div class="seg" id="c3Q">
         ${[["2160", "4K"], ["1080", "1080p"], ["720", "720p"]].map(([v, l]) => `<button data-v="${v}"${clipOpts.q === v ? ' class="on"' : ""}>${l}</button>`).join("")}</div></label>
       <label class="clip-o"><span>Fotogramas</span><div class="seg" id="c3Fps">
         ${[["60", "60 fps"], ["30", "30 fps"]].map(([v, l]) => `<button data-v="${v}"${c3Opts.fps === v ? ' class="on"' : ""}>${l}</button>`).join("")}</div></label>
+      ${clipOpts.fmt === "9:16" ? `<p class="muted" style="margin:0;font-size:.85em">En vertical, CS2 se abre con la ventana de pie (tan alta como quepa en tu monitor) para que la interfaz del juego quede dentro del vídeo; OBS la lleva a ${({ 2160: "2160×3840", 1080: "1080×1920", 720: "720×1280" })[clipOpts.q] || "1080×1920"}.</p>` : ""}
       ${clipOpts.q === "2160" ? `<p class="muted" style="margin:0;font-size:.85em">Windows no deja abrir la ventana de CS2 más grande que tu monitor: en 4K, CS2 se ve a la resolución del monitor y OBS la amplía a 4K.</p>` : ""}
     </div>
     ${items.length ? `
@@ -1030,6 +1033,7 @@ function renderClips3D() {
       Mientras graba, OBS se pone a esa resolución y a los fotogramas elegidos, tu micrófono y el audio del escritorio se silencian (el clip lleva solo el sonido de CS2) y CS2 suena aunque esté en segundo plano; al acabar todo vuelve a como estaba. El sonido se normaliza al guardar.
       No inyecta nada ni toca la memoria o los archivos de CS2. En modo herramientas no se pueden jugar partidas oficiales, así que al acabar la app cierra CS2 con normalidad. Mientras graba, no uses el ratón ni el teclado en CS2. El vídeo final va a tu carpeta de clips.</p>`;
   $("#c3Re").onclick = () => { box.querySelector(".c3-check").style.opacity = .5; loadClips3D(); };
+  $("#c3Fmt").onclick = e => { const b = e.target.closest("button"); if (!b) return; clipOpts.fmt = b.dataset.v; saveClipOpts(); renderClipsUI(); };
   $("#c3Q").onclick = e => { const b = e.target.closest("button"); if (!b) return; clipOpts.q = b.dataset.v; saveClipOpts(); renderClips3D(); };
   $("#c3Fps").onclick = e => { const b = e.target.closest("button"); if (!b) return; c3Opts.fps = b.dataset.v; try { localStorage.setItem(C3_KEY, JSON.stringify(c3Opts)); } catch { } renderClips3D(); };
   $("#c3Hud").onclick = e => { const b = e.target.closest("button"); if (!b) return; c3Opts.hud = b.dataset.v; try { localStorage.setItem(C3_KEY, JSON.stringify(c3Opts)); } catch { } renderClips3D(); };
@@ -1057,8 +1061,8 @@ async function startClip3D(moments) {
     }
   } catch (e) { $("#c3Status").textContent = "No se pudo preparar: " + (e.message || e); return; }
   const m0 = moments[0];
-  const name = moments.length > 1 ? `cs2-3d-mejores-momentos-${isoDay(new Date())}`
-    : `cs2-3d-${MAPS(m0.map).toLowerCase()}-ronda${m0.round}-${MOM_LABEL(m0).toLowerCase().replace(/\s+/g, "")}`;
+  const name = (moments.length > 1 ? `cs2-3d-mejores-momentos-${isoDay(new Date())}`
+    : `cs2-3d-${MAPS(m0.map).toLowerCase()}-ronda${m0.round}-${MOM_LABEL(m0).toLowerCase().replace(/\s+/g, "")}`) + (clipOpts.fmt === "9:16" ? "-vertical" : "");
   let dest = null;
   try {
     $("#c3Status").textContent = "Elige dónde guardarlo en la ventana de Windows…";
@@ -1067,7 +1071,7 @@ async function startClip3D(moments) {
     dest = a.path || null;
   } catch (e) { $("#c3Status").textContent = "No se pudo abrir la ventana de Windows: " + (e.message || e); return; }
   const r = await fetch("/api/clip3d/start", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ items, name, hud: c3Opts.hud, q: clipOpts.q, fps: c3Opts.fps, dest }) });
+    body: JSON.stringify({ items, name, hud: c3Opts.hud, q: clipOpts.q, fps: c3Opts.fps, fmt: clipOpts.fmt, dest }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { $("#c3Status").textContent = j.message || "No se pudo empezar"; return; }
   c3Watch();
