@@ -1981,3 +1981,8 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .v3-l .dd-btn { width: 100%; max-width: none; text-align: left; }
 #v3List .v3-more { margin: 6px 4px; }
 .v3-side [hidden] { display: none !important; }
+/* contador StatTrak del visor 3D */
+.v3-st { display: grid; gap: 8px; }
+.v3-st:empty { display: none; }
+.v3-st .v3-mini { grid-template-columns: auto 1fr; }
+.v3-st input[type=number] { width: 100%; min-width: 0; background: var(--bg-2, #1a1d24); color: inherit; border: 1px solid var(--border, #333); border-radius: 6px; padding: 5px 8px; font: inherit; font-variant-numeric: tabular-nums; }

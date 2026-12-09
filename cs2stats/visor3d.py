@@ -1232,6 +1232,55 @@ def keychain_model(kid, lang="es"):
     return gl[0].relative_to(CACHE).as_posix()
 
 
+def weapon_attachments(weapon, lang="es"):
+    """Puntos de anclaje del arma que usa el juego para el contador StatTrak y la etiqueta de nombre («stattrak»,
+    «stattrak_legacy», «nametag»…): hueso, posición (pulgadas) y giro (pitch, yaw, roll en grados)."""
+    w = next((x for x in catalog(lang)["weapons"] if x["id"] == weapon), None)
+    if not w:
+        raise ValueError("arma desconocida")
+    f = CACHE / "marcas" / f"anclajes-{_safe(weapon)}.json"
+    stamp = _vpk_stamp()
+    if f.is_file():
+        try:
+            c = json.loads(f.read_text(encoding="utf-8"))
+            if c.get("stamp") == stamp:
+                return c
+        except ValueError:
+            pass
+    with _extras_lock:
+        out = _cli(["-i", str(_vpk_path()), "-f", w["model"] + "_c", "-d", "-o", "-"], timeout=600)
+    att = {}
+    for blk in re.split(r'_class = "Attachment"', out)[1:]:
+        blk = blk.split("}")[0]
+        g = lambda k: (re.search(k + r' = (\[[^\]]*\]|"[^"]*")', blk) or [None, None])[1]
+        name = (g("name") or "").strip('"')
+        if not re.match(r"(stattrak|nametag)", name):
+            continue
+        nums = lambda t: [float(x) for x in re.findall(r"-?[\d.]+(?:e-?\d+)?", t or "")]
+        att[name] = {"bone": (g("parent_bone") or "").strip('"'), "o": nums(g("relative_origin"))[:3],
+                     "a": nums(g("relative_angles"))[:3]}
+    c = {"stamp": stamp, "weapon": weapon, "knife": bool(w.get("knife")), "att": att}
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(c), encoding="utf-8")
+    return c
+
+
+def stattrak_model(knife=False):
+    """glTF del módulo StatTrak del juego (el de los cuchillos es otro): la pantalla tiene 6 dígitos cuya UV elige
+    el shader según el número (atlas de 16 casillas: 0 = vacío, 1–10 = dígitos)."""
+    name = "stattrak_module_knife" if knife else "stattrak_module"
+    d = CACHE / "stattrak" / name
+    gl = [g for g in d.rglob(name + ".gltf")] if d.exists() else []
+    if not gl:
+        with _extras_lock:
+            _cli(["-i", str(_vpk_path()), "-f", f"weapons/models/shared/stattrak/{name}.vmdl_c", "-o", str(d),
+                  "--gltf_export_format", "gltf", "--gltf_export_materials", "-q"], timeout=300)
+        gl = [g for g in d.rglob(name + ".gltf")]
+    if not gl:
+        raise RuntimeError("No se pudo extraer el módulo StatTrak")
+    return gl[0].relative_to(CACHE).as_posix()
+
+
 def sticker_material(sid, lang="es"):
     """Material de una pegatina tal como lo pinta CS2 (shader csgo_weapon_sticker): su textura de color, la máscara
     de efectos (R: donde va el holo/metal/purpurina, B: zona secundaria), el espectro de colores del holo y qué efectos

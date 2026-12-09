@@ -176,6 +176,19 @@ def visor3d_keychain():
         return jsonify({"ok": False, "error": str(e)}), 400
 
 
+@app.get("/api/visor3d/stattrak")
+def visor3d_stattrak():
+    """Contador StatTrak de un arma: su modelo y dónde va (anclajes del arma)."""
+    from cs2stats import visor3d
+    try:
+        a = visor3d.weapon_attachments(request.args.get("weapon") or "")
+        if not any(k.startswith("stattrak") for k in a["att"]):
+            return jsonify({"ok": False, "error": "esta arma no lleva StatTrak"})
+        return jsonify({"ok": True, "file": visor3d.stattrak_model(a["knife"]), "att": a["att"]})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+
 @app.get("/visor3d/f/<path:rel>")
 def visor3d_file(rel):
     from flask import send_file

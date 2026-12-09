@@ -713,6 +713,7 @@ async function loadModel(m) {
   S.finalMat = fin;
   S.decoSrc = null;
   applyDeco();
+  sttRender(); buildStatTrak();
 }
 
 // ---------------------------------------------------------------- interfaz
@@ -744,6 +745,7 @@ function render() {
       </div>
       <label class="v3-l v3-res">${t("Luz y reflejos", "Lighting")}<select id="v3Env">${[["mirage", "Mirage"], ["dust2", "Dust II"], ["anubis", "Anubis"], ["inferno", "Inferno"], ["nuke", "Nuke"], ["overpass", "Overpass"], ["vertigo", "Vertigo"], ["train", "Train"], ["italy", "Italy"], ["office", "Office"]].map(([i, n]) => `<option value="map:${i}">${t("Cielo de", "Sky of")} ${n}</option>`).join("")}<option value="sky">${t("Cielo despejado con sol", "Clear sky with sun")}</option><option value="studio">${t("Estudio", "Studio")}</option></select></label>
       <label class="v3-check"><input type="checkbox" id="v3Bg"> ${t("Ver el cielo de fondo", "Show the sky as background")}</label>
+      <div class="v3-st" id="v3St"></div>
       <div class="v3-ed" id="v3Ed"></div>
       <label class="v3-l v3-res">${t("Calidad de la textura", "Texture quality")}<select id="v3Res"><option value="1024">1024</option><option value="2048">2048</option><option value="4096">4096</option></select></label>
     </aside>
@@ -1175,6 +1177,78 @@ async function buildKeychain(kc) {
   root.add(o); S.kc = o;
 }
 
+// ---------------------------------------------------------------- contador StatTrak
+// El juego cuelga el módulo del anclaje «stattrak» del arma («stattrak_legacy» en el modelo antiguo; los cuchillos
+// tienen el suyo). La pantalla tiene 6 dígitos: el shader del juego desplaza la UV de cada uno en un atlas de 16
+// casillas (0 = vacío, 1–10 = dígitos) y deja vacíos los ceros de la izquierda. Aquí se hace igual.
+const sttVal = () => (st.statt || {})[st.weapon];
+function sttDisplay(mt) {
+  for (const k of ["map", "emissiveMap", "metalnessMap", "roughnessMap", "aoMap", "normalMap"])
+    if (mt[k]) { mt[k].wrapS = mt[k].wrapT = THREE.RepeatWrapping; mt[k].needsUpdate = true; }
+  mt.onBeforeCompile = sh => {
+    sh.uniforms.uST = S.sttU;
+    const set = ["MAP", "EMISSIVEMAP", "METALNESSMAP", "ROUGHNESSMAP", "AOMAP", "NORMALMAP"].map(k => {
+      const v = { MAP: "vMapUv", EMISSIVEMAP: "vEmissiveMapUv", METALNESSMAP: "vMetalnessMapUv", ROUGHNESSMAP: "vRoughnessMapUv", AOMAP: "vAoMapUv", NORMALMAP: "vNormalMapUv" }[k];
+      return `#ifdef USE_${k}\n    ${v}.x += du;\n#endif`;
+    }).join("\n");
+    sh.vertexShader = "uniform float uST;\n" + sh.vertexShader.replace("#include <uv_vertex>", `#include <uv_vertex>
+  if (uv.y < 0.0) {
+    float i = floor(uv.x) - 1.0, k = clamp(i, 0.0, 5.0);
+    float q = floor(uST / pow(10.0, 5.0 - k) + 1e-3);
+    float cell = (q > 0.0 || k > 4.5) ? 1.0 + floor(mod(q, 10.0) + .5) : 0.0;
+    float du = (cell - i) * .0625;
+${set}
+  }`);
+    // brillo propio de la pantalla: su color por la máscara (g_flSelfIllumBrightness = 1,2)
+    sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+      totalEmissiveRadiance *= diffuseColor.rgb * 1.2;`);
+  };
+  mt.customProgramCacheKey = () => "stt1";
+}
+const sttSeq = { n: 0 };
+async function buildStatTrak() {
+  const seq = ++sttSeq.n;
+  if (S.stt) { S.stt.parent && S.stt.parent.remove(S.stt); S.stt = null; }
+  const root = modelRoot(), w = cat && cat.weapons.find(x => x.id === st.weapon), val = sttVal();
+  if (!root || !w || w.glove || val == null) return;
+  S.sttU = S.sttU || { value: 0 }; S.sttU.value = val;
+  const r = await fetch(`/api/visor3d/stattrak?weapon=${encodeURIComponent(st.weapon)}`).then(r => r.json()).catch(() => ({}));
+  if (seq !== sttSeq.n || modelRoot() !== root) return;
+  if (!r.ok) { msg(t("No se pudo poner el StatTrak: ", "Could not add the StatTrak: ") + (r.error || ""), true); setTimeout(() => msg(""), 3000); return; }
+  let legacy = false; root.traverse(o => { if (o.isMesh && o.visible && /legacy/i.test(o.name)) legacy = true; });
+  const a = (legacy && r.att.stattrak_legacy) || r.att.stattrak || r.att.stattrak_legacy;
+  let bone = null; root.traverse(o => { if (!bone && o.isBone && o.name === a.bone) bone = o; });
+  if (!bone) return;
+  const g = await new GLTFLoader().loadAsync(FILE(r.file));
+  if (seq !== sttSeq.n || modelRoot() !== root) return;
+  const mod = g.scene;
+  // el glTF viene girado a «Y arriba»; el hueso trabaja en los ejes del juego (X adelante, Z arriba), en metros
+  mod.quaternion.set(-.5, -.5, -.5, .5).invert();
+  mod.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.userData.deco = true; o.material.envMapIntensity = 1.1; if (/display/.test(o.material.name)) sttDisplay(o.material); } });
+  const holder = new THREE.Group(), D = THREE.MathUtils.degToRad;
+  holder.position.fromArray(a.o).multiplyScalar(.0254);
+  holder.rotation.set(D(a.a[2]), D(a.a[0]), D(a.a[1]), "ZYX");   // pitch, yaw, roll del juego
+  holder.add(mod); bone.add(holder); S.stt = holder;
+}
+function sttRender() {
+  const box = $("#v3St"); if (!box) return;
+  const w = cat && cat.weapons.find(x => x.id === st.weapon);
+  if (!w || w.glove) { box.innerHTML = ""; return; }
+  const v = sttVal();
+  box.innerHTML = `<label class="v3-check"><input type="checkbox" id="v3StOn"${v != null ? " checked" : ""}> StatTrak™</label>
+    ${v != null ? `<label class="v3-mini">${t("Bajas confirmadas", "Confirmed kills")}<input type="number" id="v3StN" min="0" max="999999" step="1" value="${v}"></label>` : ""}`;
+  $("#v3StOn").onchange = e => {
+    st.statt = st.statt || {};
+    if (e.target.checked) st.statt[st.weapon] = 0; else delete st.statt[st.weapon];
+    save(); sttRender(); buildStatTrak();
+  };
+  const n = $("#v3StN");
+  if (n) {
+    n.oninput = () => { const x = Math.max(0, Math.min(999999, Math.floor(+n.value || 0))); st.statt[st.weapon] = x; if (S.sttU) S.sttU.value = x; };
+    n.onchange = () => { n.value = st.statt[st.weapon]; save(); };
+  }
+}
+
 async function applyDeco() {
   if (S.kc) { S.kc.parent && S.kc.parent.remove(S.kc); S.kc = null; }
   if (!decoAllowed() || !modelRoot()) { edRender(); return; }
@@ -1328,7 +1402,7 @@ async function showExtra(kind, x) {
   st[kind + "Id"] = x.id; save();
   document.querySelectorAll("#v3List .v3-skin").forEach(b => b.classList.toggle("on", +b.dataset.x === x.id));
   const key = "x|" + kind + x.id; cur = key;
-  man = null; comp = null; S.finalMat = null; S.decoSrc = null; S.kc = null;
+  man = null; comp = null; S.finalMat = null; S.decoSrc = null; S.kc = null; S.stt = null;
   msg(t("Cargando…", "Loading…"));
   let obj;
   try {
