@@ -947,45 +947,61 @@ function stickerTex(rel) {
   }
   return imgCache.get(rel);
 }
-function stickerMat(it, tex) {
-  // Tipo por el nombre (el del juego: «(holográfica)», «(Holo)»…) y, si no, por el material: hay holográficas
-  // cuyo material no acaba en _holo (community/jackass/holo_zzzap, _holo_champion…)
-  const nm = (it.name || "").toLowerCase();
-  const kind = /holográfica|\(holo\)/.test(nm) ? "holo" : /purpurina|glitter/.test(nm) ? "glitter" : /reflectante|\(foil\)/.test(nm) ? "foil"
-    : /dorada|\(gold\)/.test(nm) ? "gold" : /lenticular/.test(nm) ? "lenticular"
-    : (it.mat.match(/(holo|foil|gold|glitter|lenticular)/) || [])[1];
-  const shiny = { gold: [1, .22], foil: [.9, .16], holo: [.55, .18], glitter: [.6, .3], lenticular: [.5, .18] }[kind] || [0, .42];
-  // Holo: arcoíris que cambia con el ángulo de la vista (al girar el arma los colores se mueven, como en el juego);
-  // el reflectante y la purpurina, algo de lo mismo pero más suave
-  const holo = { holo: 1, lenticular: .9, foil: .35, glitter: .45 }[kind] || 0;
+// Material de la pegatina como el de CS2 (shader csgo_weapon_sticker, /api/visor3d/pegatina): textura de color, máscara de
+// efectos (R: cuánto holo/metal/purpurina, G: desplazamiento del espectro, que dibuja las ondas de color) y el espectro
+// del holo, que se recorre según el ángulo de la vista. Si no se puede leer, se usa el icono con un acabado neutro.
+const stickerFx = new Map();
+function stickerInfo(id) {
+  if (!stickerFx.has(id)) stickerFx.set(id, fetch(`/api/visor3d/pegatina?id=${id}`).then(r => r.json()).catch(() => ({ ok: false })));
+  return stickerFx.get(id);
+}
+const linTex = rel => { const tx = texLoader.load(FILE(rel)); tx.colorSpace = THREE.NoColorSpace; tx.anisotropy = 8; return tx; };
+function stickerMat(it, fx) {
+  const ok = fx && fx.ok && fx.color;
+  const holo = ok && fx.holo && fx.mask && fx.spectrum, glit = ok && fx.glitter && !!fx.mask, metal = ok && fx.metal;
   const m = new THREE.MeshStandardMaterial({
-    map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-    metalness: shiny[0], roughness: shiny[1], envMapIntensity: 1.3 });
+    map: stickerTex(ok ? fx.color : it.img), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+    metalness: metal ? 1 : holo ? .25 : 0, roughness: metal ? .2 : holo || glit ? .25 : (ok && fx.paper ? .55 : .42), envMapIntensity: 1.3 });
   m.userData.wear = { value: it.wear || 0 };
-  m.userData.kind = kind || "";
-  m.onBeforeCompile = sh => {   // desgaste: se «rasca» con un ruido suave (como al rascar la pegatina en el juego)
-    sh.uniforms.uWear = m.userData.wear;
-    sh.uniforms.uHolo = { value: holo };
-    sh.uniforms.uSparkle = { value: kind === "glitter" ? 1 : 0 };
-    sh.fragmentShader = "uniform float uWear, uHolo, uSparkle;\nfloat h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\n" +
+  const mask = ok && fx.mask ? linTex(fx.mask) : white;
+  const spec = holo ? stickerTex(fx.spectrum) : white;
+  if (holo) { spec.wrapS = THREE.RepeatWrapping; spec.wrapT = fx.clampv ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping; }
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, { uWear: m.userData.wear, tFxMask: { value: mask }, tSpec: { value: spec },
+      uHolo: { value: holo ? 1 : 0 }, uGlit: { value: glit ? 1 : 0 }, uMetal: { value: metal ? 1 : 0 }, uBoost: { value: ok ? fx.boost || 1 : 1 } });
+    sh.fragmentShader = "uniform float uWear, uHolo, uGlit, uMetal, uBoost;\nuniform sampler2D tFxMask, tSpec;\nvec4 fxm;\n" +
+      "float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\n" +
       sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+      fxm = texture2D(tFxMask, vMapUv);
+      // el alfa de la textura es la silueta (no llega a 1): en el juego la pegatina es opaca, con su papel detrás
+      diffuseColor.a = smoothstep(.03, .45, diffuseColor.a);
+      // desgaste: se «rasca» con un ruido suave (como al rascar la pegatina en el juego)
       if (uWear > 0.0) { vec2 q = vMapUv * 9.0, i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f);
         float nz = mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
         vec2 q2 = vMapUv * 31.0, j = floor(q2), g = fract(q2); g = g * g * (3.0 - 2.0 * g);
         nz = nz * .7 + .3 * mix(mix(h21(j), h21(j + vec2(1, 0)), g.x), mix(h21(j + vec2(0, 1)), h21(j + vec2(1, 1)), g.x), g.y);
-        if (nz < uWear * 1.05) discard; }`).replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-      if (uHolo > 0.0) {
+        if (nz < uWear * 1.05) discard; }`)
+      .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
+      if (uMetal > 0.0) metalnessFactor = fxm.r;   // dorada / reflectante: metal donde marca la máscara`)
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+      {
         vec3 V = normalize(vViewPosition);
         float ang = dot(normal, V);
-        float hue = fract(ang * 2.6 + (vMapUv.x + vMapUv.y) * 1.2 + sin((vMapUv.x - vMapUv.y) * 22.0 + ang * 6.0) * .06);
-        vec3 rb = clamp(abs(mod(hue * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
-        float lum = dot(diffuseColor.rgb, vec3(.299, .587, .114));
-        float spark = uSparkle > 0.0 ? step(.93, h21(floor(vMapUv * 140.0) + floor(ang * 14.0))) * 2.5 : 0.0;
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (.45 + rb * 1.2), uHolo * .55);
-        totalEmissiveRadiance += (rb * (.18 + .55 * lum) + spark) * uHolo * diffuseColor.a;
+        if (uHolo > 0.0) {   // holográfica: el color sale del espectro, solo donde la máscara lo dice
+          vec2 su = vec2(fract(ang * 1.3 + fxm.g + vMapUv.x * .35 + vMapUv.y * .2), vMapUv.y * .85 + (1.0 - ang) * .25);
+          vec3 sp = texture2D(tSpec, su).rgb * uBoost;
+          float lum = dot(diffuseColor.rgb, vec3(.299, .587, .114));
+          vec3 holoc = sp * (.8 + .6 * lum);
+          diffuseColor.rgb = mix(diffuseColor.rgb, holoc, fxm.r);
+          totalEmissiveRadiance += sp * fxm.r * .3 * diffuseColor.a;
+        }
+        if (uGlit > 0.0) {   // purpurina: destellos que aparecen y desaparecen al girar
+          float sp = step(.92, h21(floor(vMapUv * 160.0) + floor(ang * 16.0)));
+          totalEmissiveRadiance += vec3(sp * 1.8) * fxm.r * diffuseColor.a;
+        }
       }`);
   };
-  m.customProgramCacheKey = () => "st" + holo + (kind === "glitter");
+  m.customProgramCacheKey = () => "st3";
   return m;
 }
 
@@ -998,14 +1014,19 @@ async function stickerImgs(kind, ids) {
   return Object.fromEntries(ids.map(i => [i, imgCache.get(kind + i)]));
 }
 
-function buildSticker(it) {
+const buildSeq = new WeakMap();
+async function buildSticker(it) {
   const root = modelRoot(); if (!root) return;
+  const seq = (buildSeq.get(it) || 0) + 1;   // solo cuenta la última llamada (los controles la repiten mucho)
+  buildSeq.set(it, seq);
+  const fx = it.img && it.p ? await stickerInfo(it.id) : null;
+  if (seq !== buildSeq.get(it) || modelRoot() !== root) return;
   const old = it.obj && it.obj.material;
   if (it.obj) { it.obj.geometry.dispose(); it.obj.parent && it.obj.parent.remove(it.obj); it.obj = null; }
   if (!it.img || !it.p) return;
   const span = decoSource().span || 1;
   const g = decalGeometry(new THREE.Vector3().fromArray(it.p), new THREE.Vector3().fromArray(it.n), (it.rot || 0) * Math.PI / 180, span * .055);   // tamaño fijo, como en el juego (no se puede cambiar)
-  const mesh = new THREE.Mesh(g, old || stickerMat(it, stickerTex(it.img)));
+  const mesh = new THREE.Mesh(g, old || stickerMat(it, fx));
   mesh.userData.deco = true; mesh.renderOrder = 2;
   root.add(mesh);
   Object.defineProperty(it, "obj", { value: mesh, writable: true, enumerable: false, configurable: true });

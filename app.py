@@ -149,6 +149,15 @@ def visor3d_extras_img():
         return jsonify({"error": str(e)}), 400
 
 
+@app.get("/api/visor3d/pegatina")
+def visor3d_sticker():
+    from cs2stats import visor3d
+    try:
+        return jsonify({"ok": True, **visor3d.sticker_material(request.args.get("id", type=int) or 0)})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+
 @app.get("/api/visor3d/llavero")
 def visor3d_keychain():
     from cs2stats import visor3d

@@ -1230,3 +1230,35 @@ def keychain_model(kid, lang="es"):
     if not gl:
         raise RuntimeError("No se pudo extraer el llavero")
     return gl[0].relative_to(CACHE).as_posix()
+
+
+def sticker_material(sid, lang="es"):
+    """Material de una pegatina tal como lo pinta CS2 (shader csgo_weapon_sticker): su textura de color, la máscara
+    de efectos (R: donde va el holo/metal/purpurina, B: zona secundaria), el espectro de colores del holo y qué efectos
+    lleva (holográfica, metálica, purpurina). Las texturas se extraen una vez y quedan en la caché."""
+    it = next((x for x in extras_catalog(lang)["stickers"] if x["id"] == int(sid)), None)
+    if not it:
+        raise ValueError("pegatina desconocida")
+    f = CACHE / "pegatinas" / f"{int(sid)}.json"
+    if f.is_file():
+        try:
+            return json.loads(f.read_text(encoding="utf-8"))
+        except ValueError:
+            pass
+    with _extras_lock:
+        p = _mat_params(f"stickers/{it['mat']}.vmat")
+    if p.get("shader") != "csgo_weapon_sticker.vfx":
+        raise RuntimeError("material de pegatina desconocido")
+    tx, ints = p["texture"], p["int"]
+    want = {k: tx.get(k) for k in ("g_tSticker0", "g_tSfxMaskSticker0", "g_tHoloSpectrumSticker0") if tx.get(k)}
+    with _extras_lock:
+        got = _decode_textures(list(want.values()), CACHE / "tex")
+    rel = {k: got[v].relative_to(CACHE).as_posix() for k, v in want.items() if v in got}
+    out = {"color": rel.get("g_tSticker0"), "mask": rel.get("g_tSfxMaskSticker0"), "spectrum": rel.get("g_tHoloSpectrumSticker0"),
+           "holo": bool(ints.get("g_bHolographicSticker0")), "glitter": bool(ints.get("g_bGlitterSticker0")),
+           "metal": bool(ints.get("g_bMetallicSticker0")), "paper": bool(ints.get("g_bPaperBackingSticker0")),
+           "clampv": bool(ints.get("g_bClampSpectrumVSticker0")),
+           "boost": float(p["float"].get("g_flSfxColorBoostSticker0") or 1)}
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(out), encoding="utf-8")
+    return out
