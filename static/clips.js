@@ -967,6 +967,7 @@ async function startClipJob(moments) {
 // comandos por VConsole) y OBS graba la pantalla del juego. Solo con CS2 cerrado o en el menú.
 // =====================================================================
 const C3_KEY = "cs2fp.clip3d";
+let c3Recheck = null;
 const c3Opts = Object.assign({ hud: "full", fps: "60" }, (() => { try { return JSON.parse(localStorage.getItem(C3_KEY) || "{}"); } catch { return {}; } })());
 let c3Check = null, c3Poll = null;
 
@@ -987,6 +988,7 @@ function renderClips3D() {
   const obsTxt = !o.installed ? `${ok(false)} OBS Studio no está instalado (gratis en obsproject.com)`
     : !o.ws_enabled ? `${ok(false)} OBS: activa <b>Herramientas → Configuración del servidor WebSocket → «Habilitar servidor WebSocket»</b> (una sola vez)`
       : o.ok ? `${ok(true)} OBS ${esc(o.version || "")} conectado`
+        : o.busy ? `${ok(true)} OBS se está abriendo o cerrando…`
         : o.running ? `${ok(false)} OBS abierto pero no responde${o.error ? ": " + esc(o.error) : ""}`
           : `${ok(true)} OBS cerrado: la app lo abrirá al grabar (minimizado) y lo cerrará al acabar`;
   const csTxt = !cs.installed ? `${ok(false)} no encuentro CS2`
@@ -998,6 +1000,8 @@ function renderClips3D() {
   const items = (d?.items || []).filter(h => c.demos.includes(h.match_id));
   const sel = clipOrdered(items).filter(h => clipSel.has(clipKey(h)));
   $("#c3Tag").textContent = `con CS2 y OBS · ${items.length} jugadas con demo`;
+  clearTimeout(c3Recheck);   // OBS a medio abrir o cerrar: se vuelve a mirar sola
+  if (c.obs.busy) c3Recheck = setTimeout(() => { if ($("#clips3d")) loadClips3D(); }, 3000);
   box.innerHTML = `
     <div class="c3-check">
       <div>${obsTxt}</div>

@@ -362,7 +362,8 @@ def check():
     names = procs.process_names()
     obs_running = "obs64.exe" in names
     out = {"obs": {"installed": bool(od), "running": obs_running, "ws_enabled": bool(cfg and cfg["enabled"]),
-                   "port": cfg["port"] if cfg else 4455, "ok": False, "error": None, "version": None},
+                   "port": cfg["port"] if cfg else 4455, "ok": False, "error": None, "version": None,
+                   "busy": False},
                       "cs2": {"installed": bool(cs2_exe()), "running": "cs2.exe" in names,
                    "console": "cs2.exe" in names and _port_open(VCON_PORT), "in_match": in_match()},
            "steam": "steam.exe" in names,
@@ -383,7 +384,12 @@ def check():
             finally:
                 o.close()
         except (OSError, ObsError) as e:
-            out["obs"]["error"] = str(e)
+            # «not ready»: OBS se está abriendo o cerrando (p. ej. la app lo cierra justo al acabar un clip):
+            # no es un fallo, la página vuelve a mirar en unos segundos
+            if "not ready" in str(e).lower():
+                out["obs"]["busy"] = True
+            else:
+                out["obs"]["error"] = str(e)
     return out
 
 
