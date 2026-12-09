@@ -149,6 +149,18 @@ def visor3d_extras_img():
         return jsonify({"error": str(e)}), 400
 
 
+@app.get("/api/visor3d/skin_img")
+def visor3d_skin_img():
+    from cs2stats import visor3d
+    try:
+        if request.args.get("warm"):
+            visor3d.warm_skin_images()
+            return jsonify({})
+        return jsonify(visor3d.skin_images([x for x in (request.args.get("keys") or "").split(",") if ":" in x]))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
 @app.get("/api/visor3d/pegatina")
 def visor3d_sticker():
     from cs2stats import visor3d

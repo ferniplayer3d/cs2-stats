@@ -26,7 +26,7 @@ from pathlib import Path
 from .config import DATA_DIR, cs2_game_dir
 
 CACHE = DATA_DIR / "visor3d"
-CAT_VERSION = 3                  # solo el catalogo (nombres y lista de skins): va en el nombre de su cache
+CAT_VERSION = 4                  # solo el catalogo (nombres y lista de skins): va en el nombre de su cache
 VERSION = 9                      # súbelo si cambia el formato de lo preparado (se rehace todo)
 CLI_VERSION = "21.2"
 CLI_URL = (f"https://github.com/ValveResourceFormat/ValveResourceFormat/releases/download/{CLI_VERSION}/"
@@ -47,6 +47,7 @@ RARITY = {"common": "#b0c3d9", "uncommon": "#5e98d9", "rare": "#4b69ff", "mythic
 _lock = threading.Lock()
 _jobs = {}            # clave -> {"state": "running|done|error", "step", "error", "t"}
 _tex_lock = threading.Lock()
+_tex_locks = {}
 _dl = {"state": None, "pct": 0, "error": None}
 
 
@@ -471,7 +472,7 @@ def catalog(lang="es"):
         kit = lower.get(rest[len(weapons[w]["icon"]) + 1:].lower())
         if not kit:
             continue
-        pairs.setdefault(w, set()).add(kit)
+        pairs.setdefault(w, {})[kit] = n[:-2]          # icono (vtex sin «_c»): la vista previa del buscador
     # Coleccion de cada arma+skin, para distinguir skins distintas que se llaman igual (MAG-7 Capa de herrumbre)
     coll = {}
     for sd in (ig.get("item_sets") or {}).values():
@@ -485,9 +486,9 @@ def catalog(lang="es"):
         # (aq_oiled y aq_oiled_knife) y las trata como la misma skin. Se deja una: en los cuchillos la nueva,
         # en el resto la original. (Las fases de Doppler también comparten familia, pero son skins distintas.)
         for k in [k for k in ks if k.endswith("_knife") and k[:-6] in ks]:
-            ks.discard(k[:-6] if wd["knife"] else k)
+            ks.pop(k[:-6] if wd["knife"] else k, None)
         lst = sorted(({"kit": k, "name": kits[k]["tag"], "color": rarity.get(k), "wmin": kits[k]["wmin"],
-                       "wmax": kits[k]["wmax"]} for k in ks), key=lambda x: x["name"].lower())
+                       "wmax": kits[k]["wmax"], "img": ic} for k, ic in ks.items()), key=lambda x: x["name"].lower())
         count = {}
         for s in lst:
             count[s["name"]] = count.get(s["name"], 0) + 1
@@ -987,7 +988,9 @@ def _decode_textures(paths, dest):
         vpk_t = float("inf")
     # Las texturas comunes (suciedad, desgaste, color y normal del arma…) son las mismas en todas las skins: solo
     # se sacan las que falten. El candado evita que dos preparaciones escriban el mismo archivo a la vez.
-    with _tex_lock:
+    with _tex_lock:                 # un candado por carpeta: los iconos del buscador no frenan a las skins
+        lk = _tex_locks.setdefault(str(dest), threading.Lock())
+    with lk:
         out = found()
         missing = [p for p in paths if p not in out]
         if missing:
@@ -1355,6 +1358,71 @@ def extras_images(kind, ids, lang="es"):
             if src in got:
                 out[i] = got[src].relative_to(CACHE).as_posix()
     return out
+
+
+def skin_images(keys):
+    """Vistas previas (WebP de 256 px en la caché) de varias armas+skin «arma:skin», sacadas del VPK en una sola
+    llamada al CLI. Son los iconos que genera CS2 para el inventario."""
+    cat = catalog()
+    icons = {f"{w['id']}:{s['kit']}": s.get("img") for w in cat["weapons"] for s in w["skins"]}
+    dest = CACHE / "skin_img"
+    out, need = {}, {}
+    for key in keys[:80]:
+        src = icons.get(key)
+        if not src:
+            continue
+        f = dest / (_safe(key.replace(":", "__")) + ".webp")
+        if f.is_file():
+            out[key] = f.relative_to(CACHE).as_posix()
+        else:
+            need[key] = src
+    if need:
+        from PIL import Image
+        tmp = CACHE / "skin_img_png"
+        with _icons_lock:           # aparte del de pegatinas: los iconos que se sacan por detrás no las frenan
+            got = _decode_textures(list(need.values()), tmp)
+        dest.mkdir(parents=True, exist_ok=True)
+        for key, src in need.items():
+            png = got.get(src)
+            if not png:
+                continue
+            f = dest / (_safe(key.replace(":", "__")) + ".webp")
+            try:
+                with Image.open(png) as im:
+                    im = im.convert("RGBA")
+                    im.thumbnail((256, 256), Image.LANCZOS)
+                    im.save(f, "WEBP", quality=82, method=4)
+                png.unlink(missing_ok=True)
+                out[key] = f.relative_to(CACHE).as_posix()
+            except OSError:
+                pass
+    return out
+
+
+_warm_imgs = None
+_icons_lock = threading.Lock()
+
+
+def warm_skin_images():
+    """Saca por detrás las vistas previas de todas las skins (una vez; ~17 MB), en tandas pequeñas para que las
+    que pide el buscador no esperen mucho a que acabe una."""
+    global _warm_imgs
+    with _lock:
+        if _warm_imgs and _warm_imgs.is_alive() or not cli_path() or not _vpk_path():
+            return
+        _warm_imgs = threading.Thread(target=_warm_imgs_run, name="visor3d-iconos", daemon=True)
+        _warm_imgs.start()
+
+
+def _warm_imgs_run():
+    try:
+        keys = [f"{w['id']}:{sk['kit']}" for w in catalog()["weapons"] for sk in w["skins"]]
+        dest = CACHE / "skin_img"
+        keys = [k for k in keys if not (dest / (_safe(k.replace(":", "__")) + ".webp")).is_file()]
+        for i in range(0, len(keys), 30):
+            skin_images(keys[i:i + 30])
+    except Exception as e:      # solo adelantaba trabajo: el buscador las pedirá al verlas
+        print("[visor3d] vistas previas:", e)
 
 
 def keychain_model(kid, lang="es"):

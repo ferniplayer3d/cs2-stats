@@ -731,11 +731,13 @@ function render() {
   if (!box) return;
   box.innerHTML = `<div class="v3-wrap">
     <aside class="card v3-side">
-      <label class="v3-l">${t("Arma", "Weapon")}<select id="v3W"></select></label>
+      <button class="v3-pick" id="v3Pick" title="${t("Buscar entre todas las skins (tecla /)", "Search all skins (/ key)")}">
+        <span class="v3-pick-img" id="v3PickImg"></span>
+        <span class="v3-pick-t"><small id="v3PickW"></small><b id="v3PickN"></b></span>
+        <span class="v3-pick-s">🔍 ${t("Buscar skin, pegatina o llavero", "Search skin, sticker or charm")} <kbd>/</kbd></span>
+      </button>
       <button class="btn ghost v3-invb" id="v3InvB">${t("Cargar de mi inventario de Steam", "Load from my Steam inventory")}</button>
       <div class="v3-invbox" id="v3InvBox" hidden></div>
-      <label class="v3-l">${t("Skin", "Skin")}<input id="v3Q" type="search" placeholder="${t("Buscar skin…", "Search skin…")}" autocomplete="off"></label>
-      <div class="v3-list" id="v3List"></div>
       <div class="v3-l">${t("Float (desgaste)", "Float (wear)")} <b id="v3FV"></b><small id="v3FN"></small>
         <input id="v3F" type="range" min="0" max="1" step="0.0001"><div class="v3-chips" id="v3Chips"></div></div>
       <div class="v3-l">${t("Patrón (seed)", "Pattern (seed)")}
@@ -763,16 +765,11 @@ function render() {
     "Model, textures and shader come from your own CS2 install (read only) and are stored on this PC. The skin is painted with CS2's original shader (“csgo_customweapon”, and “csgo_customglove” for gloves), decompiled and translated to WebGL; the pattern is placed with the seed just like the game. Lighting and background are not the in-game inventory ones.")}</p>`;
   initScene($("#v3C"));
   const ws = cat.weapons;
-  const groups = [[t("Armas", "Weapons"), ws.filter(w => !w.knife && !w.glove)], [t("Cuchillos", "Knives"), ws.filter(w => w.knife)],
-    [t("Guantes", "Gloves"), ws.filter(w => w.glove)],
-    [t("Pegatinas y llaveros", "Stickers and charms"), [{ id: "__stickers", name: t("Pegatinas", "Stickers") }, { id: "__keychains", name: t("Llaveros", "Charms") }]]].filter(g => g[1].length);
-  $("#v3W").innerHTML = groups.map(([g, l]) => `<optgroup label="${g}">${l.map(w => `<option value="${w.id}">${esc(w.name)}${w.skins ? ` (${w.skins.length})` : ""}</option>`).join("")}</optgroup>`).join("");
   if (!ws.some(w => w.id === st.weapon) && !extraMode()) st.weapon = (ws.find(w => w.id === "ak47") || ws[0]).id;
-  $("#v3W").value = st.weapon;
   $("#v3Res").value = String(st.res || 2048);
   st.float = st.float ?? .15; st.seed = st.seed ?? 661;
-  $("#v3W").onchange = () => { if (fp) fpExit(); st.weapon = $("#v3W").value; st.kit = null; save(); edSel = -1; placing = false; edRender(); listSkins(true); };
-  $("#v3Q").oninput = () => listSkins(false);
+  $("#v3Pick").onclick = dlgOpen;
+  fetch("/api/visor3d/skin_img?warm=1").catch(() => {});      // las vistas previas del buscador, por detrás
   const setF = f => { f = Math.min(man ? man.wmax : 1, Math.max(man ? man.wmin : 0, +f)); st.float = +f.toFixed(4); save(); syncF(); schedule(); priceRender(); };
   $("#v3F").oninput = e => setF(e.target.value);
   $("#v3Chips").onclick = e => { const b = e.target.closest("[data-f]"); if (b && b.dataset.f) setF(b.dataset.f); };
@@ -821,20 +818,10 @@ function schedule() { cancelAnimationFrame(schT); schT = requestAnimationFrame(p
 function listSkins(pick) {
   syncMode();
   if (extraMode()) return listExtras(pick);
+  pickSync();
   const w = cat.weapons.find(x => x.id === st.weapon);
-  if (!w) return;
-  const q = ($("#v3Q").value || "").toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
-  const items = w.skins.filter(s => !q || (s.name + " " + (s.variant || "")).toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").includes(q));
-  $("#v3List").innerHTML = items.map(s => `<button class="v3-skin${s.kit === st.kit ? " on" : ""}" data-kit="${s.kit}" style="--rc:${s.color || "#888"}">${esc(s.name)}${s.variant ? ` <small>${esc(s.variant)}</small>` : ""}</button>`).join("") ||
-    `<div class="empty">${t("Ninguna skin", "No skins")}</div>`;
-  $("#v3List").onclick = e => { const b = e.target.closest("[data-kit]"); if (b) choose(b.dataset.kit); };
-  // Al dejar el ratón un momento sobre una skin, el servidor la va preparando (cola de baja prioridad)
-  $("#v3List").onpointerover = e => {
-    const b = e.target.closest("[data-kit]");
-    clearTimeout(hoverT);
-    if (b && b.dataset.kit !== st.kit) { const w = st.weapon, k = b.dataset.kit; hoverT = setTimeout(() => prefetch(w, k), 250); }
-  };
-  if (pick) choose(w.skins.some(s => s.kit === st.kit) ? st.kit : (w.skins.find(s => /asiimov|redline|case|oiled/i.test(s.kit)) || w.skins[0]).kit);
+  if (!w || !pick) return;
+  choose(w.skins.some(s => s.kit === st.kit) ? st.kit : (w.skins.find(s => /asiimov|redline|case|oiled/i.test(s.kit)) || w.skins[0]).kit);
 }
 
 let hoverT = 0;
@@ -842,8 +829,7 @@ const prefetch = (weapon, kit) => post("/api/visor3d/preparar", { weapon, kit, p
 
 async function choose(kit) {
   st.kit = kit; save();
-  document.querySelectorAll(".v3-skin").forEach(b => b.classList.toggle("on", b.dataset.kit === kit));
-  const on = document.querySelector(".v3-skin.on"); if (on) on.scrollIntoView({ block: "nearest" });
+  pickSync();
   const key = st.weapon + "|" + kit;
   cur = key;
   msg(t("Preparando…", "Preparing…"));
@@ -1249,7 +1235,7 @@ async function invLoad(x) {
       return { id: k.id, name: d.name || "?", color: d.color, img: kimg[k.id] || "", p: null, at: [k.ox, k.oy, k.oz] }; })() : null };
   save();
   $("#v3InvBox").hidden = true;
-  $("#v3W").value = st.weapon; $("#v3S").value = $("#v3SR").value = st.seed;
+  $("#v3S").value = $("#v3SR").value = st.seed;
   edSel = -1; placing = false;
   listSkins(true);
 }
@@ -1601,38 +1587,26 @@ const toastV = m => (window.toast ? window.toast(m, 4000) : alert(m));
 
 // ---------------------------------------------------------------- ver pegatinas y llaveros sueltos (sin arma)
 const extraMode = () => String(st.weapon || "").startsWith("__");
-let extraN = 80;
 function syncMode() {
   const ex = extraMode(), side = document.querySelector(".v3-side"); if (!side) return;
   for (const el of [$("#v3F"), $("#v3S"), $("#v3Res"), $("#v3Ed")]) { const b = el && (el.id === "v3Ed" ? el : el.closest(".v3-l")); if (b) b.hidden = ex; }
-  const q = $("#v3Q"), lbl = q.closest("label").firstChild;
-  lbl.textContent = !ex ? t("Skin", "Skin") : st.weapon === "__stickers" ? t("Pegatina", "Sticker") : t("Llavero", "Charm");
-  q.placeholder = !ex ? t("Buscar skin…", "Search skin…") : st.weapon === "__stickers" ? t("Buscar pegatina (jugador, equipo, torneo…)", "Search sticker (player, team, event…)") : t("Buscar llavero…", "Search charm…");
+}
+async function loadExtras() {
+  if (!extras) {
+    extras = await fetch("/api/visor3d/extras" + (EN ? "?lang=en" : "")).then(r => r.json()).catch(() => null);
+    if (!extras || extras.error) extras = null;
+  }
+  return extras;
 }
 async function listExtras(pick) {
-  if (!extras) {
-    $("#v3List").innerHTML = `<div class="empty">${t("Leyendo las pegatinas y llaveros de tu CS2…", "Reading stickers and charms from your CS2…")}</div>`;
-    extras = await fetch("/api/visor3d/extras" + (EN ? "?lang=en" : "")).then(r => r.json()).catch(() => null);
-    if (!extras || extras.error) { extras = null; $("#v3List").innerHTML = `<div class="empty">${t("No se pudieron leer.", "Could not read them.")}</div>`; return; }
-  }
-  if (pick) extraN = 80;
+  if (!await loadExtras()) { msg(t("No se pudieron leer las pegatinas y llaveros.", "Could not read stickers and charms."), true); return; }
   const kind = st.weapon === "__stickers" ? "sticker" : "keychain", list = kind === "sticker" ? extras.stickers : extras.keychains;
-  const words = fold($("#v3Q").value).split(/\s+/).filter(Boolean);
-  const items = words.length ? list.filter(x => { const n = fold(x.name + " " + (x.mat || x.model)); return words.every(w => n.includes(w)); }) : list;
-  const selId = st[kind + "Id"];
-  $("#v3List").innerHTML = items.slice(0, extraN).map(x => `<button class="v3-skin${x.id === selId ? " on" : ""}" data-x="${x.id}" style="--rc:${x.color}">${esc(x.name)}</button>`).join("") +
-    (items.length > extraN ? `<button class="btn sm ghost v3-more" data-more="1">${t("Ver más", "Show more")} (${(items.length - extraN).toLocaleString()})</button>` : "") +
-    (items.length ? "" : `<div class="empty">${t("Nada con ese nombre", "Nothing with that name")}</div>`);
-  $("#v3List").onclick = e => {
-    if (e.target.closest("[data-more]")) { extraN += 80; listExtras(false); return; }
-    const b = e.target.closest("[data-x]"); if (b) showExtra(kind, list.find(x => x.id === +b.dataset.x));
-  };
-  if (pick) showExtra(kind, list.find(x => x.id === selId) || list[0]);
+  if (pick) showExtra(kind, list.find(x => x.id === st[kind + "Id"]) || list[0]);
 }
 async function showExtra(kind, x) {
   if (!x) return;
   st[kind + "Id"] = x.id; save();
-  document.querySelectorAll("#v3List .v3-skin").forEach(b => b.classList.toggle("on", +b.dataset.x === x.id));
+  pickSync();
   const key = "x|" + kind + x.id; cur = key;
   man = null; comp = null; S.finalMat = null; S.decoSrc = null; S.kc = null; S.stt = null;
   msg(t("Cargando…", "Loading…"));
@@ -1661,6 +1635,238 @@ async function showExtra(kind, x) {
   msg("");
   $("#v3Name").innerHTML = `<b>${esc(x.name)}</b>`;
 }
+
+// ---------------------------------------------------------------- buscador de skins (ventana emergente)
+// Todas las skins de todas las armas, cuchillos y guantes (y las pegatinas y llaveros) con su icono del inventario,
+// que el servidor saca de tu CS2 por tandas según aparecen en pantalla.
+const CATS = [["all", "Todas las skins", "All skins"], ["guns", "Armas", "Weapons"], ["knife", "Cuchillos", "Knives"],
+  ["glove", "Guantes", "Gloves"], ["sticker", "Pegatinas", "Stickers"], ["keychain", "Llaveros", "Charms"]];
+const PAGE = 120;
+let dlg = null, dlgObs = null, dlgHoverT = 0, dlgT = 0;
+const dq = { cat: "all", w: "", auto: false, n: 0, items: [] };
+const skinImg = new Map();          // clave ("ak47:cu_ak47_asiimov", "sticker:74") -> ruta en la caché ("" = sin imagen)
+const imgQueue = new Set();
+let imgBusy = false;
+
+function allSkins() {
+  if (allSkins.src !== cat) {
+    allSkins.src = cat;
+    allSkins.c = cat.weapons.flatMap(w => w.skins.map(s => ({
+      type: w.glove ? "glove" : w.knife ? "knife" : "guns", key: w.id + ":" + s.kit, weapon: w.id, kit: s.kit, wname: w.name,
+      name: s.name, variant: s.variant || "", color: s.color,
+      txt: fold(`${w.name} ${w.name.replace(/[^a-z0-9]/gi, "")} ${s.name} ${s.variant || ""} ${s.kit} ${(enNames && enNames.get(w.id + ":" + s.kit)) || ""}`) })));
+  }
+  return allSkins.c;
+}
+// En español también se encuentra por el nombre en inglés (el que se usa en mercados y vídeos: «Dragon Lore»)
+let enNames = null;
+async function loadEnNames() {
+  if (EN || enNames) return;
+  enNames = new Map();
+  const c = await fetch("/api/visor3d/catalogo?lang=en").then(r => r.json()).catch(() => null);
+  if (!c || !c.weapons) { enNames = null; return; }
+  for (const w of c.weapons) for (const sk of w.skins) enNames.set(w.id + ":" + sk.kit, `${w.name} ${w.name.replace(/[^a-z0-9]/gi, "")} ${sk.name} ${sk.variant || ""}`);
+  allSkins.src = null;
+  if (dlg && dlg.open && $("#v3DQ").value.trim()) dlgRender();
+}
+function extraItems(kind) {
+  const list = (extras && (kind === "sticker" ? extras.stickers : extras.keychains)) || [];
+  if (!extraItems[kind] || extraItems[kind].src !== list) {
+    extraItems[kind] = list.map(x => ({ type: kind, key: kind + ":" + x.id, id: x.id, src: x, name: x.name, color: x.color,
+      wname: kind === "sticker" ? t("Pegatina", "Sticker") : t("Llavero", "Charm"), variant: "", txt: fold(x.name + " " + (x.mat || x.model || "")) }));
+    extraItems[kind].src = list;
+  }
+  return extraItems[kind];
+}
+const imgKind = k => k.startsWith("sticker:") ? "sticker" : k.startsWith("keychain:") ? "keychain" : "skin";
+function paintImg(key) {
+  const rel = skinImg.get(key);
+  document.querySelectorAll(`[data-img="${CSS.escape(key)}"]`).forEach(el => {
+    el.innerHTML = rel ? `<img src="${FILE(rel)}" alt="" draggable="false">` : "";
+    el.classList.toggle("none", !rel);
+  });
+}
+function wantImg(key) {
+  if (!key) return;
+  if (skinImg.has(key)) { paintImg(key); return; }
+  imgQueue.add(key); flushImgs();
+}
+async function flushImgs() {
+  if (imgBusy) return;
+  imgBusy = true;
+  try {
+    while (imgQueue.size) {
+      const keys = [...imgQueue], k0 = imgKind(keys[0]);
+      const batch = keys.filter(k => imgKind(k) === k0).slice(0, 24);      // tandas pequeñas: las visibles antes
+      batch.forEach(k => imgQueue.delete(k));
+      let res = {};
+      if (k0 === "skin") res = await fetch("/api/visor3d/skin_img?keys=" + encodeURIComponent(batch.join(","))).then(r => r.json()).catch(() => ({}));
+      else {
+        const ids = batch.map(k => +k.split(":")[1]), r = await stickerImgs(k0, ids);
+        for (const i of ids) res[k0 + ":" + i] = r[i];
+      }
+      for (const k of batch) { skinImg.set(k, (res && res[k]) || ""); paintImg(k); }
+    }
+  } finally { imgBusy = false; }
+}
+
+function pickSync() {
+  if (!$("#v3Pick") || !cat) return;
+  let w = "", n = "", key = "", color = "";
+  if (extraMode()) {
+    const kind = st.weapon === "__stickers" ? "sticker" : "keychain", x = extraItems(kind).find(x => x.id === st[kind + "Id"]);
+    w = kind === "sticker" ? t("Pegatina", "Sticker") : t("Llavero", "Charm"); n = x ? x.name : ""; key = x ? x.key : ""; color = x && x.color;
+  } else {
+    const wp = cat.weapons.find(x => x.id === st.weapon), sk = wp && wp.skins.find(s => s.kit === st.kit);
+    w = wp ? wp.name : ""; n = sk ? sk.name + (sk.variant ? " · " + sk.variant : "") : t("Elige una skin", "Choose a skin");
+    key = sk ? wp.id + ":" + sk.kit : ""; color = sk && sk.color;
+  }
+  $("#v3PickW").textContent = w; $("#v3PickN").textContent = n;
+  $("#v3Pick").style.setProperty("--rc", color || "#888");
+  const box = $("#v3PickImg"); box.dataset.img = key; box.innerHTML = "";
+  wantImg(key);
+}
+
+function dlgBuild() {
+  dlg = document.createElement("dialog");
+  dlg.className = "v3-dlg";
+  dlg.innerHTML = `<div class="v3-dlg-in">
+    <div class="v3-dlg-top">
+      <input id="v3DQ" type="search" autocomplete="off" spellcheck="false"
+        placeholder="${t("Busca por arma, skin o colección (p. ej. «ak asiimov», «doppler rubí», «karambit»)…", "Search by weapon, skin or collection (e.g. “ak asiimov”, “doppler ruby”, “karambit”)…")}">
+      <select id="v3DW" title="${t("Arma", "Weapon")}"></select>
+      <button class="v3-dlg-x" id="v3DX" title="${t("Cerrar (Esc)", "Close (Esc)")}">✕</button>
+    </div>
+    <div class="v3-dlg-cats" id="v3DC">${CATS.map(([id, es, en]) => `<button class="v3-chip" data-c="${id}">${t(es, en)}</button>`).join("")}</div>
+    <div class="v3-dlg-info" id="v3DI"></div>
+    <div class="v3-dlg-grid" id="v3DG"></div>
+  </div>`;
+  document.body.appendChild(dlg);
+  const ws = cat.weapons, grp = (l, f) => `<optgroup label="${l}">${ws.filter(f).map(w => `<option value="${w.id}">${esc(w.name)} (${w.skins.length})</option>`).join("")}</optgroup>`;
+  $("#v3DW").innerHTML = `<option value="">${t("Todas las armas", "All weapons")}</option>` +
+    grp(t("Armas", "Weapons"), w => !w.knife && !w.glove) + grp(t("Cuchillos", "Knives"), w => w.knife) + grp(t("Guantes", "Gloves"), w => w.glove);
+  dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });    // clic fuera de la ventana
+  $("#v3DX").onclick = () => dlg.close();
+  $("#v3DQ").oninput = () => {
+    // si el filtro de arma lo puso la ventana al abrirse, escribir busca en todas
+    if (dq.auto && $("#v3DQ").value.trim()) { dq.auto = false; dq.w = ""; $("#v3DW").value = ""; }
+    clearTimeout(dlgT); dlgT = setTimeout(dlgRender, 110);
+  };
+  $("#v3DQ").onkeydown = e => {
+    if (e.key === "Enter") { e.preventDefault(); clearTimeout(dlgT); dlgRender().then(() => dlgPick(dq.items[0])); }
+    if (e.key === "ArrowDown") { e.preventDefault(); const b = $("#v3DG").querySelector(".v3-card"); if (b) b.focus(); }
+  };
+  $("#v3DW").onchange = () => {
+    dq.w = $("#v3DW").value; dq.auto = false;
+    const w = cat.weapons.find(x => x.id === dq.w);
+    if (w && dq.cat !== "all") dq.cat = w.glove ? "glove" : w.knife ? "knife" : "guns";
+    dlgRender();
+  };
+  $("#v3DC").onclick = e => {
+    const b = e.target.closest("[data-c]"); if (!b) return;
+    dq.cat = b.dataset.c; dq.auto = false;
+    const w = cat.weapons.find(x => x.id === dq.w);
+    if (w && !["all", w.glove ? "glove" : w.knife ? "knife" : "guns"].includes(dq.cat)) { dq.w = ""; $("#v3DW").value = ""; }
+    dlgRender();
+  };
+  const grid = $("#v3DG");
+  grid.onclick = e => {
+    const b = e.target.closest("[data-key]");
+    if (b) dlgPick(dq.items.find(x => x.key === b.dataset.key));
+  };
+  grid.onkeydown = e => {          // flechas entre las tarjetas
+    const cards = [...grid.querySelectorAll(".v3-card")], i = cards.indexOf(document.activeElement); if (i < 0) return;
+    const cols = Math.max(1, Math.round(grid.clientWidth / cards[0].offsetWidth));
+    const j = { ArrowRight: i + 1, ArrowLeft: i - 1, ArrowDown: i + cols, ArrowUp: i - cols }[e.key];
+    if (j == null) return;
+    e.preventDefault();
+    if (j < 0) { $("#v3DQ").focus(); return; }
+    if (cards[j]) { cards[j].focus(); cards[j].scrollIntoView({ block: "nearest" }); }
+  };
+  grid.onpointerover = e => {      // el servidor la va preparando mientras decides
+    const b = e.target.closest("[data-key]"); clearTimeout(dlgHoverT);
+    if (!b) return;
+    const x = dq.items.find(x => x.key === b.dataset.key);
+    if (x && x.kit) dlgHoverT = setTimeout(() => prefetch(x.weapon, x.kit), 250);
+  };
+  grid.onscroll = () => { if (grid.scrollTop + grid.clientHeight > grid.scrollHeight - 600) dlgMore(); };
+  dlgObs = new IntersectionObserver(es => {
+    for (const en of es) if (en.isIntersecting) { dlgObs.unobserve(en.target); wantImg(en.target.dataset.img); }
+  }, { root: grid, rootMargin: "300px" });
+}
+function dlgOpen() {
+  if (!cat) return;
+  if (!dlg) dlgBuild();
+  const ex = extraMode();
+  dq.cat = ex ? (st.weapon === "__stickers" ? "sticker" : "keychain") : "all";
+  dq.w = ex ? "" : st.weapon; dq.auto = !ex;
+  $("#v3DQ").value = ""; $("#v3DW").value = dq.w;
+  dlg.showModal();
+  $("#v3DQ").focus();
+  loadEnNames();
+  dlgRender();
+}
+async function dlgRender() {
+  const grid = $("#v3DG"), info = $("#v3DI"), ex = dq.cat === "sticker" || dq.cat === "keychain";
+  $("#v3DC").querySelectorAll("[data-c]").forEach(b => b.classList.toggle("on", b.dataset.c === dq.cat));
+  $("#v3DW").hidden = ex;
+  let list;
+  if (ex) {
+    if (!extras) {
+      grid.innerHTML = `<div class="empty">${t("Leyendo las pegatinas y llaveros de tu CS2…", "Reading stickers and charms from your CS2…")}</div>`;
+      const want = dq.cat;
+      if (!await loadExtras()) { grid.innerHTML = `<div class="empty">${t("No se pudieron leer.", "Could not read them.")}</div>`; return; }
+      if (want !== dq.cat || !dlg.open) return;
+    }
+    list = extraItems(dq.cat);
+  } else list = allSkins().filter(x => (dq.cat === "all" || x.type === dq.cat) && (!dq.w || x.weapon === dq.w));
+  const words = fold($("#v3DQ").value).split(/\s+/).filter(Boolean);
+  if (words.length) list = list.filter(x => words.every(w => x.txt.includes(w)));
+  dq.items = list; dq.n = 0;
+  imgQueue.clear();
+  dlgObs.disconnect();
+  const narrow = dq.cat !== "all" || dq.w;
+  grid.innerHTML = list.length ? "" : `<div class="empty">${t("Nada con esa búsqueda", "Nothing matches")}${narrow ? ` · <button class="lnk" id="v3DWide">${t("buscar en todas las skins", "search all skins")}</button>` : ""}</div>`;
+  const wide = $("#v3DWide"); if (wide) wide.onclick = () => { dq.cat = "all"; dq.w = ""; dq.auto = false; $("#v3DW").value = ""; dlgRender(); };
+  grid.scrollTop = 0;
+  const wn = dq.w && (cat.weapons.find(x => x.id === dq.w) || {}).name;
+  info.innerHTML = `${list.length.toLocaleString()} ${list.length === 1 ? t("resultado", "result") : t("resultados", "results")}` +
+    (wn ? ` · ${t("solo", "only")} ${esc(wn)} <button class="lnk" id="v3DAll">${t("ver todas las armas", "show all weapons")}</button>` : "");
+  const all = $("#v3DAll"); if (all) all.onclick = () => { dq.w = ""; dq.auto = false; $("#v3DW").value = ""; dlgRender(); };
+  dlgMore();
+}
+function dlgMore() {
+  if (dq.n >= dq.items.length) return;
+  const curKey = extraMode() ? (st.weapon === "__stickers" ? "sticker:" : "keychain:") + st[(st.weapon === "__stickers" ? "sticker" : "keychain") + "Id"] : st.weapon + ":" + st.kit;
+  const add = dq.items.slice(dq.n, dq.n + PAGE); dq.n += add.length;
+  const grid = $("#v3DG");
+  grid.insertAdjacentHTML("beforeend", add.map(x => `<button class="v3-card${x.key === curKey ? " on" : ""}" data-key="${esc(x.key)}" style="--rc:${x.color || "#888"}">
+    <span class="v3-card-img" data-img="${esc(x.key)}"></span>
+    <span class="v3-card-t"><small>${esc(x.wname)}</small><b>${esc(x.name)}</b>${x.variant ? `<i>${esc(x.variant)}</i>` : ""}</span></button>`).join(""));
+  [...grid.querySelectorAll(".v3-card-img:not([data-seen])")].forEach(el => {
+    el.dataset.seen = "1";
+    if (skinImg.has(el.dataset.img)) paintImg(el.dataset.img); else dlgObs.observe(el);
+  });
+}
+function dlgPick(x) {
+  if (!x) return;
+  dlg.close();
+  if (fp) fpExit();
+  if (x.type === "sticker" || x.type === "keychain") {
+    st.weapon = x.type === "sticker" ? "__stickers" : "__keychains"; save(); syncMode();
+    showExtra(x.type, x.src);
+    return;
+  }
+  if (st.weapon !== x.weapon) { st.weapon = x.weapon; edSel = -1; placing = false; save(); syncMode(); edRender(); }
+  choose(x.kit);
+}
+// Tecla «/»: abre el buscador (si no estás escribiendo en otro sitio)
+document.addEventListener("keydown", e => {
+  if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || document.body.dataset.view !== "visor3d" || !$("#v3Pick")) return;
+  const a = document.activeElement;
+  if (a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable) || (dlg && dlg.open)) return;
+  e.preventDefault(); dlgOpen();
+});
 
 // ---------------------------------------------------------------- estado inicial (herramienta y CS2)
 async function load() {
