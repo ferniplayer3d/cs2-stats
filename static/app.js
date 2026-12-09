@@ -1241,7 +1241,7 @@ async function openSettings() {
         <div class="obs-prev"><iframe id="obsFrame" title="Vista previa para OBS"></iframe></div>
         <ol class="obs-steps">
           <li>En OBS, en «Fuentes», pulsa «+» y elige «Navegador».</li>
-          <li>Pega el enlace en «URL», con ancho 1400 y alto 260.</li>
+          <li>Pega el enlace en «URL», con ancho 1920 y alto 260. Si no cabe todo, la barra se encoge sola para no salirse.</li>
           <li>Colócala donde quieras en la escena. El fondo ya es transparente.</li>
         </ol>
         <p class="aim-note">Funciona con la app abierta en este PC. Usa solo los datos que ya manda CS2 a la app (GSI): no toca el juego.</p>

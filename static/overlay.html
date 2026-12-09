@@ -43,7 +43,13 @@
   const o = document.getElementById("o");
   if (P.get("estilo") === "tarjeta") o.classList.add("card");
   const sc = Math.max(.5, Math.min(3, +(P.get("escala") || 1) || 1));
-  o.style.transform = `scale(${sc})`;
+  // Con muchos datos la barra puede no caber: se encoge sola hasta caber en la fuente de OBS (o en la vista previa)
+  const fit = () => {
+    const w = o.offsetWidth, h = o.offsetHeight;
+    const s = w && h ? Math.min(sc, (innerWidth - 20) / w, (innerHeight - 20) / h) : sc;
+    o.style.transform = `scale(${Math.max(.2, s)})`;
+  };
+  addEventListener("resize", fit);
   const n = v => Number(v || 0).toLocaleString(EN ? "en-US" : "es-ES", { useGrouping: "always" });
   const map = m => (m || "?").replace(/^(de|cs|ar)_/, "").replace(/^./, c => c.toUpperCase());
   const fc = l => "f" + (l >= 10 ? 10 : l >= 8 ? 8 : l >= 4 ? 4 : l >= 2 ? 2 : 1);
@@ -75,6 +81,7 @@
     if (!hide.has("hoy") && d.today && d.today.matches)
       cells.push(cell(T("Hoy", "Today"), `<span class="up">${d.today.wins}${T("V", "W")}</span> – <span class="down">${d.today.losses}${T("D", "L")}</span>${d.today.premier ? `<small class="${d.today.premier > 0 ? "up" : "down"}">${d.today.premier > 0 ? "+" : ""}${n(d.today.premier)}</small>` : ""}`));
     o.innerHTML = cells.join("");
+    fit();
     o.classList.toggle("hide", P.get("fuera") === "ocultar" && !m);
   }
 
