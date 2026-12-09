@@ -846,10 +846,12 @@ async function choose(kit) {
   const m = j.manifest;
   try {
     msg(t("Cargando el modelo…", "Loading the model…"));
-    const sameModel = man && man.model === m.model;
+    // El mismo archivo de modelo no basta: las skins antiguas (p. ej. el Asiimov) usan la malla «legacy» del arma,
+    // con otra disposición de UV, y las nuevas (el Desteñido) la HD. Si se reutilizaba, la skin salía a franjas.
+    const sig = x => x && JSON.stringify([x.model, x.show, x.targets || x.target_material, x.final, !!x.glove]);
+    const sameModel = sig(man) === sig(m);
     man = m;
     if (!sameModel) await loadModel(m);
-    else if (S.finalMat) { /* el mismo modelo: solo cambia la skin */ }
     msg(t("Pintando la skin con el shader de CS2…", "Painting the skin with CS2's shader…"));
     await buildComposite(m);
     if (cur !== key) return;
