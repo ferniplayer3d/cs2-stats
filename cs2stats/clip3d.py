@@ -199,6 +199,62 @@ def fit_capture(obs, cover=False):
 
 
 
+TITLE_SRC = "CS2 STATS (título)"
+LOWER_SRC = "CS2 STATS (texto)"
+
+
+def _text_kind(obs):
+    """Fuente de texto de Windows de esta versión de OBS (text_gdiplus, _v2, _v3…)."""
+    try:
+        kinds = obs.call("GetInputKindList", {"unversioned": False}).get("inputKinds", [])
+    except ObsError:
+        kinds = []
+    tk = sorted(k for k in kinds if k.startswith("text_gdiplus"))
+    return tk[-1] if tk else "text_gdiplus"
+
+
+def texts_prepare(obs):
+    """Textos de los clips (Configuración → Clips): un título grande al empezar cada jugada y una línea abajo con
+    tu nombre, el mapa y la ronda. Son dos fuentes de texto de la escena de la app, ocultas salvo al grabar."""
+    v = obs.call("GetVideoSettings")
+    W, H = v["baseWidth"], v["baseHeight"]
+    short = min(W, H)
+    items = {it.get("sourceName"): it["sceneItemId"] for it in obs.call("GetSceneItemList", {"sceneName": SCENE}).get("sceneItems", [])}
+    kind = _text_kind(obs)
+    ids = {}
+    for name, size, color in ((TITLE_SRC, round(short * .16), 0xFFFF5CB4), (LOWER_SRC, round(short * .042), 0xFFFFFFFF)):
+        st = {"text": " ", "font": {"face": "Segoe UI", "size": size, "style": "Bold", "flags": 1},
+              "color": color, "outline": True, "outline_size": max(3, size // 14), "outline_color": 0xFF000000}
+        if name in items:
+            ids[name] = items[name]
+            obs.call("SetInputSettings", {"inputName": name, "inputSettings": st})
+        else:
+            r = obs.call("CreateInput", {"sceneName": SCENE, "inputName": name, "inputKind": kind, "inputSettings": st,
+                                         "sceneItemEnabled": False}, ok_codes=(100, 601))
+            ids[name] = r.get("sceneItemId") or obs.call("GetSceneItemId", {"sceneName": SCENE, "sourceName": name})["sceneItemId"]
+        obs.call("SetSceneItemEnabled", {"sceneName": SCENE, "sceneItemId": ids[name], "sceneItemEnabled": False})
+    # título: en el centro, algo por encima; línea: abajo a la izquierda (alineación OBS: 1 izq., 8 abajo, 0 centro)
+    obs.call("SetSceneItemTransform", {"sceneName": SCENE, "sceneItemId": ids[TITLE_SRC], "sceneItemTransform": {
+        "positionX": W / 2, "positionY": H * .38, "alignment": 0, "boundsType": "OBS_BOUNDS_NONE"}})
+    obs.call("SetSceneItemTransform", {"sceneName": SCENE, "sceneItemId": ids[LOWER_SRC], "sceneItemTransform": {
+        "positionX": round(short * .04), "positionY": H - round(short * .05), "alignment": 9, "boundsType": "OBS_BOUNDS_NONE"}})
+    return ids
+
+
+def texts_set(obs, ids, title=None, lower=None):
+    """Pone (o quita, con None) cada texto."""
+    for name, txt in ((TITLE_SRC, title), (LOWER_SRC, lower)):
+        if name not in ids:
+            continue
+        if txt:
+            obs.call("SetInputSettings", {"inputName": name, "inputSettings": {"text": txt}})
+        obs.call("SetSceneItemEnabled", {"sceneName": SCENE, "sceneItemId": ids[name], "sceneItemEnabled": bool(txt)})
+
+
+def _map_name(m):
+    return (m or "?").split("_", 1)[-1].replace("dust2", "Dust II").title() if m else "?"
+
+
 def ensure_scene(obs):
     """La escena «CS2 STATS» con la captura de la ventana de CS2 (tu escena normal no se toca).
 
@@ -836,6 +892,7 @@ def _run(items, opts):
     hud_set = False
     restore = {}       # ajustes de CS2 cambiados para grabar → su valor anterior
     obs_state = None   # ajustes de OBS cambiados para grabar
+    texts = None       # fuentes de texto de OBS (título y línea de abajo)
     size = RESOLUTIONS.get(str(opts.get("q")), RESOLUTIONS["1080"])
     vertical = opts.get("fmt") == "9:16"
     window = size   # CS2 siempre en 16:9 (1920×1080…), como se juega
@@ -858,6 +915,14 @@ def _run(items, opts):
             _log("escena creada")
         obs_state = _obs_prepare(obs, size, fps)
         fit_capture(obs, cover=vertical)
+        try:   # textos encima del vídeo (Configuración → Clips); si se desactivan, se quedan ocultos
+            from . import clipextras
+            texts = texts_prepare(obs)
+            if not clipextras.settings()["textos"]:
+                texts = None
+        except ObsError as e:
+            _log("no se pudieron preparar los textos:", e)
+            texts = None
         cur = obs.call("GetCurrentProgramScene")
         prev_scene = cur.get("currentProgramSceneName") or cur.get("sceneName")
         if prev_scene != SCENE:
@@ -865,7 +930,7 @@ def _run(items, opts):
         loaded = None
         for i, it in enumerate(items):
             _set(i=i, pct=i / len(items))
-            m = db.q1("SELECT demo_file, my_steamid, my_name FROM matches WHERE id=?", (it["match_id"],))
+            m = db.q1("SELECT demo_file, my_steamid, my_name, map FROM matches WHERE id=?", (it["match_id"],))
             if not m or not m["demo_file"] or not Path(m["demo_file"]).exists():
                 raise RuntimeError(f"La demo de la partida {it['match_id']} ya no está en el disco")
             if loaded != m["demo_file"]:
@@ -911,6 +976,13 @@ def _run(items, opts):
             nc.sync(5)
             _sleep(0.8)
             _set(step=f"Jugada {i + 1} de {len(items)}: grabando…")
+            if texts is not None:
+                try:
+                    lower = " · ".join(x for x in (m["my_name"], _map_name(m["map"]), f"Ronda {it.get('round')}" if it.get("round") else "",
+                                                   it.get("sub")) if x)
+                    texts_set(obs, texts, title=it.get("title") or None, lower=lower)
+                except ObsError as e:
+                    _log("textos:", e)
             obs.call("StartRecord")
             t = time.time()
             while not obs.call("GetRecordStatus").get("outputActive"):
@@ -921,8 +993,15 @@ def _run(items, opts):
             nc.send("demo_resume")
             dur = (t1 - t0 + pre) / TICKRATE
             t = time.time()
+            title_on = texts is not None and bool(it.get("title"))
             while time.time() - t < dur:
                 _set(pct=(i + (time.time() - t) / dur) / len(items))
+                if title_on and time.time() - t > 2.5:   # el título grande, solo al empezar la jugada
+                    title_on = False
+                    try:
+                        texts_set(obs, {TITLE_SRC: texts[TITLE_SRC]}, title=None)
+                    except ObsError:
+                        pass
                 _sleep(0.25)
             nc.send("demo_pause")
             r = obs.call("StopRecord")
@@ -934,6 +1013,13 @@ def _run(items, opts):
             _log("pieza", path, os.path.getsize(path))
         _set(step="Guardando el vídeo en tu carpeta…", pct=0.99)
         dest = _finalize(pieces, _job["name"], opts.get("dest"))
+        try:   # música de fondo (Configuración → Clips), si la elegiste
+            from . import clipextras
+            if clipextras.settings()["musica_on"]:
+                _set(step="Añadiendo la música…")
+                clipextras.add_music(dest)
+        except Exception as e:   # noqa: BLE001 — el clip ya está guardado
+            _log("música:", e)
         if opts.get("dest"):
             from . import saves
             saves.remember(dest)
@@ -959,6 +1045,11 @@ def _run(items, opts):
                             pieces.append(r["outputPath"])
                 except ObsError:
                     pass
+                if texts:
+                    try:
+                        texts_set(obs, texts)   # los textos, ocultos otra vez
+                    except ObsError:
+                        pass
                 if obs_state:
                     _obs_restore(obs, obs_state)
                 if prev_scene and prev_scene != SCENE:

@@ -879,6 +879,50 @@ def jugadores_vivo():
     return jsonify(rivales.enrich(sospecha.live_roster(mid, force=bool(request.args.get("force")))))
 
 
+def _aviso_jugadas():
+    from cs2stats import clipextras
+    try:
+        return clipextras.pending()
+    except Exception:
+        return None
+
+
+@app.get("/api/clips/opciones")
+def clips_opciones():
+    from cs2stats import clipextras, clipenc
+    return jsonify({**clipextras.settings(), "ffmpeg": bool(clipenc.ffmpeg_path())})
+
+
+@app.post("/api/clips/opciones")
+def clips_opciones_set():
+    from cs2stats import clipextras
+    return jsonify(clipextras.save_settings(request.get_json(silent=True) or {}))
+
+
+@app.post("/api/clips/musica/elegir")
+def clips_musica_elegir():
+    from cs2stats import clipextras
+    r = clipextras.choose_music()
+    return jsonify(r or {**clipextras.settings(), "cancelled": True})
+
+
+@app.post("/api/clips/musica/aplicar")
+def clips_musica_aplicar():
+    """Clips 2D: la música se mezcla en el vídeo ya guardado (solo en archivos que creó la app)."""
+    from cs2stats import clipextras, saves
+    p = (request.get_json(silent=True) or {}).get("path") or ""
+    if not p or not saves.allowed(Path(p)):
+        abort(400)
+    return jsonify(ok=clipextras.add_music(p))
+
+
+@app.post("/api/clips/aviso/visto")
+def clips_aviso_visto():
+    from cs2stats import clipextras
+    clipextras.dismiss()
+    return jsonify(ok=True)
+
+
 @app.get("/api/status")
 def status():
     if request.args.get("redetect"):
@@ -892,6 +936,7 @@ def status():
     return jsonify({
         "active_account": active,
         "logros_nuevos": logros.new_count(),
+        "aviso_jugadas": _aviso_jugadas(),
         "xp": xp.brief(),
         "account_matches": {k: counts.get(k, 0) for k in importer.accounts()},
         "account_info": importer.account_info() if request.args.get("cuentas") else None,
@@ -1313,7 +1358,8 @@ def clip3d_start():
     b = request.get_json(silent=True) or {}
     try:
         items = [{"match_id": int(x["match_id"]), "round": int(x.get("round") or 0),
-                  "t0": int(x["t0"]), "t1": int(x["t1"])} for x in b.get("items") or []]
+                  "t0": int(x["t0"]), "t1": int(x["t1"]),
+                  "title": str(x.get("title") or "")[:24], "sub": str(x.get("sub") or "")[:90]} for x in b.get("items") or []]
         return jsonify(clip3d.start(items, b.get("name") or "cs2-3d", {"hud": b.get("hud"), "q": str(b.get("q") or "1080"),
                                                                      "fps": str(b.get("fps") or "60"), "pre": 1,
                                                                      "fmt": "9:16" if b.get("fmt") == "9:16" else "16:9",

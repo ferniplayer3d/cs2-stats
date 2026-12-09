@@ -228,6 +228,8 @@ def import_demo(path):
             analysis.tilt_check_async()
             from . import logros
             logros.check_async()           # ¿algún logro nuevo con esta partida?
+            from . import clipextras
+            clipextras.notify_highlights(mid)   # ¿una jugada para clip? (Configuración → Clips)
     except Exception:
         traceback.print_exc()
     return {"ok": True, "match_id": mid, "message": "Importada" + (" (unida a la misma partida que ya tenías)" if twin else "")}

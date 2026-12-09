@@ -949,6 +949,16 @@ async function startClipJob(moments) {
       Object.assign(res, { savedName: d.name, savedPath: d.path, size: d.size });
     } catch (e) { toast("El vídeo se quedó en la carpeta de clips: no se pudo mover (" + (e.message || e) + ")", 7000); }
   }
+  if (res.savedPath) {   // música de fondo (Configuración → Clips)
+    try {
+      const o = await api("/api/clips/opciones");
+      if (o.musica_on && o.ffmpeg) {
+        const st = $("#csStatus"); if (st) st.textContent = "Añadiendo la música…";
+        const r = await fetch("/api/clips/musica/aplicar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: res.savedPath }) }).then(r => r.json());
+        if (!r.ok) toast("No se pudo añadir la música: el clip queda sin ella", 5000);
+      }
+    } catch { }
+  }
   if (res.savedPath) res.url = savedUrl(res.savedPath);
   const mb = (res.size / 1048576).toFixed(1).replace(".", ",");
   studio.innerHTML = `
@@ -1064,7 +1074,8 @@ async function startClip3D(moments) {
     items = [];
     for (const h of moments) {
       const s = await clipSegment(h, () => { $("#c3Status").textContent = "Preparando la repetición de la partida…"; });
-      items.push({ match_id: h.match_id, round: h.round, t0: Math.round(s.t0), t1: Math.round(s.t1) });
+      items.push({ match_id: h.match_id, round: h.round, t0: Math.round(s.t0), t1: Math.round(s.t1),
+                   title: MOM_LABEL(h), sub: (h.tags || []).join(" · ") });   // textos (Configuración → Clips)
     }
   } catch (e) { $("#c3Status").textContent = "No se pudo preparar: " + (e.message || e); return; }
   const m0 = moments[0];

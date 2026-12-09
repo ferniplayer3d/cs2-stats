@@ -25,6 +25,60 @@ function toast(msg, ms = 3500) {
   const t = $("#toast"); t.textContent = msg; t.hidden = false;
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
 }
+// Configuración → Clips: aviso de jugadas al acabar, textos en los clips 3D y música de fondo (cs2stats/clipextras.py)
+async function renderClipsOptsPage(d) {
+  const el = $("#clipsOptsPage"); if (!el) return;
+  try { d = d || await api("/api/clips/opciones"); } catch { el.innerHTML = `<div class="item err">No se pudieron leer las opciones de los clips.</div>`; return; }
+  const post = (u, b) => fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b || {}) }).then(r => r.json());
+  const song = d.musica ? d.musica.split(/[\\/]/).pop() : "";
+  el.innerHTML = `
+    <div class="item"><b>Aviso al terminar la partida</b>
+      <label class="switch"><input type="checkbox" id="coAviso" ${d.aviso ? "checked" : ""}> Avisarme de mis mejores jugadas (3 bajas o más, clutch…) y ofrecer grabarlas</label>
+      <p class="aim-note">Cuando se importa la demo de una partida que acabas de jugar, sale una notificación de Windows y un aviso en la app con botones para crear el clip 2D o 3D de cada jugada.</p></div>
+    <div class="item"><b>Textos en los clips 3D</b>
+      <label class="switch"><input type="checkbox" id="coTextos" ${d.textos ? "checked" : ""}> Poner encima del vídeo el título de la jugada (p. ej. «4K») y una línea con tu nombre, el mapa y la ronda</label>
+      <p class="aim-note">Los pone OBS mientras graba, con dos fuentes de texto de la escena «CS2 STATS» (tus escenas no se tocan). Los clips 2D ya llevan su propio rótulo.</p></div>
+    <div class="item"><b>Música de fondo</b>
+      <label class="switch"><input type="checkbox" id="coMusOn" ${d.musica_on ? "checked" : ""}${d.musica ? "" : " disabled"}> Añadir música a los clips 2D y 3D</label>
+      <div class="co-mus"><button class="btn sm" id="coMusPick">${d.musica ? "Cambiar canción" : "Elegir canción…"}</button>
+        <span class="muted">${song ? esc(song) : "ninguna elegida"}</span>
+        ${d.musica ? `<button class="linkbtn" id="coMusDel">Quitar</button>` : ""}</div>
+      <label class="co-vol">Volumen de la música <input type="range" id="coVol" min="5" max="100" step="5" value="${d.volumen}"><b id="coVolV">${d.volumen} %</b></label>
+      <p class="aim-note">Un archivo de audio tuyo (MP3, M4A, WAV, OGG…). Se mezcla por debajo del sonido del juego, se repite si es corta y se apaga en los 2 últimos segundos. El vídeo no se vuelve a comprimir. ${d.ffmpeg ? "" : "<b>Necesita ffmpeg</b>, que no está en este PC."} Usa música que puedas publicar: las redes sociales silencian o bloquean los vídeos con canciones con derechos.</p></div>`;
+  const save = async b => renderClipsOptsPage(await post("/api/clips/opciones", b));
+  $("#coAviso").onchange = e => save({ aviso: e.target.checked });
+  $("#coTextos").onchange = e => save({ textos: e.target.checked });
+  $("#coMusOn").onchange = e => save({ musica_on: e.target.checked });
+  $("#coVol").oninput = e => { $("#coVolV").textContent = e.target.value + " %"; };
+  $("#coVol").onchange = e => save({ volumen: +e.target.value });
+  $("#coMusPick").onclick = async () => { toast("Elige la canción en la ventana de Windows…"); const r = await post("/api/clips/musica/elegir"); renderClipsOptsPage(r); if (!r.cancelled) toast("Música elegida: " + r.musica.split(/[\\/]/).pop()); };
+  const del = $("#coMusDel"); if (del) del.onclick = () => save({ quitar_musica: true });
+}
+
+// Aviso al acabar la partida: tus mejores jugadas, con botones para grabarlas
+let avisoShown = null;
+function showJugadasAviso(av) {
+  if (!av || avisoShown === av.at) return;
+  avisoShown = av.at;
+  let el = $("#jugAviso");
+  if (!el) { el = document.createElement("div"); el.id = "jugAviso"; el.className = "jug-aviso"; document.body.appendChild(el); }
+  const big = h => h.kinds.includes("ace") ? "ACE" : h.kinds.includes("4k") ? "4K" : h.kinds.includes("clutch") ? (h.tags.find(t => t.startsWith("1v")) || "Clutch").split(" ")[0] : "3K";
+  el.innerHTML = `<div class="ja-h"><b>¡Jugadas para clip!</b> <span class="muted">${esc(MAPS(av.map))}</span><button class="close" id="jaX" title="Cerrar" aria-label="Cerrar">✕</button></div>
+    ${av.items.map((h, i) => `<div class="ja-it"><span class="ja-big">${esc(big(h))}</span><span class="ja-t">Ronda ${h.round}<small>${esc(h.tags.join(" · "))}</small></span>
+      <button class="btn sm" data-a="2d" data-i="${i}" title="Crear el clip 2D">🎬 2D</button><button class="btn sm" data-a="3d" data-i="${i}" title="Grabarlo con CS2 y OBS">🎥 3D</button>
+      <button class="btn sm ghost" data-a="rp" data-i="${i}" title="Verla en la Replay">▶</button></div>`).join("")}`;
+  el.hidden = false;
+  const close = () => { el.hidden = true; fetch("/api/clips/aviso/visto", { method: "POST" }); };
+  $("#jaX").onclick = close;
+  el.querySelectorAll("[data-a]").forEach(b => b.onclick = () => {
+    const h = av.items[+b.dataset.i], a = b.dataset.a;
+    close();
+    if (a === "rp") { window.Replay && Replay.open(h.match_id, h.round, { tick: h.tick, follow: true, play: true }); return; }
+    goSection(a === "2d" ? "clips-2d" : "clips-3d");
+    setTimeout(() => { if (a === "2d") startClipJob([h]); else startClip3D([h]); }, 600);
+  });
+}
+
 // Configuración → Archivos guardados: una carpeta para cada cosa que crea la app y el «Guardar como»
 async function renderSavesPage(d) {
   const el = $("#savesPage"); if (!el) return;
@@ -810,6 +864,7 @@ async function pollStatus() {
     renderAccPick(s);
     if (typeof renderXp === "function" && s.xp) renderXp(s.xp, s.active_account);
     if (typeof setLogrosBadge === "function") setLogrosBadge(curView === "logros" ? 0 : s.logros_nuevos || 0);
+    if (s.aviso_jugadas) showJugadasAviso(s.aviso_jugadas);
     return s;
   } catch { }
 }
@@ -887,6 +942,7 @@ const SET_PAGES = [
   { id: "movil", group: "", icon: "phone", label: "Ver en el móvil" },
   { id: "juego", group: "Juego", icon: "pulse", label: "Conexión con CS2" },
   { id: "obs", group: "Juego", icon: "screen", label: "Vista para OBS" },
+  { id: "clips", group: "Juego", icon: "film", label: "Clips" },
   { id: "descarga", group: "Demos", icon: "download", label: "Descarga automática" },
   { id: "webapi", group: "Demos", icon: "key", label: "Steam Web API" },
   { id: "carpetas", group: "Demos", icon: "folder", label: "Carpetas y errores" },
@@ -903,6 +959,7 @@ const SET_PAGES = [
 ];
 let settingsPage = "cuenta";
 const SET_ICONS = {
+  film: '<rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-6.5 8-6.5s8 2.1 8 6.5"/>',
   power: '<path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>',
   pulse: '<path d="M2 12h4l3-7 5 14 3-7h5"/>',
@@ -1283,6 +1340,7 @@ async function openSettings() {
         <p class="aim-note">Si alguna no es tuya, quítala: se ignoran sus partidas nuevas en vivo y en las demos. Las que ya estaban importadas no se borran.</p></div>` : ""}
       ${E}
       ${P("guardado")}<div id="savesPage"><div class="item muted">Cargando…</div></div>${E}
+      ${P("clips")}<div id="clipsOptsPage"><div class="item muted">Cargando…</div></div>${E}
       ${P("carpetas")}
       <div class="item"><b>Carpetas donde busco demos (cada 10 minutos)</b>${s.demo_folders.map(f => `<code>${esc(f)}</code> <small class="muted">${f === s.upload_dir ? "carpeta de la app (demos importadas y descargadas)" : "de tu CS2, detectada automáticamente"}</small>`).join("<br>")}
         <p class="aim-note">Se buscan solas en cada PC a partir de la carpeta de CS2: no hace falta configurarlas.</p></div>
@@ -1292,6 +1350,7 @@ async function openSettings() {
     </div></div>`;
   setupSettingsNav(prevScroll);
   renderSavesPage();
+  renderClipsOptsPage();
   setupLookPage();
   $("#langSeg").onclick = e => { const b = e.target.closest("button"); if (!b || b.dataset.l === I18N.lang) return; $("#langSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); I18N.set(b.dataset.l); };
   setupUpdPage();

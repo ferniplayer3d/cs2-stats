@@ -1937,3 +1937,12 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .eco-w.save, .eco-w.alone { background: rgba(240,181,74,.16); color: #f0c46a; } .eco-w.desync { background: rgba(224,70,75,.16); color: #ff8f93; }
 .eco-t td:last-child { white-space: normal; min-width: 240px; }
 .eco-w.lost { background: none; padding: 0; color: var(--text-2); }
+
+/* ---------- Aviso de jugadas al acabar la partida y opciones de clips ---------- */
+.jug-aviso { position: fixed; right: 18px; bottom: 18px; z-index: 60; width: min(420px, calc(100vw - 36px)); background: var(--card, #1a1326);
+  border: 1px solid var(--acc, #b45cff); border-radius: 14px; padding: 12px 14px; box-shadow: 0 10px 40px rgba(0,0,0,.5), 0 0 24px rgba(180,92,255,.35); display: grid; gap: 8px; }
+.jug-aviso[hidden] { display: none; }
+.ja-h { display: flex; align-items: center; gap: 8px; } .ja-h .close { margin-left: auto; background: none; border: 0; color: inherit; cursor: pointer; font-size: 16px; }
+.ja-it { display: flex; align-items: center; gap: 8px; } .ja-t { display: grid; flex: 1; } .ja-t small { color: var(--text-2); font-size: 11px; }
+.ja-big { font-weight: 900; font-size: 20px; min-width: 52px; color: #d9a8ff; text-shadow: 0 0 10px rgba(199,125,255,.7); }
+.co-mus { display: flex; align-items: center; gap: 10px; margin: 6px 0; } .co-vol { display: flex; align-items: center; gap: 10px; }
