@@ -1160,10 +1160,10 @@ async function buildSticker(it) {
   if (seq !== buildSeq.get(it) || modelRoot() !== root) return;
   const old = it.obj && it.obj.material;
   if (it.obj) { it.obj.geometry.dispose(); it.obj.parent && it.obj.parent.remove(it.obj); it.obj = null; }
-  if (!it.img || !it.p) return;
+  if (!it.img || !it.p || !decoOf().stickers.includes(it)) return;     // quitada mientras se preparaba
   const g = decalGeometry(new THREE.Vector3().fromArray(it.p), new THREE.Vector3().fromArray(it.n), (it.rot || 0) * Math.PI / 180, stickerSize(it));   // tamaño del juego (no se puede cambiar)
   const mesh = new THREE.Mesh(g, old || stickerMat(it, fx));
-  mesh.userData.deco = true; mesh.renderOrder = 2;
+  mesh.userData.deco = true; mesh.userData.sticker = true; mesh.renderOrder = 2;
   root.add(mesh);
   Object.defineProperty(it, "obj", { value: mesh, writable: true, enumerable: false, configurable: true });
 }
@@ -1219,6 +1219,7 @@ async function invLoad(x) {
   const imgs = x.stickers.length ? await stickerImgs("sticker", x.stickers.map(s => s.id)) : {};
   const kimg = x.keychains.length ? await stickerImgs("keychain", [x.keychains[0].id]) : {};
   if (fp) fpExit();
+  const sameWeapon = st.weapon === x.weapon && !!modelRoot();
   st.weapon = x.weapon;
   if (x.kit) st.kit = x.kit;
   if (x.wear != null) st.float = +x.wear.toFixed(4);
@@ -1239,6 +1240,7 @@ async function invLoad(x) {
   $("#v3S").value = $("#v3SR").value = st.seed;
   edSel = -1; placing = false;
   listSkins(true);
+  if (sameWeapon) applyDeco();     // el mismo modelo no se vuelve a cargar: las pegatinas nuevas se ponen aquí
 }
 // Pegatina del inventario: su ranura (StickerMarkup del arma) más el desplazamiento del objeto, en la proyección
 // lateral del arma (2º juego de UV; las ranuras cuentan desde el centro: UV − 0,5). Se busca el triángulo con esa UV.
@@ -1463,8 +1465,18 @@ function sttRender() {
   }
 }
 
+// Quita del modelo las pegatinas que ya no están en la lista del arma (p. ej. si la lista se cambió entera al cargar
+// una skin del inventario o al elegir otra en el buscador): si no, se quedaban pegadas sin poder quitarlas.
+function purgeStickers() {
+  const root = modelRoot(); if (!root) return;
+  const keep = new Set(decoOf().stickers.map(it => it.obj).filter(Boolean)), gone = [];
+  root.traverse(o => { if (o.userData.sticker && !keep.has(o)) gone.push(o); });
+  for (const o of gone) { o.parent && o.parent.remove(o); o.geometry && o.geometry.dispose(); }
+}
+
 async function applyDeco() {
   if (S.kc) { S.kc.parent && S.kc.parent.remove(S.kc); S.kc = null; }
+  purgeStickers();
   if (!decoAllowed() || !modelRoot()) { edRender(); return; }
   const root = modelRoot(), w = st.weapon;
   const r = await fetch(`/api/visor3d/ranuras?weapon=${encodeURIComponent(w)}`).then(r => r.json()).catch(() => ({}));
@@ -1532,12 +1544,12 @@ async function edRender() {
   box.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { const v = b.dataset.s; edSel = v === "kc" ? "kc" : +v; placing = false; edRender(); });
   box.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { edTab = b.dataset.tab; gridN = 60; box.dataset.q = ""; edRender(); });
   const q = $("#v3EQ"); q.oninput = () => { box.dataset.q = q.value; gridN = 60; edGrid(); };
-  const cl = $("#v3Clear"); if (cl) cl.onclick = () => { d.stickers.forEach(it => { it.img = null; buildSticker(it); }); d.stickers = []; d.kc = null; buildKeychain(null); edSel = -1; placing = false; decoSave(); edRender(); };
+  const cl = $("#v3Clear"); if (cl) cl.onclick = () => { d.stickers.forEach(it => { it.img = null; buildSticker(it); }); d.stickers = []; d.kc = null; buildKeychain(null); purgeStickers(); edSel = -1; placing = false; decoSave(); edRender(); };
   if (sel) {
     const mv = $("#v3Move"); if (mv) mv.onclick = () => { placing = true; edRender(); };
     $("#v3Del").onclick = () => {
       if (edSel === "kc") { d.kc = null; buildKeychain(null); }
-      else { const it = d.stickers[edSel]; it.img = null; buildSticker(it); d.stickers.splice(edSel, 1); }
+      else { const it = d.stickers[edSel]; it.img = null; buildSticker(it); d.stickers.splice(edSel, 1); purgeStickers(); }
       edSel = -1; placing = false; decoSave(); edRender();
     };
     const live = (id, key) => { const el = $(id); if (!el) return; el.oninput = () => { sel[key] = +el.value; if (key === "wear") { if (sel.obj) sel.obj.material.userData.wear.value = sel.wear; } else buildSticker(sel); }; el.onchange = decoSave; };
@@ -1871,20 +1883,17 @@ async function wantPrices(keys) {
 function decoClear(weapon) {
   const d = st.deco && st.deco[weapon];
   if (!d || (!d.stickers.length && !d.kc)) return;
-  if (weapon === st.weapon) {
-    d.stickers.forEach(it => { if (it.obj) { it.obj.geometry.dispose(); it.obj.parent && it.obj.parent.remove(it.obj); it.obj = null; } });
-    if (S.kc) { S.kc.parent && S.kc.parent.remove(S.kc); S.kc = null; }
-  }
   st.deco[weapon] = { stickers: [], kc: null };
   edSel = -1; placing = false;
   save();
+  if (weapon === st.weapon && modelRoot()) applyDeco();      // mismo modelo: se quitan ya (si no, al cargar el nuevo)
 }
 
 function dlgPick(x) {
   if (!x) return;
   dlg.close();
   if (fp) fpExit();
-  if (x.kit && (x.weapon !== st.weapon || x.kit !== st.kit)) { decoClear(x.weapon); if (x.weapon === st.weapon) { edRender(); priceRender(); } }
+  if (x.kit && (x.weapon !== st.weapon || x.kit !== st.kit)) { decoClear(x.weapon); if (x.weapon === st.weapon) priceRender(); }
   if (x.type === "sticker" || x.type === "keychain") {
     st.weapon = x.type === "sticker" ? "__stickers" : "__keychains"; save(); syncMode();
     showExtra(x.type, x.src);
