@@ -948,23 +948,44 @@ function stickerTex(rel) {
   return imgCache.get(rel);
 }
 function stickerMat(it, tex) {
-  const kind = (it.mat.match(/_(holo|foil|gold|glitter|lenticular)$/) || [])[1];
-  const shiny = { gold: [1, .22], foil: [.9, .18], holo: [.75, .15], glitter: [.6, .3], lenticular: [.7, .15] }[kind] || [0, .42];
-  const m = new (kind === "holo" || kind === "lenticular" ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({
+  // Tipo por el nombre (el del juego: «(holográfica)», «(Holo)»…) y, si no, por el material: hay holográficas
+  // cuyo material no acaba en _holo (community/jackass/holo_zzzap, _holo_champion…)
+  const nm = (it.name || "").toLowerCase();
+  const kind = /holográfica|\(holo\)/.test(nm) ? "holo" : /purpurina|glitter/.test(nm) ? "glitter" : /reflectante|\(foil\)/.test(nm) ? "foil"
+    : /dorada|\(gold\)/.test(nm) ? "gold" : /lenticular/.test(nm) ? "lenticular"
+    : (it.mat.match(/(holo|foil|gold|glitter|lenticular)/) || [])[1];
+  const shiny = { gold: [1, .22], foil: [.9, .16], holo: [.55, .18], glitter: [.6, .3], lenticular: [.5, .18] }[kind] || [0, .42];
+  // Holo: arcoíris que cambia con el ángulo de la vista (al girar el arma los colores se mueven, como en el juego);
+  // el reflectante y la purpurina, algo de lo mismo pero más suave
+  const holo = { holo: 1, lenticular: .9, foil: .35, glitter: .45 }[kind] || 0;
+  const m = new THREE.MeshStandardMaterial({
     map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-    metalness: shiny[0], roughness: shiny[1], envMapIntensity: 1.2 });
-  if (m.isMeshPhysicalMaterial) { m.iridescence = 1; m.iridescenceIOR = 1.6; m.iridescenceThicknessRange = [180, 620]; }
+    metalness: shiny[0], roughness: shiny[1], envMapIntensity: 1.3 });
   m.userData.wear = { value: it.wear || 0 };
+  m.userData.kind = kind || "";
   m.onBeforeCompile = sh => {   // desgaste: se «rasca» con un ruido suave (como al rascar la pegatina en el juego)
     sh.uniforms.uWear = m.userData.wear;
-    sh.fragmentShader = "uniform float uWear;\nfloat h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\n" +
+    sh.uniforms.uHolo = { value: holo };
+    sh.uniforms.uSparkle = { value: kind === "glitter" ? 1 : 0 };
+    sh.fragmentShader = "uniform float uWear, uHolo, uSparkle;\nfloat h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\n" +
       sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
       if (uWear > 0.0) { vec2 q = vMapUv * 9.0, i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f);
         float nz = mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
         vec2 q2 = vMapUv * 31.0, j = floor(q2), g = fract(q2); g = g * g * (3.0 - 2.0 * g);
         nz = nz * .7 + .3 * mix(mix(h21(j), h21(j + vec2(1, 0)), g.x), mix(h21(j + vec2(0, 1)), h21(j + vec2(1, 1)), g.x), g.y);
-        if (nz < uWear * 1.05) discard; }`);
+        if (nz < uWear * 1.05) discard; }`).replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+      if (uHolo > 0.0) {
+        vec3 V = normalize(vViewPosition);
+        float ang = dot(normal, V);
+        float hue = fract(ang * 2.6 + (vMapUv.x + vMapUv.y) * 1.2 + sin((vMapUv.x - vMapUv.y) * 22.0 + ang * 6.0) * .06);
+        vec3 rb = clamp(abs(mod(hue * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+        float lum = dot(diffuseColor.rgb, vec3(.299, .587, .114));
+        float spark = uSparkle > 0.0 ? step(.93, h21(floor(vMapUv * 140.0) + floor(ang * 14.0))) * 2.5 : 0.0;
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (.45 + rb * 1.2), uHolo * .55);
+        totalEmissiveRadiance += (rb * (.18 + .55 * lum) + spark) * uHolo * diffuseColor.a;
+      }`);
   };
+  m.customProgramCacheKey = () => "st" + holo + (kind === "glitter");
   return m;
 }
 
