@@ -1973,3 +1973,11 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .v3-cell img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; }
 .v3-cell span { width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
 .v3-more { grid-column: 1 / -1; }
+
+/* Desplegables con grupos y a todo el ancho en el visor */
+.dd-grp { padding: 8px 12px 4px; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted, #998); }
+.dd-opt.in-grp { padding-left: 18px; }
+.v3-l .dd { display: block; margin-left: 0; }
+.v3-l .dd-btn { width: 100%; max-width: none; text-align: left; }
+#v3List .v3-more { margin: 6px 4px; }
+.v3-side [hidden] { display: none !important; }

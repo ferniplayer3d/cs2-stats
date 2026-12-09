@@ -756,9 +756,10 @@ function render() {
   initScene($("#v3C"));
   const ws = cat.weapons;
   const groups = [[t("Armas", "Weapons"), ws.filter(w => !w.knife && !w.glove)], [t("Cuchillos", "Knives"), ws.filter(w => w.knife)],
-    [t("Guantes", "Gloves"), ws.filter(w => w.glove)]].filter(g => g[1].length);
-  $("#v3W").innerHTML = groups.map(([g, l]) => `<optgroup label="${g}">${l.map(w => `<option value="${w.id}">${esc(w.name)} (${w.skins.length})</option>`).join("")}</optgroup>`).join("");
-  if (!ws.some(w => w.id === st.weapon)) st.weapon = (ws.find(w => w.id === "ak47") || ws[0]).id;
+    [t("Guantes", "Gloves"), ws.filter(w => w.glove)],
+    [t("Pegatinas y llaveros", "Stickers and charms"), [{ id: "__stickers", name: t("Pegatinas", "Stickers") }, { id: "__keychains", name: t("Llaveros", "Charms") }]]].filter(g => g[1].length);
+  $("#v3W").innerHTML = groups.map(([g, l]) => `<optgroup label="${g}">${l.map(w => `<option value="${w.id}">${esc(w.name)}${w.skins ? ` (${w.skins.length})` : ""}</option>`).join("")}</optgroup>`).join("");
+  if (!ws.some(w => w.id === st.weapon) && !extraMode()) st.weapon = (ws.find(w => w.id === "ak47") || ws[0]).id;
   $("#v3W").value = st.weapon;
   $("#v3Res").value = String(st.res || 2048);
   st.float = st.float ?? .15; st.seed = st.seed ?? 661;
@@ -806,6 +807,8 @@ let schT = 0;
 function schedule() { cancelAnimationFrame(schT); schT = requestAnimationFrame(paint); }
 
 function listSkins(pick) {
+  syncMode();
+  if (extraMode()) return listExtras(pick);
   const w = cat.weapons.find(x => x.id === st.weapon);
   if (!w) return;
   const q = ($("#v3Q").value || "").toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
@@ -1197,6 +1200,69 @@ async function edAdd(x) {
   decoSave(); edRender();
 }
 const toastV = m => (window.toast ? window.toast(m, 4000) : alert(m));
+
+// ---------------------------------------------------------------- ver pegatinas y llaveros sueltos (sin arma)
+const extraMode = () => String(st.weapon || "").startsWith("__");
+let extraN = 80;
+function syncMode() {
+  const ex = extraMode(), side = document.querySelector(".v3-side"); if (!side) return;
+  for (const el of [$("#v3F"), $("#v3S"), $("#v3Res"), $("#v3Ed")]) { const b = el && (el.id === "v3Ed" ? el : el.closest(".v3-l")); if (b) b.hidden = ex; }
+  const q = $("#v3Q"), lbl = q.closest("label").firstChild;
+  lbl.textContent = !ex ? t("Skin", "Skin") : st.weapon === "__stickers" ? t("Pegatina", "Sticker") : t("Llavero", "Charm");
+  q.placeholder = !ex ? t("Buscar skin…", "Search skin…") : st.weapon === "__stickers" ? t("Buscar pegatina (jugador, equipo, torneo…)", "Search sticker (player, team, event…)") : t("Buscar llavero…", "Search charm…");
+}
+async function listExtras(pick) {
+  if (!extras) {
+    $("#v3List").innerHTML = `<div class="empty">${t("Leyendo las pegatinas y llaveros de tu CS2…", "Reading stickers and charms from your CS2…")}</div>`;
+    extras = await fetch("/api/visor3d/extras" + (EN ? "?lang=en" : "")).then(r => r.json()).catch(() => null);
+    if (!extras || extras.error) { extras = null; $("#v3List").innerHTML = `<div class="empty">${t("No se pudieron leer.", "Could not read them.")}</div>`; return; }
+  }
+  if (pick) extraN = 80;
+  const kind = st.weapon === "__stickers" ? "sticker" : "keychain", list = kind === "sticker" ? extras.stickers : extras.keychains;
+  const words = fold($("#v3Q").value).split(/\s+/).filter(Boolean);
+  const items = words.length ? list.filter(x => { const n = fold(x.name + " " + (x.mat || x.model)); return words.every(w => n.includes(w)); }) : list;
+  const selId = st[kind + "Id"];
+  $("#v3List").innerHTML = items.slice(0, extraN).map(x => `<button class="v3-skin${x.id === selId ? " on" : ""}" data-x="${x.id}" style="--rc:${x.color}">${esc(x.name)}</button>`).join("") +
+    (items.length > extraN ? `<button class="btn sm ghost v3-more" data-more="1">${t("Ver más", "Show more")} (${(items.length - extraN).toLocaleString()})</button>` : "") +
+    (items.length ? "" : `<div class="empty">${t("Nada con ese nombre", "Nothing with that name")}</div>`);
+  $("#v3List").onclick = e => {
+    if (e.target.closest("[data-more]")) { extraN += 80; listExtras(false); return; }
+    const b = e.target.closest("[data-x]"); if (b) showExtra(kind, list.find(x => x.id === +b.dataset.x));
+  };
+  if (pick) showExtra(kind, list.find(x => x.id === selId) || list[0]);
+}
+async function showExtra(kind, x) {
+  if (!x) return;
+  st[kind + "Id"] = x.id; save();
+  document.querySelectorAll("#v3List .v3-skin").forEach(b => b.classList.toggle("on", +b.dataset.x === x.id));
+  const key = "x|" + kind + x.id; cur = key;
+  man = null; comp = null; S.finalMat = null; S.decoSrc = null; S.kc = null;
+  msg(t("Cargando…", "Loading…"));
+  let obj;
+  try {
+    if (kind === "sticker") {
+      const [fx, imgs] = await Promise.all([stickerInfo(x.id), stickerImgs("sticker", [x.id])]);
+      if (cur !== key) return;
+      const it = { id: x.id, name: x.name, mat: x.mat, img: imgs[x.id] || "", wear: 0 };
+      const geo = new THREE.PlaneGeometry(.08, .08);
+      const front = new THREE.Mesh(geo, stickerMat(it, fx));
+      // el dorso: papel con la silueta de la pegatina
+      const back = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: front.material.map, color: 0x2a2a30, roughness: .8, transparent: true, alphaTest: .15 }));
+      back.rotation.y = Math.PI;
+      obj = new THREE.Group(); obj.add(front, back);
+    } else {
+      const r = await fetch(`/api/visor3d/llavero?id=${x.id}`).then(r => r.json()).catch(() => ({}));
+      if (!r.ok) throw new Error(r.error || "error");
+      obj = (await new GLTFLoader().loadAsync(FILE(r.file))).scene;
+      obj.traverse(o => { if (o.isMesh) { o.frustumCulled = false; if (o.material) o.material.envMapIntensity = 1.1; } });
+    }
+  } catch (e) { if (cur === key) msg(t("No se pudo cargar: ", "Could not load: ") + e.message, true); return; }
+  if (cur !== key) return;
+  S.group.clear(); S.group.rotation.set(0, 0, 0); S.group.add(obj);
+  frameModel(obj);
+  msg("");
+  $("#v3Name").innerHTML = `<b>${esc(x.name)}</b>`;
+}
 
 // ---------------------------------------------------------------- estado inicial (herramienta y CS2)
 async function load() {

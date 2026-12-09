@@ -2375,7 +2375,12 @@ function enhanceSelect(sel) {
   btn.type = "button"; btn.className = "dd-btn";
   btn.setAttribute("aria-haspopup", "listbox"); btn.setAttribute("aria-expanded", "false");
   const lbl = sel.closest("label");
-  if (lbl) btn.setAttribute("aria-label", lbl.childNodes[0]?.textContent?.trim() || "Opciones");
+  if (lbl) {
+    btn.setAttribute("aria-label", lbl.childNodes[0]?.textContent?.trim() || "Opciones");
+    // Un clic en la etiqueta (p. ej. a la derecha del botón) activaba el <select> oculto y salía la lista de Windows
+    lbl.addEventListener("click", e => { if (!wrap.contains(e.target) || e.target === sel) { e.preventDefault(); if (e.target !== lbl || e.detail) btn.click(); } });
+    sel.addEventListener("mousedown", e => { e.preventDefault(); btn.click(); });
+  }
   wrap.append(btn);
   sel.classList.add("dd-native"); sel.tabIndex = -1; sel.setAttribute("aria-hidden", "true");
   sel._ddSync = () => {
@@ -2395,7 +2400,13 @@ function openDD(sel, btn) {
   const opts = [...sel.options];
   const pop = document.createElement("div");
   pop.className = "dd-pop"; pop.setAttribute("role", "listbox"); pop.tabIndex = -1;
-  pop.innerHTML = opts.map((o, i) => `<div class="dd-opt" role="option" data-i="${i}" aria-selected="${o.selected}"${o.disabled ? ' aria-disabled="true"' : ""}>${esc(o.textContent)}</div>`).join("");
+  let grp = null;   // los grupos (<optgroup>) salen como títulos
+  pop.innerHTML = opts.map((o, i) => {
+    const g = o.parentElement.tagName === "OPTGROUP" ? o.parentElement : null;
+    const head = g && g !== grp ? `<div class="dd-grp" role="presentation">${esc(g.label)}</div>` : "";
+    grp = g;
+    return head + `<div class="dd-opt${g ? " in-grp" : ""}" role="option" data-i="${i}" aria-selected="${o.selected}"${o.disabled ? ' aria-disabled="true"' : ""}>${esc(o.textContent)}</div>`;
+  }).join("");
   document.body.append(pop);
   const r = btn.getBoundingClientRect();
   pop.style.minWidth = r.width + "px"; pop.style.maxWidth = Math.max(r.width, 420) + "px";
@@ -2406,7 +2417,7 @@ function openDD(sel, btn) {
   pop.style.top = (up ? r.top - h - 6 : r.bottom + 6) + "px";
   btn.setAttribute("aria-expanded", "true");
   let active = Math.max(0, sel.selectedIndex);
-  const items = [...pop.children];
+  const items = [...pop.querySelectorAll(".dd-opt")];
   const setActive = i => {
     active = Math.max(0, Math.min(items.length - 1, i));
     items.forEach((el, j) => el.classList.toggle("active", j === active));
