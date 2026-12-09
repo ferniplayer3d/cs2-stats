@@ -26,7 +26,7 @@ from pathlib import Path
 from .config import DATA_DIR, cs2_game_dir
 
 CACHE = DATA_DIR / "visor3d"
-CAT_VERSION = 4                  # solo el catalogo (nombres y lista de skins): va en el nombre de su cache
+CAT_VERSION = 5                  # solo el catalogo (nombres y lista de skins): va en el nombre de su cache
 VERSION = 9                      # súbelo si cambia el formato de lo preparado (se rehace todo)
 CLI_VERSION = "21.2"
 CLI_URL = (f"https://github.com/ValveResourceFormat/ValveResourceFormat/releases/download/{CLI_VERSION}/"
@@ -406,7 +406,7 @@ def catalog(lang="es"):
         except Exception:
             continue
         text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8", "replace")
-        for k, v in re.findall(r'"([^"\n]+)"\s+"((?:[^"\\\n]|\\.)*)"', text):
+        for k, v in _loc_pairs(text):
             loc.setdefault(k.lower(), v)
             if name.endswith("english.txt"):
                 loc_en.setdefault(k.lower(), v)
@@ -1262,10 +1262,23 @@ def sky(sid):
 # ------------------------------------------------------------------ pegatinas y llaveros (editor del visor)
 # Todas las del juego, de su items_game.txt. La imagen de cada pegatina es su icono del inventario
 # (panorama/images/econ/stickers/…_png, con transparencia) y el llavero es su modelo 3D con la cadena.
-EXTRAS_VERSION = 3
+EXTRAS_VERSION = 4
 _extras_lock = threading.Lock()
 _RAR_COL = {"common": "#b0c3d9", "uncommon": "#5e98d9", "rare": "#4b69ff", "mythical": "#8847ff",
             "legendary": "#d32ce6", "ancient": "#eb4b4b", "immortal": "#e4ae39", "contraband": "#e4ae39"}
+
+
+_LOC_LINE = re.compile(r'\s*"([^"]+)"\s+"(.*)"\s*(?:\[[^\]]*\])?\s*(?://.*)?$')
+
+
+def _loc_pairs(text):
+    """Pares «clave» «texto» de los archivos de idioma de CS2, línea a línea. Con una sola expresión sobre todo el
+    archivo, un texto con comillas raras desincronizaba la lectura y se perdían dos tercios de los nombres
+    (la Desert Eagle «Dragón Kumicho» salía como aq_deserteagle_kumichodragon)."""
+    for line in text.splitlines():
+        m = _LOC_LINE.match(line)
+        if m:
+            yield m.group(1), m.group(2)
 
 
 def _localization(pak, lang):
@@ -1276,7 +1289,7 @@ def _localization(pak, lang):
         except Exception:
             continue
         text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8", "replace")
-        for k, v in re.findall(r'"([^"\n]+)"\s+"((?:[^"\\\n]|\\.)*)"', text):
+        for k, v in _loc_pairs(text):
             loc.setdefault(k.lower(), v)
     return loc
 
