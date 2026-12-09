@@ -389,6 +389,7 @@ function initScene(canvas) {
     requestAnimationFrame(loop);
     if (!canvas.isConnected || document.body.dataset.view !== "visor3d") return;
     if (autoRot) S.group.rotation.y += .004;
+    if (S.kc) S.kc.rotation.z = Math.sin(performance.now() / 650) * .09;   // el llavero se balancea un poco
     controls.update();
     followCamera();
     renderer.render(scene, camera);
@@ -710,6 +711,8 @@ async function loadModel(m) {
   if (m.glove) pairGloves(root);
   frameModel(root);
   S.finalMat = fin;
+  S.decoSrc = null;
+  applyDeco();
 }
 
 // ---------------------------------------------------------------- interfaz
@@ -741,6 +744,7 @@ function render() {
       </div>
       <label class="v3-l v3-res">${t("Luz y reflejos", "Lighting")}<select id="v3Env">${[["mirage", "Mirage"], ["dust2", "Dust II"], ["anubis", "Anubis"], ["inferno", "Inferno"], ["nuke", "Nuke"], ["overpass", "Overpass"], ["vertigo", "Vertigo"], ["train", "Train"], ["italy", "Italy"], ["office", "Office"]].map(([i, n]) => `<option value="map:${i}">${t("Cielo de", "Sky of")} ${n}</option>`).join("")}<option value="sky">${t("Cielo despejado con sol", "Clear sky with sun")}</option><option value="studio">${t("Estudio", "Studio")}</option></select></label>
       <label class="v3-check"><input type="checkbox" id="v3Bg"> ${t("Ver el cielo de fondo", "Show the sky as background")}</label>
+      <div class="v3-ed" id="v3Ed"></div>
       <label class="v3-l v3-res">${t("Calidad de la textura", "Texture quality")}<select id="v3Res"><option value="1024">1024</option><option value="2048">2048</option><option value="4096">4096</option></select></label>
     </aside>
     <section class="card v3-stage"><canvas id="v3C"></canvas><div class="v3-msg" id="v3Msg"></div><div class="v3-name" id="v3Name"></div>
@@ -758,7 +762,7 @@ function render() {
   $("#v3W").value = st.weapon;
   $("#v3Res").value = String(st.res || 2048);
   st.float = st.float ?? .15; st.seed = st.seed ?? 661;
-  $("#v3W").onchange = () => { st.weapon = $("#v3W").value; st.kit = null; save(); listSkins(true); };
+  $("#v3W").onchange = () => { st.weapon = $("#v3W").value; st.kit = null; save(); edSel = -1; placing = false; edRender(); listSkins(true); };
   $("#v3Q").oninput = () => listSkins(false);
   const setF = f => { f = Math.min(man ? man.wmax : 1, Math.max(man ? man.wmin : 0, +f)); st.float = +f.toFixed(4); save(); syncF(); schedule(); };
   $("#v3F").oninput = e => setF(e.target.value);
@@ -788,6 +792,7 @@ function render() {
   syncBg();
   $("#v3S").value = $("#v3SR").value = st.seed;
   syncAuto();
+  edInit();
   listSkins(true);
 }
 function syncAuto() { const b = $("#v3Rot"); if (b) b.textContent = autoRot ? t("Parar giro", "Stop spin") : t("Girar", "Spin"); }
@@ -854,6 +859,266 @@ const STEP_EN = { "Extrayendo el modelo del arma…": "Extracting the weapon mod
   "Leyendo la skin…": "Reading the skin…", "Descompilando el shader de CS2…": "Decompiling CS2's shader…", "Extrayendo texturas…": "Extracting textures…" };
 const stepEn = s => STEP_EN[s] || "Preparing…";
 function msg(text, bad) { const el = $("#v3Msg"); if (!el) return; el.textContent = text || ""; el.hidden = !text; el.classList.toggle("bad", !!bad); }
+
+// ---------------------------------------------------------------- pegatinas y llaveros (editor)
+// Todas las del juego (/api/visor3d/extras). Las pegatinas se proyectan sobre la superficie del arma como
+// calcomanías (se recortan los triángulos que caen dentro de una caja orientada según la superficie); el llavero es
+// su modelo 3D colgado del punto elegido. Se guardan por arma en este navegador.
+const DECO_MAX = 5;
+let extras = null, edTab = "sticker", edSel = -1, placing = false, gridN = 60, imgCache = new Map();
+const decoOf = () => { st.deco = st.deco || {}; return st.deco[st.weapon] = st.deco[st.weapon] || { stickers: [], kc: null }; };
+const decoAllowed = () => { const w = cat && cat.weapons.find(x => x.id === st.weapon); return !!w && !w.knife && !w.glove; };
+const fold = x => String(x || "").toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+const modelRoot = () => S && S.group.children[0];
+
+// Vértices visibles del arma en coordenadas del modelo (con los huesos aplicados), para proyectar pegatinas
+function decoSource() {
+  if (S.decoSrc) return S.decoSrc;
+  const root = modelRoot(); if (!root) return [];
+  root.updateMatrixWorld(true);
+  const inv = root.matrixWorld.clone().invert(), v = new THREE.Vector3(), out = [];
+  root.traverse(o => {
+    if (!o.isMesh || !o.visible || o.userData.deco) return;
+    const pa = o.geometry.attributes.position, idx = o.geometry.index;
+    if (o.isSkinnedMesh) o.skeleton.update();
+    const m = o.matrixWorld.clone().premultiply(inv), pos = new Float32Array(pa.count * 3);
+    for (let i = 0; i < pa.count; i++) {
+      v.fromBufferAttribute(pa, i);
+      if (o.isSkinnedMesh) o.applyBoneTransform(i, v);
+      v.applyMatrix4(m); pos[i * 3] = v.x; pos[i * 3 + 1] = v.y; pos[i * 3 + 2] = v.z;
+    }
+    out.push({ pos, index: idx ? idx.array : null, count: idx ? idx.count : pa.count });
+  });
+  const box = new THREE.Box3();
+  for (const s of out) for (let i = 0; i < s.pos.length; i += 3) box.expandByPoint(v.set(s.pos[i], s.pos[i + 1], s.pos[i + 2]));
+  out.span = box.getSize(new THREE.Vector3()).length();
+  return S.decoSrc = out;
+}
+
+function decalGeometry(c, n, rot, size) {
+  const src = decoSource();
+  n = n.clone().normalize();
+  const up = Math.abs(n.y) < .95 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  const xa = new THREE.Vector3().crossVectors(up, n).normalize(), ya = new THREE.Vector3().crossVectors(n, xa);
+  xa.applyAxisAngle(n, rot); ya.applyAxisAngle(n, rot);
+  const depth = size * .45, lift = size * .004;
+  const P = [], UV = [], a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3(), fn = new THREE.Vector3();
+  const toLocal = (pos, i) => { a.set(pos[i * 3] - c.x, pos[i * 3 + 1] - c.y, pos[i * 3 + 2] - c.z); return [a.dot(xa) / size, a.dot(ya) / size, a.dot(n) / depth]; };
+  const clip = (poly, ax, sgn) => {   // Sutherland–Hodgman contra el plano sgn·x[ax] <= .5
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i], q = poly[(i + 1) % poly.length], dp = sgn * p[ax] - .5, dq = sgn * q[ax] - .5;
+      if (dp <= 0) out.push(p);
+      if ((dp < 0) !== (dq < 0) && dp !== dq) { const tt = dp / (dp - dq); out.push(p.map((x, k) => x + (q[k] - x) * tt)); }
+    }
+    return out;
+  };
+  for (const s of src) {
+    const { pos, index, count } = s;
+    for (let t3 = 0; t3 < count; t3 += 3) {
+      const i0 = index ? index[t3] : t3, i1 = index ? index[t3 + 1] : t3 + 1, i2 = index ? index[t3 + 2] : t3 + 2;
+      const l0 = toLocal(pos, i0), l1 = toLocal(pos, i1), l2 = toLocal(pos, i2);
+      let out = false;
+      for (let k = 0; k < 3 && !out; k++) out = (l0[k] > .5 && l1[k] > .5 && l2[k] > .5) || (l0[k] < -.5 && l1[k] < -.5 && l2[k] < -.5);
+      if (out) continue;
+      a.fromArray(pos, i0 * 3); b.fromArray(pos, i1 * 3).sub(a); d.fromArray(pos, i2 * 3).sub(a);
+      fn.crossVectors(b, d);
+      if (fn.lengthSq() === 0 || fn.normalize().dot(n) < .2) continue;   // solo la cara que mira al proyector
+      let poly = [l0, l1, l2];
+      for (let k = 0; k < 3 && poly.length; k++) { poly = clip(poly, k, 1); if (poly.length) poly = clip(poly, k, -1); }
+      for (let k = 1; k + 1 < poly.length; k++) for (const q of [poly[0], poly[k], poly[k + 1]]) {
+        const w = c.clone().addScaledVector(xa, q[0] * size).addScaledVector(ya, q[1] * size).addScaledVector(n, q[2] * depth + lift);
+        P.push(w.x, w.y, w.z); UV.push(q[0] + .5, q[1] + .5);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(UV, 2));
+  g.computeVertexNormals();
+  return g;
+}
+
+const texLoader = new THREE.TextureLoader();
+function stickerTex(rel) {
+  if (!imgCache.has(rel)) {
+    const tx = texLoader.load(FILE(rel)); tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 8;
+    imgCache.set(rel, tx);
+  }
+  return imgCache.get(rel);
+}
+function stickerMat(it, tex) {
+  const kind = (it.mat.match(/_(holo|foil|gold|glitter|lenticular)$/) || [])[1];
+  const shiny = { gold: [1, .22], foil: [.9, .18], holo: [.75, .15], glitter: [.6, .3], lenticular: [.7, .15] }[kind] || [0, .42];
+  const m = new (kind === "holo" || kind === "lenticular" ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({
+    map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+    metalness: shiny[0], roughness: shiny[1], envMapIntensity: 1.2 });
+  if (m.isMeshPhysicalMaterial) { m.iridescence = 1; m.iridescenceIOR = 1.6; m.iridescenceThicknessRange = [180, 620]; }
+  m.userData.wear = { value: it.wear || 0 };
+  m.onBeforeCompile = sh => {   // desgaste: se «rasca» con un ruido suave (como al rascar la pegatina en el juego)
+    sh.uniforms.uWear = m.userData.wear;
+    sh.fragmentShader = "uniform float uWear;\nfloat h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\n" +
+      sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+      if (uWear > 0.0) { vec2 q = vMapUv * 9.0, i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f);
+        float nz = mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
+        vec2 q2 = vMapUv * 31.0, j = floor(q2), g = fract(q2); g = g * g * (3.0 - 2.0 * g);
+        nz = nz * .7 + .3 * mix(mix(h21(j), h21(j + vec2(1, 0)), g.x), mix(h21(j + vec2(0, 1)), h21(j + vec2(1, 1)), g.x), g.y);
+        if (nz < uWear * 1.05) discard; }`);
+  };
+  return m;
+}
+
+async function stickerImgs(kind, ids) {
+  const need = ids.filter(i => !imgCache.has(kind + i));
+  if (need.length) {
+    const r = await fetch(`/api/visor3d/extras/img?kind=${kind}&ids=${need.join(",")}${EN ? "&lang=en" : ""}`).then(r => r.json()).catch(() => ({}));
+    for (const i of need) imgCache.set(kind + i, r[i] || "");
+  }
+  return Object.fromEntries(ids.map(i => [i, imgCache.get(kind + i)]));
+}
+
+function buildSticker(it) {
+  const root = modelRoot(); if (!root) return;
+  const old = it.obj && it.obj.material;
+  if (it.obj) { it.obj.geometry.dispose(); it.obj.parent && it.obj.parent.remove(it.obj); it.obj = null; }
+  if (!it.img || !it.p) return;
+  const span = decoSource().span || 1;
+  const g = decalGeometry(new THREE.Vector3().fromArray(it.p), new THREE.Vector3().fromArray(it.n), (it.rot || 0) * Math.PI / 180, span * .055 * (it.scale || 1));
+  const mesh = new THREE.Mesh(g, old || stickerMat(it, stickerTex(it.img)));
+  mesh.userData.deco = true; mesh.renderOrder = 2;
+  root.add(mesh);
+  Object.defineProperty(it, "obj", { value: mesh, writable: true, enumerable: false, configurable: true });
+}
+
+async function buildKeychain(kc) {
+  const root = modelRoot();
+  if (S.kc) { S.kc.parent && S.kc.parent.remove(S.kc); S.kc = null; }
+  if (!root || !kc || !kc.p) return;
+  const r = await fetch(`/api/visor3d/llavero?id=${kc.id}`).then(r => r.json()).catch(() => ({}));
+  if (!r.ok) { msg(t("No se pudo cargar el llavero: ", "Could not load the charm: ") + (r.error || ""), true); setTimeout(() => msg(""), 3000); return; }
+  const g = await new GLTFLoader().loadAsync(FILE(r.file));
+  if (decoOf().kc !== kc || modelRoot() !== root) return;
+  const o = g.scene;
+  o.traverse(x => { if (x.isMesh) { x.userData.deco = true; x.frustumCulled = false; if (x.material) x.material.envMapIntensity = 1.1; } });
+  o.position.fromArray(kc.p);
+  if (S.kc) S.kc.parent && S.kc.parent.remove(S.kc);
+  root.add(o); S.kc = o;
+}
+
+function applyDeco() {
+  if (S.kc) { S.kc.parent && S.kc.parent.remove(S.kc); S.kc = null; }
+  if (!decoAllowed() || !modelRoot()) { edRender(); return; }
+  const d = decoOf();
+  d.stickers.forEach(buildSticker);
+  buildKeychain(d.kc);
+  edRender();
+}
+const decoSave = () => save();   // «obj» (la malla) no es enumerable: no entra en el JSON
+
+function edInit() {
+  const c = S.canvas;
+  let down = null;
+  c.addEventListener("pointerdown", e => { if (e.button === 0) down = [e.clientX, e.clientY]; });
+  c.addEventListener("pointerup", e => {
+    if (!placing || !down || e.button !== 0 || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+    const root = modelRoot(); if (!root) return;
+    const r = c.getBoundingClientRect(), ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), S.camera);
+    const hit = ray.intersectObject(root, true).find(h => h.object.visible && !h.object.userData.deco);
+    if (!hit) return;
+    root.updateMatrixWorld(true);
+    const inv = root.matrixWorld.clone().invert(), p = hit.point.clone().applyMatrix4(inv);
+    const d = decoOf();
+    if (edSel === "kc") { d.kc.p = p.toArray(); buildKeychain(d.kc); }
+    else {
+      const it = d.stickers[edSel]; if (!it) return;
+      // normal de la superficie: la del triángulo ya deformado por los huesos (la de la cara sin deformar no sirve)
+      const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).transformDirection(inv) : ray.ray.direction.clone().negate();
+      if (n.dot(ray.ray.direction.clone().transformDirection(inv)) > 0) n.negate();
+      it.p = p.toArray(); it.n = n.toArray();
+      buildSticker(it);
+    }
+    placing = false; autoRot = false; syncAuto(); decoSave(); edRender();
+  });
+  edRender();
+}
+
+async function edRender() {
+  const box = $("#v3Ed"); if (!box) return;
+  if (S && S.canvas) S.canvas.style.cursor = placing ? "crosshair" : "";
+  if (!decoAllowed()) { box.innerHTML = `<div class="v3-l">${t("Pegatinas y llaveros", "Stickers and charms")}<small>${t("Los cuchillos y los guantes no llevan pegatinas ni llaveros (como en el juego).", "Knives and gloves can't have stickers or charms (like in the game).")}</small></div>`; return; }
+  const d = decoOf();
+  const sel = edSel === "kc" ? d.kc : d.stickers[edSel];
+  const slot = (it, i) => `<button class="v3-slot${edSel === i ? " on" : ""}" data-s="${i}" title="${esc(it.name)}" style="--rc:${it.color || "#888"}">${it.img ? `<img src="${FILE(it.img)}" alt="">` : ""}</button>`;
+  box.innerHTML = `<div class="v3-l">${t("Pegatinas y llaveros", "Stickers and charms")}<small>${t(`Hasta ${DECO_MAX} pegatinas y 1 llavero, como en el juego.`, `Up to ${DECO_MAX} stickers and 1 charm, like in the game.`)}</small></div>
+    <div class="v3-slots">${d.stickers.map(slot).join("")}${Array.from({ length: DECO_MAX - d.stickers.length }, () => `<span class="v3-slot empty"></span>`).join("")}
+      <span class="v3-sep"></span>${d.kc ? slot(d.kc, "kc") : `<span class="v3-slot empty kc" title="${t("Llavero", "Charm")}">🔗</span>`}</div>
+    ${sel ? `<div class="v3-selbox"><b>${esc(sel.name)}</b>
+      ${placing ? `<div class="v3-place">${t("Haz clic en el arma para colocarl", "Click the weapon to place it")}${EN ? "" : (edSel === "kc" ? "o" : "a")}</div>` : `<button class="btn sm ghost" id="v3Move">${t("Mover (clic en el arma)", "Move (click the weapon)")}</button>`}
+      ${edSel === "kc" ? "" : `<label class="v3-mini">${t("Tamaño", "Size")}<input type="range" id="v3DS" min=".5" max="2" step=".05" value="${sel.scale || 1}"></label>
+      <label class="v3-mini">${t("Giro", "Rotation")}<input type="range" id="v3DR" min="-180" max="180" step="1" value="${sel.rot || 0}"></label>
+      <label class="v3-mini">${t("Desgaste", "Wear")}<input type="range" id="v3DW" min="0" max=".9" step=".05" value="${sel.wear || 0}"></label>`}
+      <button class="btn sm ghost danger" id="v3Del">${t("Quitar", "Remove")}</button></div>` : ""}
+    <div class="v3-tabs"><button data-tab="sticker" class="${edTab === "sticker" ? "on" : ""}">${t("Pegatinas", "Stickers")}${extras ? ` <small>${extras.stickers.length.toLocaleString()}</small>` : ""}</button><button data-tab="keychain" class="${edTab === "keychain" ? "on" : ""}">${t("Llaveros", "Charms")}${extras ? ` <small>${extras.keychains.length}</small>` : ""}</button>
+      ${d.stickers.length || d.kc ? `<button class="v3-clear" id="v3Clear" title="${t("Quitar todo de esta arma", "Remove everything from this weapon")}">${t("Vaciar", "Clear")}</button>` : ""}</div>
+    <input id="v3EQ" type="search" placeholder="${edTab === "sticker" ? t("Buscar pegatina (jugador, equipo, torneo…)", "Search sticker (player, team, event…)") : t("Buscar llavero…", "Search charm…")}" autocomplete="off" value="${esc(box.dataset.q || "")}">
+    <div class="v3-grid" id="v3Grid"><div class="muted">${t("Cargando…", "Loading…")}</div></div>`;
+  box.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { const v = b.dataset.s; edSel = v === "kc" ? "kc" : +v; placing = false; edRender(); });
+  box.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { edTab = b.dataset.tab; gridN = 60; box.dataset.q = ""; edRender(); });
+  const q = $("#v3EQ"); q.oninput = () => { box.dataset.q = q.value; gridN = 60; edGrid(); };
+  const cl = $("#v3Clear"); if (cl) cl.onclick = () => { d.stickers.forEach(it => { it.img = null; buildSticker(it); }); d.stickers = []; d.kc = null; buildKeychain(null); edSel = -1; placing = false; decoSave(); edRender(); };
+  if (sel) {
+    const mv = $("#v3Move"); if (mv) mv.onclick = () => { placing = true; edRender(); };
+    $("#v3Del").onclick = () => {
+      if (edSel === "kc") { d.kc = null; buildKeychain(null); }
+      else { const it = d.stickers[edSel]; it.img = null; buildSticker(it); d.stickers.splice(edSel, 1); }
+      edSel = -1; placing = false; decoSave(); edRender();
+    };
+    const live = (id, key) => { const el = $(id); if (!el) return; el.oninput = () => { sel[key] = +el.value; if (key === "wear") { if (sel.obj) sel.obj.material.userData.wear.value = sel.wear; } else buildSticker(sel); }; el.onchange = decoSave; };
+    live("#v3DS", "scale"); live("#v3DR", "rot"); live("#v3DW", "wear");
+  }
+  if (!extras) {
+    extras = await fetch("/api/visor3d/extras" + (EN ? "?lang=en" : "")).then(r => r.json()).catch(() => null);
+    if (!extras || extras.error) { extras = null; const g = $("#v3Grid"); if (g) g.innerHTML = `<div class="muted">${t("No se pudieron leer las pegatinas de tu CS2.", "Could not read the stickers from your CS2.")}</div>`; return; }
+    return edRender();
+  }
+  edGrid();
+}
+
+async function edGrid() {
+  const g = $("#v3Grid"); if (!g || !extras) return;
+  const list = edTab === "sticker" ? extras.stickers : extras.keychains, q = fold($("#v3EQ").value);
+  const words = q.split(/\s+/).filter(Boolean);
+  const items = words.length ? list.filter(x => { const n = fold(x.name + " " + (x.mat || x.model)); return words.every(w => n.includes(w)); }) : list;
+  const page = items.slice(0, gridN);
+  g.innerHTML = page.map(x => `<button class="v3-cell" data-id="${x.id}" title="${esc(x.name)}" style="--rc:${x.color}"><img alt="" loading="lazy"><span>${esc(x.name)}</span></button>`).join("") +
+    (items.length > gridN ? `<button class="btn sm ghost v3-more" id="v3More">${t("Ver más", "Show more")} (${(items.length - gridN).toLocaleString()})</button>` : "") +
+    (items.length ? "" : `<div class="muted">${t("Nada con ese nombre", "Nothing with that name")}</div>`);
+  const more = $("#v3More"); if (more) more.onclick = () => { gridN += 60; edGrid(); };
+  g.onclick = e => { const b = e.target.closest("[data-id]"); if (b) edAdd(list.find(x => x.id === +b.dataset.id)); };
+  const imgs = await stickerImgs(edTab, page.map(x => x.id));
+  page.forEach(x => { const im = g.querySelector(`[data-id="${x.id}"] img`); if (im && imgs[x.id]) im.src = FILE(imgs[x.id]); });
+}
+
+async function edAdd(x) {
+  if (!x) return;
+  const d = decoOf(), kind = edTab;
+  const img = (await stickerImgs(kind, [x.id]))[x.id] || "";
+  if (kind === "keychain") {
+    const old = d.kc;
+    d.kc = { id: x.id, name: x.name, color: x.color, img, p: old ? old.p : null };
+    edSel = "kc";
+    if (d.kc.p) buildKeychain(d.kc);
+    placing = !d.kc.p;
+  } else {
+    if (d.stickers.length >= DECO_MAX) { toastV(t(`Ya hay ${DECO_MAX} pegatinas: quita una o cámbiala seleccionándola.`, `Already ${DECO_MAX} stickers: remove one first.`)); return; }
+    d.stickers.push({ id: x.id, name: x.name, mat: x.mat, color: x.color, img, p: null, n: null, rot: 0, scale: 1, wear: 0 });
+    edSel = d.stickers.length - 1; placing = true;
+  }
+  autoRot = false; syncAuto();
+  decoSave(); edRender();
+}
+const toastV = m => (window.toast ? window.toast(m, 4000) : alert(m));
 
 // ---------------------------------------------------------------- estado inicial (herramienta y CS2)
 async function load() {

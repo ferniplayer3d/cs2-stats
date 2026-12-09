@@ -128,6 +128,36 @@ def visor3d_sky():
         return jsonify({"ok": False, "error": str(e)}), 400
 
 
+@app.get("/api/visor3d/extras")
+def visor3d_extras():
+    """Pegatinas y llaveros del juego para el editor del visor."""
+    from cs2stats import visor3d
+    try:
+        return jsonify(visor3d.extras_catalog(request.args.get("lang") or "es"))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.get("/api/visor3d/extras/img")
+def visor3d_extras_img():
+    from cs2stats import visor3d
+    kind = "sticker" if request.args.get("kind") == "sticker" else "keychain"
+    ids = [x for x in (request.args.get("ids") or "").split(",") if x.isdigit()]
+    try:
+        return jsonify(visor3d.extras_images(kind, ids, request.args.get("lang") or "es"))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.get("/api/visor3d/llavero")
+def visor3d_keychain():
+    from cs2stats import visor3d
+    try:
+        return jsonify({"ok": True, "file": visor3d.keychain_model(request.args.get("id", type=int) or 0)})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+
 @app.get("/visor3d/f/<path:rel>")
 def visor3d_file(rel):
     from flask import send_file

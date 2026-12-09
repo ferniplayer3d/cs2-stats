@@ -1112,3 +1112,121 @@ def sky(sid):
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
     return f"cielos/{sid}.exr"
+
+
+# ------------------------------------------------------------------ pegatinas y llaveros (editor del visor)
+# Todas las del juego, de su items_game.txt. La imagen de cada pegatina es su icono del inventario
+# (panorama/images/econ/stickers/…_png, con transparencia) y el llavero es su modelo 3D con la cadena.
+EXTRAS_VERSION = 3
+_extras_lock = threading.Lock()
+_RAR_COL = {"common": "#b0c3d9", "uncommon": "#5e98d9", "rare": "#4b69ff", "mythical": "#8847ff",
+            "legendary": "#d32ce6", "ancient": "#eb4b4b", "immortal": "#e4ae39", "contraband": "#e4ae39"}
+
+
+def _localization(pak, lang):
+    loc = {}
+    for name in (f"resource/csgo_{'english' if lang == 'en' else 'spanish'}.txt", "resource/csgo_english.txt"):
+        try:
+            raw = pak.get_file(name).read()
+        except Exception:
+            continue
+        text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8", "replace")
+        for k, v in re.findall(r'"([^"\n]+)"\s+"((?:[^"\\\n]|\\.)*)"', text):
+            loc.setdefault(k.lower(), v)
+    return loc
+
+
+def extras_catalog(lang="es"):
+    """Pegatinas y llaveros del juego: [{id, name, mat|model, color}]."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    f = CACHE / f"extras{EXTRAS_VERSION}-{lang}.json"
+    stamp = _vpk_stamp()
+    if f.exists():
+        try:
+            c = json.loads(f.read_text(encoding="utf-8"))
+            if c.get("stamp") == stamp:
+                return c
+        except ValueError:
+            pass
+    import vpk
+    pak = vpk.open(str(_vpk_path()))
+    ig = _kv1(pak.get_file("scripts/items/items_game.txt").read().decode("utf-8", "replace"))["items_game"]
+    loc = _localization(pak, lang)
+    have = {n[len("panorama/images/econ/stickers/"):-len("_png.vtex_c")] for n in pak
+            if n.startswith("panorama/images/econ/stickers/") and n.endswith("_png.vtex_c")}
+    stickers = []
+    for idx, k in (ig.get("sticker_kits") or {}).items():
+        if not isinstance(k, dict) or not k.get("sticker_material") or k["sticker_material"] not in have:
+            continue
+        key = (k.get("item_name") or "").lstrip("#").lower()
+        name = loc.get(key)
+        if not name:   # variantes sin nombre propio en el juego: el de la pegatina base + la variante
+            m = re.match(r"(.+)_(gold|holo|foil|glitter|lenticular|paper|embroidered)$", key)
+            if m and loc.get(m.group(1)):
+                es_ = lang != "en"
+                var = {"gold": "Oro" if es_ else "Gold", "holo": "Holo", "foil": "Foil", "glitter": "Brillo" if es_ else "Glitter",
+                       "lenticular": "Lenticular", "paper": "Papel" if es_ else "Paper", "embroidered": "Bordada" if es_ else "Embroidered"}[m.group(2)]
+                name = f"{loc[m.group(1)]} ({var})"
+        name = name or k.get("name")
+        stickers.append({"id": int(idx), "name": name, "mat": k["sticker_material"],
+                         "color": _RAR_COL.get(k.get("item_rarity") or "", "#b0c3d9")})
+    stickers.sort(key=lambda s: -s["id"])           # las más nuevas primero
+    keychains = []
+    for idx, k in (ig.get("keychain_definitions") or {}).items():
+        if not isinstance(k, dict) or not k.get("pedestal_display_model"):
+            continue
+        name = loc.get((k.get("loc_name") or "").lstrip("#").lower()) or k.get("name")
+        keychains.append({"id": int(idx), "name": name, "model": k["pedestal_display_model"],
+                          "img": k.get("image_inventory") or "", "color": _RAR_COL.get(k.get("item_rarity") or "", "#b0c3d9")})
+    keychains.sort(key=lambda s: -s["id"])
+    c = {"stamp": stamp, "stickers": stickers, "keychains": keychains}
+    f.write_text(json.dumps(c, ensure_ascii=False), encoding="utf-8")
+    for old in CACHE.glob(f"extras*-{lang}.json"):   # versiones anteriores del catálogo
+        if old != f:
+            old.unlink(missing_ok=True)
+    return c
+
+
+def extras_images(kind, ids, lang="es"):
+    """Imágenes (PNG en la caché) de varias pegatinas o llaveros, sacadas en una sola llamada al CLI."""
+    cat = extras_catalog(lang)
+    items = {x["id"]: x for x in cat["stickers" if kind == "sticker" else "keychains"]}
+    want = {}
+    for i in ids[:80]:
+        it = items.get(int(i))
+        if not it:
+            continue
+        src = f"panorama/images/econ/stickers/{it['mat']}_png.vtex" if kind == "sticker" else f"panorama/images/{it['img']}_png.vtex"
+        want[int(i)] = src
+    dest = CACHE / "extras_img"
+    out, need = {}, []
+    for i, src in want.items():
+        p = dest / (src[:-len(".vtex")] + ".png")
+        if p.is_file():
+            out[i] = p.relative_to(CACHE).as_posix()
+        else:
+            need.append((i, src))
+    if need:
+        with _extras_lock:
+            got = _decode_textures([s for _, s in need], dest)
+        for i, src in need:
+            if src in got:
+                out[i] = got[src].relative_to(CACHE).as_posix()
+    return out
+
+
+def keychain_model(kid, lang="es"):
+    """glTF (con sus texturas) del modelo de un llavero; se extrae la primera vez."""
+    it = next((x for x in extras_catalog(lang)["keychains"] if x["id"] == int(kid)), None)
+    if not it:
+        raise ValueError("llavero desconocido")
+    d = CACHE / "llaveros" / _safe(str(it["id"]))
+    gl = [g for g in d.rglob("*.gltf") if not g.stem.endswith("_physics")] if d.exists() else []
+    if not gl:
+        with _extras_lock:
+            _cli(["-i", str(_vpk_path()), "-f", it["model"] + "_c", "-o", str(d),
+                  "--gltf_export_format", "gltf", "--gltf_export_materials", "-q"], timeout=300)
+        gl = [g for g in d.rglob("*.gltf") if not g.stem.endswith("_physics")]
+    if not gl:
+        raise RuntimeError("No se pudo extraer el llavero")
+    return gl[0].relative_to(CACHE).as_posix()
