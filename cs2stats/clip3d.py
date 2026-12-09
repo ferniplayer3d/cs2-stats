@@ -188,8 +188,8 @@ AUDIO = "CS2 (sonido)"
 
 def fit_capture(obs, cover=False):
     """Ajusta la captura de CS2 a todo el lienzo actual de OBS (tras cambiar su resolución).
-    cover: la llena entera aunque sobre por los lados (vertical: si la ventana de CS2 no salió en vertical,
-    se graba el centro en vez de dejar bandas negras)."""
+    cover: la llena entera aunque sobre por los lados (vertical: CS2 sigue en 16:9 y se graba el centro,
+    un recorte 9:16 para redes sociales)."""
     item_id = obs.call("GetSceneItemId", {"sceneName": SCENE, "sourceName": CAPTURE})["sceneItemId"]
     v = obs.call("GetVideoSettings")
     obs.call("SetSceneItemTransform", {"sceneName": SCENE, "sceneItemId": item_id, "sceneItemTransform": {
@@ -197,19 +197,6 @@ def fit_capture(obs, cover=False):
         "boundsType": "OBS_BOUNDS_SCALE_OUTER" if cover else "OBS_BOUNDS_SCALE_INNER",
         "boundsAlignment": 0, "boundsWidth": v["baseWidth"], "boundsHeight": v["baseHeight"]}})
 
-
-def portrait_window(out_h):
-    """Tamaño de la ventana de CS2 para grabar en vertical (9:16): lo más alta que quepa en el escritorio
-    (Windows no deja una ventana más alta que el monitor). Con la ventana en vertical, CS2 coloca su
-    interfaz (bajas, vida, munición) dentro de la imagen en vez de quedar cortada por los lados."""
-    import ctypes
-    from ctypes import wintypes
-    r = wintypes.RECT()
-    wa = 1040
-    if ctypes.windll.user32.SystemParametersInfoW(48, 0, ctypes.byref(r), 0):   # SPI_GETWORKAREA
-        wa = r.bottom - r.top
-    h = min(out_h, wa - 60) // 2 * 2       # menos la barra de título
-    return (round(h * 9 / 16 / 2) * 2, h)
 
 
 def ensure_scene(obs):
@@ -845,9 +832,9 @@ def _run(items, opts):
     obs_state = None   # ajustes de OBS cambiados para grabar
     size = RESOLUTIONS.get(str(opts.get("q")), RESOLUTIONS["1080"])
     vertical = opts.get("fmt") == "9:16"
-    if vertical:   # el vídeo, de pie (1080×1920…); la ventana de CS2, en vertical hasta donde quepa
+    window = size   # CS2 siempre en 16:9 (1920×1080…), como se juega
+    if vertical:    # el vídeo, de pie (1080×1920…): OBS recorta el centro de la imagen de CS2
         size = (size[1], size[0])
-    window = portrait_window(size[1]) if vertical else size
     fps = 30 if str(opts.get("fps")) == "30" else 60
     t_start = time.time()
     try:

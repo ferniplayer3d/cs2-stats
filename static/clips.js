@@ -1016,7 +1016,7 @@ function renderClips3D() {
         ${[["2160", "4K"], ["1080", "1080p"], ["720", "720p"]].map(([v, l]) => `<button data-v="${v}"${clipOpts.q === v ? ' class="on"' : ""}>${l}</button>`).join("")}</div></label>
       <label class="clip-o"><span>Fotogramas</span><div class="seg" id="c3Fps">
         ${[["60", "60 fps"], ["30", "30 fps"]].map(([v, l]) => `<button data-v="${v}"${c3Opts.fps === v ? ' class="on"' : ""}>${l}</button>`).join("")}</div></label>
-      ${clipOpts.fmt === "9:16" ? `<p class="muted" style="margin:0;font-size:.85em">En vertical, CS2 se abre con la ventana de pie (tan alta como quepa en tu monitor) para que la interfaz del juego quede dentro del vídeo; OBS la lleva a ${({ 2160: "2160×3840", 1080: "1080×1920", 720: "720×1280" })[clipOpts.q] || "1080×1920"}.</p>` : ""}
+      ${clipOpts.fmt === "9:16" ? `<p class="muted" style="margin:0;font-size:.85em">En vertical, CS2 se graba igual que en horizontal (16:9) y OBS recorta la franja central 9:16, el formato de TikTok, Reels y Shorts: lo de los lados (radar, killfeed, munición) queda fuera. El vídeo sale a ${({ 2160: "2160×3840", 1080: "1080×1920", 720: "720×1280" })[clipOpts.q] || "1080×1920"}.</p>` : ""}
       ${clipOpts.q === "2160" ? `<p class="muted" style="margin:0;font-size:.85em">Windows no deja abrir la ventana de CS2 más grande que tu monitor: en 4K, CS2 se ve a la resolución del monitor y OBS la amplía a 4K.</p>` : ""}
     </div>
     ${items.length ? `
