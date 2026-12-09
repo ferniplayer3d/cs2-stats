@@ -109,7 +109,7 @@ def visor3d_catalog():
 def visor3d_prepare():
     from cs2stats import visor3d
     b = request.get_json(silent=True) or {}
-    j = visor3d.prepare(str(b.get("weapon") or ""), str(b.get("kit") or ""))
+    j = visor3d.prepare(str(b.get("weapon") or ""), str(b.get("kit") or ""), prefetch=bool(b.get("prefetch")))
     return jsonify({k: v for k, v in j.items() if k in ("state", "step", "error", "manifest")})
 
 

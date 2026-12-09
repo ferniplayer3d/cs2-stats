@@ -46,6 +46,7 @@ RARITY = {"common": "#b0c3d9", "uncommon": "#5e98d9", "rare": "#4b69ff", "mythic
 
 _lock = threading.Lock()
 _jobs = {}            # clave -> {"state": "running|done|error", "step", "error", "t"}
+_tex_lock = threading.Lock()
 _dl = {"state": None, "pct": 0, "error": None}
 
 
@@ -179,6 +180,65 @@ def _cli(args, timeout=600):
     return p.stdout
 
 
+# Lo que se lee del VPK (materiales, .vcompmat, shaders) no cambia hasta que se actualiza CS2: cada llamada al
+# CLI se guarda en disco y en memoria con la fecha del VPK. Cada llamada cuesta ~0,5 s solo en arrancar el CLI y
+# leer el índice del VPK, y el material del arma, sus entradas y los .vcompmat comunes son los mismos en todas
+# sus skins. Si dos hilos piden lo mismo a la vez, el segundo espera al primero en vez de repetir la llamada.
+_cli_mem = {}
+_cli_busy = {}
+_cli_lock = threading.Lock()
+
+
+def _cli_cached(args, timeout=600):
+    key = hashlib.sha1("\0".join([*args, _vpk_stamp(), str(VERSION)]).encode()).hexdigest()
+    with _cli_lock:
+        if key in _cli_mem:
+            return _cli_mem[key]
+        ev = _cli_busy.get(key)
+        owner = ev is None
+        if owner:
+            ev = _cli_busy[key] = threading.Event()
+    if not owner:
+        ev.wait(timeout)
+        with _cli_lock:
+            if key in _cli_mem:
+                return _cli_mem[key]
+        return _cli_cached(args, timeout)      # el otro falló: se intenta aquí (y se ve su error)
+    try:
+        f = CACHE / "cli" / f"{key}.txt"
+        try:
+            txt = f.read_text(encoding="utf-8")
+        except OSError:
+            txt = _cli(args, timeout)
+            f.parent.mkdir(parents=True, exist_ok=True)
+            tmp = f.with_suffix(f".{threading.get_ident()}.tmp")
+            tmp.write_text(txt, encoding="utf-8")
+            tmp.replace(f)
+        with _cli_lock:
+            _cli_mem[key] = txt
+            while len(_cli_mem) > 96:
+                _cli_mem.pop(next(iter(_cli_mem)))
+        return txt
+    finally:
+        with _cli_lock:
+            _cli_busy.pop(key, None)
+        ev.set()
+
+
+# Llamadas que se adelantan en paralelo (sus resultados quedan en la caché de arriba)
+from concurrent.futures import ThreadPoolExecutor   # noqa: E402
+_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="visor3d-cli")
+
+
+def _warm(fn, *a):
+    def run():
+        try:
+            fn(*a)
+        except Exception:       # solo era adelantar trabajo: el paso de verdad dará el error si lo hay
+            pass
+    return _pool.submit(run)
+
+
 def _vpk_stamp():
     v = _vpk_path()
     try:
@@ -282,7 +342,7 @@ def _kv3(text):
 
 def _data_block(path):
     """Bloque DATA (KV3) de un recurso compilado del VPK."""
-    out = _cli(["-i", str(_vpk_path()), "-f", path, "-b", "DATA"])
+    out = _cli_cached(["-i", str(_vpk_path()), "-f", path, "-b", "DATA"])
     return _kv3(out[out.find("<!-- kv3"):] if "<!-- kv3" in out else out)
 
 
@@ -727,7 +787,7 @@ def _vcompmat_vars(path):
     """Variables sueltas (con sus rangos) de un .vcompmat y sus includes, en orden de aparición."""
     out = {}
     try:
-        txt = _cli(["-i", str(_vpk_path()), "-f", path + "_c", "-o", "-", "-d"])
+        txt = _cli_cached(["-i", str(_vpk_path()), "-f", path + "_c", "-o", "-", "-d"])
     except RuntimeError:
         return out, []
     doc = _kv3(txt[txt.find("<!-- kv3"):])
@@ -749,6 +809,8 @@ def _vcompmat_vars(path):
             for x in o:
                 walk(x)
     walk(doc)
+    for inc in incs:                  # los includes, a la vez
+        _warm(_vcompmat_vars, inc)
     for inc in incs:
         sub, sub_rolls = _vcompmat_vars(inc)
         for k, v in sub.items():
@@ -816,38 +878,87 @@ def _mat_names(lite):
         return []
 
 
-def prepare(weapon, kit):
-    """Lanza (o devuelve) la preparación de un arma+skin. Devuelve el estado o el manifiesto ya hecho."""
+def _ready(weapon, kit):
+    """El manifiesto ya preparado (y al día) de un arma+skin, o None."""
+    man = CACHE / "skins" / _safe(weapon) / _safe(kit) / "manifest.json"
+    if not man.exists():
+        return None
+    try:
+        m = json.loads(man.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+    if m.get("v") != VERSION or m.get("stamp") != _vpk_stamp():
+        return None
+    if "mats" not in m:        # preparadas antes: se añaden los nombres sin rehacer nada
+        m["mats"] = _mat_names(CACHE / m["model"])
+        man.write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
+    return m
+
+
+def _claim(weapon, kit):
+    """Registra la preparación (o devuelve la que ya está en marcha). → (job, nuevo)"""
     key = f"{weapon}|{kit}"
-    out_dir = CACHE / "skins" / _safe(weapon) / _safe(kit)
-    man = out_dir / "manifest.json"
-    if man.exists():
-        try:
-            m = json.loads(man.read_text(encoding="utf-8"))
-            if m.get("v") == VERSION and m.get("stamp") == _vpk_stamp():
-                if "mats" not in m:        # preparadas antes: se añaden los nombres sin rehacer nada
-                    m["mats"] = _mat_names(CACHE / m["model"])
-                    man.write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
-                return {"state": "done", "manifest": m}
-        except ValueError:
-            pass
     with _lock:
         j = _jobs.get(key)
         if j and j["state"] == "running":
-            return j
+            return j, False
         j = {"state": "running", "step": "Empezando…", "t": time.time(), "error": None}
         _jobs[key] = j
+        return j, True
 
-    def run():
-        try:
-            m = _build(weapon, kit, out_dir, j)
-            j.update(state="done", step="Listo", manifest=m)
-        except Exception as e:      # se enseña en el visor
-            import traceback
-            traceback.print_exc()
-            j.update(state="error", error=str(e))
-    threading.Thread(target=run, name="visor3d-prep", daemon=True).start()
+
+def _run(weapon, kit, j):
+    try:
+        m = _build(weapon, kit, CACHE / "skins" / _safe(weapon) / _safe(kit), j)
+        j.update(state="done", step="Listo", manifest=m)
+    except Exception as e:      # se enseña en el visor
+        import traceback
+        traceback.print_exc()
+        j.update(state="error", error=str(e))
+
+
+def prepare(weapon, kit, prefetch=False):
+    """Lanza (o devuelve) la preparación de un arma+skin. Devuelve el estado o el manifiesto ya hecho.
+    Con prefetch, la deja en una cola de baja prioridad (al pasar el ratón por una skin, tu inventario…):
+    una cada vez, las últimas pedidas primero; si luego la eliges, ya está hecha o en marcha."""
+    m = _ready(weapon, kit)
+    if m:
+        return {"state": "done", "manifest": m}
+    if prefetch:
+        with _lock:
+            if f"{weapon}|{kit}" in _jobs and _jobs[f"{weapon}|{kit}"]["state"] == "running":
+                return {"state": "running"}
+            if (weapon, kit) in _queue:
+                _queue.remove((weapon, kit))
+            _queue.append((weapon, kit))
+            while len(_queue) > 40:
+                _queue.pop(0)
+            global _qthread
+            if not (_qthread and _qthread.is_alive()):
+                _qthread = threading.Thread(target=_queue_worker, name="visor3d-cola", daemon=True)
+                _qthread.start()
+        return {"state": "queued"}
+    j, new = _claim(weapon, kit)
+    if new:
+        threading.Thread(target=_run, args=(weapon, kit, j), name="visor3d-prep", daemon=True).start()
     return j
+
+
+_queue = []
+_qthread = None
+
+
+def _queue_worker():
+    while True:
+        with _lock:
+            if not _queue:
+                return
+            weapon, kit = _queue.pop()
+        if not cli_path() or _ready(weapon, kit):
+            continue
+        j, new = _claim(weapon, kit)
+        if new:
+            _run(weapon, kit, j)
 
 
 def _decode_textures(paths, dest):
@@ -856,15 +967,32 @@ def _decode_textures(paths, dest):
     if not paths:
         return {}
     dest.mkdir(parents=True, exist_ok=True)
-    _cli(["-i", str(_vpk_path()), "-f", ",".join(p + "_c" for p in paths), "-o", str(dest), "-d", "-q"])
-    out = {}
-    for p in paths:
-        base = dest / Path(p).with_suffix("")
-        for ext in (".png", ".exr"):
-            f = Path(str(base) + ext)
-            if f.exists():
-                out[p] = f
-                break
+
+    def found():
+        out = {}
+        for p in paths:
+            base = dest / Path(p).with_suffix("")
+            for ext in (".png", ".exr"):
+                f = Path(str(base) + ext)
+                try:
+                    if f.stat().st_mtime >= vpk_t:     # sacada después de la última actualización de CS2
+                        out[p] = f
+                        break
+                except OSError:
+                    pass
+        return out
+    try:
+        vpk_t = _vpk_path().stat().st_mtime
+    except (OSError, AttributeError):
+        vpk_t = float("inf")
+    # Las texturas comunes (suciedad, desgaste, color y normal del arma…) son las mismas en todas las skins: solo
+    # se sacan las que falten. El candado evita que dos preparaciones escriban el mismo archivo a la vez.
+    with _tex_lock:
+        out = found()
+        missing = [p for p in paths if p not in out]
+        if missing:
+            _cli(["-i", str(_vpk_path()), "-f", ",".join(p + "_c" for p in missing), "-o", str(dest), "-d", "-q"])
+            out = found()
     return out
 
 
@@ -901,6 +1029,10 @@ GLOVE_PASSES = [
 ]
 
 
+def _shader_args(paint_vmat, combo):
+    return ["-i", str(_vpk_path()), "-f", paint_vmat + "_c", "--shader_combo", combo, "-q"]
+
+
 def _build(weapon, kit, out_dir, j):
     if not cli_path():
         raise RuntimeError("Falta Source 2 Viewer CLI")
@@ -909,6 +1041,15 @@ def _build(weapon, kit, out_dir, j):
     k = cat["kits"].get(kit)
     if not w or not k:
         raise RuntimeError("Arma o skin desconocida")
+    glove = bool(w.get("glove"))
+    comp_path = k.get("comp") or (f"gloves/paints/{kit}.vcompmat" if glove else f"weapons/paints/legacy/{kit}.vcompmat")
+    # Mientras se extrae el modelo, se adelanta lo de la skin: su .vcompmat y, en su ruta habitual, su material
+    # de pintura y el shader (si la skin dice otra ruta, se lee luego esa)
+    guess = f"gloves/paints/{kit}.vmat" if glove else f"materials/models/weapons/customization/paints/vmats/{kit}.vmat"
+    _warm(_vcompmat_vars, comp_path)
+    _warm(_mat_params, guess)
+    if not glove:
+        _warm(_cli_cached, _shader_args(guess, ""))
     wdir = CACHE / "armas" / _safe(weapon)
     gltf = _model(w["model"].replace(".vmdl", ".vmdl"), wdir, j)
     g = json.loads(gltf.read_text(encoding="utf-8"))
@@ -918,7 +1059,6 @@ def _build(weapon, kit, out_dir, j):
     has_variants = any(n.endswith(("_legacy", ".body_legacy")) for n in meshes) and \
         any(n.endswith(("_hd", ".body_hd")) for n in meshes)
     show = [n for n in meshes if not has_variants or not re.search(r"(legacy|hd)$", n) or n.endswith(want)]
-    glove = bool(w.get("glove"))
     if glove and any(n.endswith("viewmodel") for n in meshes):     # guantes: los de primera persona
         show = [n for n in meshes if n.endswith("viewmodel")]
     # Material del arma que pinta la skin (el que tiene composite_inputs) en las mallas que se ven
@@ -933,6 +1073,9 @@ def _build(weapon, kit, out_dir, j):
                 if p.get("material") is not None:
                     used.add(p["material"])
     j["step"] = "Leyendo los materiales…"
+    for mi in sorted(used):           # todos a la vez
+        if targets.get(mi) and "sticker_gaps" not in targets[mi]:
+            _warm(_mat_params, targets[mi])
     target_mat, target_params, comp_params, tmats = None, None, None, []
     empty = {"int": {}, "float": {}, "vector": {}, "texture": {}, "string": {}}
     for mi in sorted(used):
@@ -952,7 +1095,6 @@ def _build(weapon, kit, out_dir, j):
     if target_mat is None:
         raise RuntimeError("Este modelo no tiene entradas para skins")
     # La skin: su .vcompmat (variables y rangos del seed) y el material de pintura
-    comp_path = k.get("comp") or (f"gloves/paints/{kit}.vcompmat" if glove else f"weapons/paints/legacy/{kit}.vcompmat")
     j["step"] = "Leyendo la skin…"
     loose, rolls = _vcompmat_vars(comp_path)
     conts = loose.get("__containers__", [])
@@ -989,7 +1131,7 @@ def _build(weapon, kit, out_dir, j):
         params[kind].update(comp_params[kind])
     # Shader: el que elige el propio material de pintura (con sus combos)
     j["step"] = "Descompilando el shader de CS2…"
-    sh = _cli(["-i", str(_vpk_path()), "-f", paint_vmat + "_c", "--shader_combo", combo, "-q"])
+    sh = _cli_cached(_shader_args(paint_vmat, combo))
     cut = sh.find("// PixelShader program")
     ps_src = sh[cut:] if cut >= 0 else sh
     ps = translate_ps(ps_src)

@@ -828,8 +828,17 @@ function listSkins(pick) {
   $("#v3List").innerHTML = items.map(s => `<button class="v3-skin${s.kit === st.kit ? " on" : ""}" data-kit="${s.kit}" style="--rc:${s.color || "#888"}">${esc(s.name)}${s.variant ? ` <small>${esc(s.variant)}</small>` : ""}</button>`).join("") ||
     `<div class="empty">${t("Ninguna skin", "No skins")}</div>`;
   $("#v3List").onclick = e => { const b = e.target.closest("[data-kit]"); if (b) choose(b.dataset.kit); };
+  // Al dejar el ratón un momento sobre una skin, el servidor la va preparando (cola de baja prioridad)
+  $("#v3List").onpointerover = e => {
+    const b = e.target.closest("[data-kit]");
+    clearTimeout(hoverT);
+    if (b && b.dataset.kit !== st.kit) { const w = st.weapon, k = b.dataset.kit; hoverT = setTimeout(() => prefetch(w, k), 250); }
+  };
   if (pick) choose(w.skins.some(s => s.kit === st.kit) ? st.kit : (w.skins.find(s => /asiimov|redline|case|oiled/i.test(s.kit)) || w.skins[0]).kit);
 }
+
+let hoverT = 0;
+const prefetch = (weapon, kit) => post("/api/visor3d/preparar", { weapon, kit, prefetch: true }).catch(() => {});
 
 async function choose(kit) {
   st.kit = kit; save();
@@ -1201,6 +1210,8 @@ async function invOpen() {
     const r = await fetch("/api/visor3d/inventario" + (EN ? "?lang=en" : "")).then(r => r.json()).catch(e => ({ ok: false, error: String(e) }));
     if (!r.ok) { box.innerHTML = `<div class="muted">${esc(r.error || t("No se pudo leer el inventario", "Could not read the inventory"))}</div>`; return; }
     invData = r.items;
+    // Las skins de tu inventario se van preparando por detrás (la cola atiende antes lo último pedido)
+    for (const x of [...invData].reverse()) if (x.kit) prefetch(x.weapon, x.kit);
   }
   box.innerHTML = `<input id="v3InvQ" type="search" placeholder="${t("Buscar en tu inventario…", "Search your inventory…")}" autocomplete="off"><div class="v3-inv" id="v3InvL"></div>`;
   const draw = () => {
