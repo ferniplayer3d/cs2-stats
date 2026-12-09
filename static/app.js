@@ -1227,14 +1227,14 @@ async function openSettings() {
       </div>${E}
       ${P("obs")}
       <div class="item" id="obsPage"><b>Tus datos en directo, encima del juego</b>
-        <p class="aim-note" style="margin-top:2px">Una página con fondo transparente que se actualiza cada segundo: marcador y ronda, K/D/A, ADR, vida y dinero, Premier, FACEIT, tu nivel y cómo vas hoy. Se ve en OBS, no en tu pantalla ni dentro del juego.</p>
+        <p class="aim-note" style="margin-top:2px">Una página con fondo transparente que se actualiza cada segundo: marcador y ronda, K/D/A, ADR, vida y dinero, tu K/D, aim, rating y ADR de siempre, Premier, FACEIT, tu nivel y cómo vas hoy. El aim es de 0 a 100: la media de tus notas de Puntería, Mira, Rapidez y Cabeza en «Tu nivel» (qué parte de los jugadores de tus demos lo hace peor). Se ve en OBS, no en tu pantalla ni dentro del juego.</p>
         <div class="obs-opts">
           <label>Estilo <select id="obsStyle"><option value="barra">Barra (una línea)</option><option value="tarjeta">Tarjeta (en bloque)</option></select></label>
           <label>Tamaño <select id="obsScale"><option value="0.8">Pequeño</option><option value="1" selected>Normal</option><option value="1.3">Grande</option><option value="1.6">Muy grande</option></select></label>
           <label>Idioma <select id="obsLang"><option value="">Español</option><option value="en">English</option></select></label>
         </div>
         <div class="obs-opts obs-checks">
-          ${[["premier", "Premier"], ["faceit", "FACEIT"], ["nivel", "Nivel de la app"], ["hoy", "Partidas de hoy"], ["vida", "Vida y dinero"]].map(([k, l]) => `<label class="switch"><input type="checkbox" data-obs="${k}" checked> ${l}</label>`).join("")}
+          ${[["kd", "K/D"], ["aim", "Aim (0–100)"], ["rating", "Rating"], ["adr", "ADR"], ["premier", "Premier"], ["faceit", "FACEIT"], ["nivel", "Nivel de la app"], ["hoy", "Partidas de hoy"], ["vida", "Vida y dinero"]].map(([k, l]) => `<label class="switch"><input type="checkbox" data-obs="${k}" checked> ${l}</label>`).join("")}
           <label class="switch"><input type="checkbox" id="obsAway"> Ocultarla cuando no estés en partida</label>
         </div>
         <div class="obs-url"><code id="obsUrl"></code><button class="btn sm" id="obsCopy">Copiar enlace</button></div>

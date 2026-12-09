@@ -28,6 +28,7 @@
   .lv { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid currentColor; font-size: 13px; font-weight: 900; margin-right: 6px; }
   .f1 { color: #eee; } .f2 { color: #1ce400; } .f4 { color: #ffc800; } .f8 { color: #ff6309; } .f10 { color: #fe1f00; }
   .pr { font-style: italic; }
+  .l small { font-size: 9px; margin-left: 3px; opacity: .8; }
   .hp { display: flex; gap: 10px; font-size: 18px; font-weight: 800; }
 </style>
 </head>
@@ -61,6 +62,13 @@
       if (!hide.has("vida") && d.state && d.state.health != null)
         cells.push(cell(T("Vida · Dinero", "HP · Money"), `<span class="${d.state.health > 0 ? "" : "down"}">${d.state.health}</span><small>$${n(d.state.money)}</small>`));
     }
+    // Tus números de siempre (no los de esta partida): K/D, aim, rating y ADR
+    const cr = d.career || {};
+    const avg = T("media", "avg");
+    if (!hide.has("kd") && cr.kd != null) cells.push(cell(`K/D <small>${avg}</small>`, `<span class="${cr.kd >= 1 ? "up" : "down"}">${cr.kd.toFixed(2)}</span>`));
+    if (!hide.has("aim") && cr.aim != null) cells.push(cell("Aim", `${cr.aim}<small>/100</small>`));
+    if (!hide.has("rating") && cr.rating != null) cells.push(cell(`Rating <small>${avg}</small>`, `<span class="${cr.rating >= 1 ? "up" : "down"}">${cr.rating.toFixed(2)}</span>`));
+    if (!hide.has("adr") && cr.adr != null) cells.push(cell(`ADR <small>${avg}</small>`, cr.adr.toFixed(1)));
     if (!hide.has("premier") && d.premier) cells.push(cell("Premier", `<span class="pr" style="color:${tier(d.premier)}">${n(d.premier)}</span>`));
     if (!hide.has("faceit") && d.faceit) cells.push(cell("FACEIT", `<span class="lv ${fc(d.faceit.level)}">${d.faceit.level}</span>${d.faceit.elo ? n(d.faceit.elo) + "<small>ELO</small>" : ""}`));
     if (!hide.has("nivel") && d.xp) cells.push(cell(T("Nivel", "Level"), `${d.xp.level}${d.xp.prestige ? `<small>★${d.xp.prestige}</small>` : ""}`));

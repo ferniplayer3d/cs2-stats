@@ -8,6 +8,7 @@ from werkzeug.utils import secure_filename
 
 import json
 import os
+import time
 from datetime import datetime
 
 from cs2stats import config, csstats_import, db, faceit, gsi, importer, logros, remote, xp
@@ -1529,6 +1530,29 @@ def overlay_page():
     return send_from_directory(Path(app.root_path) / "static", "overlay.html", max_age=0)
 
 
+_overlay_aim = {"t": 0, "v": None}
+AIM_AXES = ("first_acc", "xhair", "ttk", "hs_hits")   # Puntería, Mira, Rapidez y Cabeza del hexágono de «Tu nivel»
+
+
+def _overlay_career():
+    """Tus números de siempre (los mismos del resumen de Estadísticas) y la nota de aim (0–100)."""
+    k = _kpis(_agg("status='finished'", []))
+    out = {"kd": k["kd"], "rating": k["rating"], "adr": k["adr"], "aim": None}
+    # Aim: media de tus percentiles de puntería frente a los demás jugadores de tus demos.
+    # Es un cálculo grande (lee todas las demos): se guarda 10 minutos
+    if time.time() - _overlay_aim["t"] > 600:
+        _overlay_aim["t"] = time.time()
+        try:
+            from cs2stats import nivel
+            hx = {h["key"]: h["me"] for h in nivel.level()["hexagon"]}
+            vals = [hx[a] for a in AIM_AXES if hx.get(a) is not None]
+            _overlay_aim["v"] = round(sum(vals) / len(vals)) if vals else None
+        except Exception:
+            _overlay_aim["v"] = None
+    out["aim"] = _overlay_aim["v"]
+    return out
+
+
 @app.get("/api/overlay")
 def overlay_data():
     """Lo justo para la vista de OBS: partida en vivo, tus números, Premier, FACEIT, nivel y la sesión de hoy."""
@@ -1546,6 +1570,10 @@ def overlay_data():
         out["state"] = {k: st.get(k) for k in ("health", "armor", "money", "round_kills")}
     pr = db.q1("SELECT premier_new FROM matches WHERE premier_new IS NOT NULL ORDER BY played_at DESC LIMIT 1")
     out["premier"] = pr["premier_new"] if pr else None
+    try:
+        out["career"] = _overlay_career()
+    except Exception:
+        out["career"] = None
     fp = faceit.cached_profile()
     out["faceit"] = {"level": fp.get("level"), "elo": fp.get("elo")} if fp and not fp.get("missing") and fp.get("level") else None
     try:
