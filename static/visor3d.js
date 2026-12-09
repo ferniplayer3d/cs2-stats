@@ -352,7 +352,26 @@ function initScene(canvas) {
   camera.position.set(0, 4, 60);
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
+  // Ratón: izquierdo gira, central (y derecho) mueve en 3D, la rueda acerca hacia donde apunta el cursor.
+  // Al mover, el punto de giro se va con la vista: luego se gira sobre lo que estás mirando.
+  controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
+  controls.screenSpacePanning = true;
+  controls.zoomToCursor = true;
+  controls.zoomSpeed = 1.2;
   controls.addEventListener("start", () => { autoRot = false; syncAuto(); });
+  canvas.addEventListener("mousedown", e => { if (e.button === 1) e.preventDefault(); });   // sin el autodesplazamiento de Windows
+  // Doble clic sobre la skin: ese punto pasa a ser el centro de giro (para mirar de cerca una parte)
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  canvas.addEventListener("dblclick", e => {
+    const r = canvas.getBoundingClientRect();
+    ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const hit = ray.intersectObjects(S.group.children, true).find(h => h.object.visible);
+    if (!hit) return;
+    autoRot = false; syncAuto();
+    const move = hit.point.clone().sub(controls.target);
+    controls.target.add(move); camera.position.add(move);
+  });
   const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(20, 30, 25); scene.add(key);
   const rim = new THREE.DirectionalLight(0xc9a8ff, .7); rim.position.set(-25, 10, -20); scene.add(rim);
   const group = new THREE.Group(); scene.add(group);
@@ -412,7 +431,8 @@ function frameModel(obj) {
   // De lado: la cámara mira perpendicular al eje largo del arma
   if (size.x >= size.z) S.camera.position.set(d * .08, d * .1, d);
   else S.camera.position.set(d, d * .1, -d * .08);
-  S.camera.near = d / 100; S.camera.far = d * 10; S.camera.updateProjectionMatrix();
+  S.camera.near = d / 1000; S.camera.far = d * 10; S.camera.updateProjectionMatrix();   // cerca: para acercarse mucho a una parte
+  S.controls.minDistance = d / 60; S.controls.maxDistance = d * 4;
   S.controls.target.set(0, 0, 0); S.controls.update();
 }
 
@@ -716,7 +736,8 @@ function render() {
       <label class="v3-check"><input type="checkbox" id="v3Bg"> ${t("Ver el cielo de fondo", "Show the sky as background")}</label>
       <label class="v3-l v3-res">${t("Calidad de la textura", "Texture quality")}<select id="v3Res"><option value="1024">1024</option><option value="2048">2048</option><option value="4096">4096</option></select></label>
     </aside>
-    <section class="card v3-stage"><canvas id="v3C"></canvas><div class="v3-msg" id="v3Msg"></div><div class="v3-name" id="v3Name"></div></section>
+    <section class="card v3-stage"><canvas id="v3C"></canvas><div class="v3-msg" id="v3Msg"></div><div class="v3-name" id="v3Name"></div>
+      <div class="v3-help">${t("Izquierdo: girar · Central: mover · Rueda: acercar · Doble clic: girar sobre ese punto", "Left: rotate · Middle: move · Wheel: zoom · Double-click: orbit that point")}</div></section>
   </div>
   <p class="aim-note">${t("Modelo, texturas y shader salen de tu propia instalación de CS2 (solo se leen) y se guardan en este PC. La skin se pinta con el shader original de CS2 («csgo_customweapon» y, en los guantes, «csgo_customglove»), descompilado y traducido a WebGL; el patrón se reparte con el seed igual que en el juego. La luz y el fondo no son los del inventario del juego.",
     "Model, textures and shader come from your own CS2 install (read only) and are stored on this PC. The skin is painted with CS2's original shader (“csgo_customweapon”, and “csgo_customglove” for gloves), decompiled and translated to WebGL; the pattern is placed with the seed just like the game. Lighting and background are not the in-game inventory ones.")}</p>`;
