@@ -998,77 +998,139 @@ function stickerMat(it, fx) {
   const holo = ok && fx.holo && fx.mask && fx.spectrum, glit = ok && fx.glitter && !!fx.mask, metal = ok && fx.metal;
   const m = new THREE.MeshStandardMaterial({
     map: stickerTex(ok ? fx.color : it.img), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-    metalness: metal ? 1 : holo ? .25 : 0, roughness: metal ? .2 : holo || glit ? .25 : (ok && fx.paper ? .55 : .42), envMapIntensity: 1.3 });
+    metalness: 0, roughness: ok && fx.paper ? .55 : .42, envMapIntensity: 1.3 });
   m.userData.wear = { value: it.wear || 0 };
   const mask = ok && fx.mask ? linTex(fx.mask) : white;
   const spec = holo ? stickerTex(fx.spectrum) : white;
   const nrm = ok && fx.normal ? linTex(fx.normal) : white;
+  const scr = ok && fx.scratches ? linTex(fx.scratches) : white;
+  // purpurina: la textura de normales de los destellos se repite por la pegatina; el juego la lee con y sin filtrar
+  let gn = white, gnp = white;
+  if (glit && fx.glitnrm) {
+    gn = linTex(fx.glitnrm); gn.wrapS = gn.wrapT = THREE.RepeatWrapping;
+    gnp = gn.clone(); gnp.magFilter = gnp.minFilter = THREE.NearestFilter; gnp.generateMipmaps = false; gnp.needsUpdate = true;
+  }
   if (holo) { spec.wrapS = THREE.RepeatWrapping; spec.wrapT = fx.clampv ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping; }
+  const tint = ok && fx.tint ? fx.tint : [1, 1, 1], wb = ok && fx.wbias ? fx.wbias : [1, 1];
   m.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, { uWear: m.userData.wear, tFxMask: { value: mask }, tSpec: { value: spec },
-      uHolo: { value: holo ? 1 : 0 }, uGlit: { value: glit ? 1 : 0 }, uMetal: { value: metal ? 1 : 0 }, tNrm: { value: nrm }, uNrm: { value: nrm === white ? 0 : 1 }, uBoost: { value: ok ? fx.boost || 1 : 1 } });
-    sh.fragmentShader = "uniform float uWear, uHolo, uGlit, uMetal, uBoost, uNrm;\nuniform sampler2D tFxMask, tSpec, tNrm;\nvec4 fxm;\n" +
-      "float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\n" +
-      sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+    Object.assign(sh.uniforms, { uWear: m.userData.wear, tFxMask: { value: mask }, tSpec: { value: spec }, tNrm: { value: nrm },
+      tScr: { value: scr }, tGlit: { value: gn }, tGlitP: { value: gnp },
+      uHolo: { value: holo ? 1 : 0 }, uGlit: { value: glit && gn !== white ? 1 : 0 }, uMetal: { value: metal ? 1 : 0 },
+      uNrm: { value: nrm === white ? 0 : 1 }, uBoost: { value: ok ? fx.boost || 1 : 1 },
+      uFoil: { value: ok && fx.foil ? 1 : 0 }, uSelf: { value: ok && fx.selfillum ? 1 : 0 }, uPBR: { value: ok && fx.pbr ? 1 : 0 },
+      uPaper: { value: ok && fx.paper ? 1 : 0 }, uKeepR: { value: ok && fx.keeprough ? 1 : 0 },
+      uCBoost: { value: ok ? fx.cboost || 1 : 1 }, uGScale: { value: ok ? fx.glitscale || 1 : 1 },
+      uScrW: { value: ok && fx.scrw != null ? fx.scrw : 1 }, uTint: { value: new THREE.Vector3(...tint) },
+      uWB: { value: new THREE.Vector2(wb[0], wb[1]) }, uFx: { value: ok ? 1 : 0 } });
+    sh.fragmentShader = `uniform float uWear, uHolo, uGlit, uMetal, uBoost, uNrm, uFoil, uSelf, uPBR, uPaper, uKeepR, uCBoost, uGScale, uScrW, uFx;
+uniform vec3 uTint; uniform vec2 uWB;
+uniform sampler2D tFxMask, tSpec, tNrm, tScr, tGlit, tGlitP;
+vec4 fxm, nrt; float rawA; vec3 gT, gB;
+const vec3 LW = vec3(.2125, .7154, .0721);
+// normal octaédrica (como la decodifica CS2)
+vec3 octN(vec2 e) { float a = e.x + e.y - 1.0039216, b = e.x - e.y; return normalize(vec3(a, b, 1.0 - abs(a) - abs(b))); }
+// «niveles de albedo» de CS2: lleva el color a un rango físico (mínimo L.x, máximo L.z, curva L.y); base = negro de referencia
+vec3 levels(vec3 c, vec3 L, float base, float boost) {
+  float lum = dot(clamp(c * boost, 0.0, 1.0), LW);
+  vec3 n = normalize(max(vec3(.0003), c)) * 1.06;
+  vec3 x = max(n * base * 1.732 / length(n) / dot(n, LW), n * mix(L.x, L.z, clamp(pow(max(c.r, max(c.g, c.b)) * boost, L.y), 0.0, 1.0)));
+  x = mix(x, min(vec3(L.z), x + lum), max(0.0, boost - 1.0) / 63.0);
+  return mix(vec3(base), x, pow(smoothstep(.0003, base, lum), .5));
+}
+// destellos de la purpurina para una normal de la textura (fórmula del shader del juego)
+vec3 sparkle(vec3 V, vec3 gn, vec3 N) {
+  vec3 s = sin(reflect(V, normalize(gT * gn.x + gB * gn.y + N * gn.z)) * 12.0);
+  vec3 h = max(vec3(0.0), s - vec3(.99)) * 100.0;
+  return vec3(pow(dot(clamp(-s, 0.0, 1.0), LW), 4.0)) + vec3(dot(clamp(vec3(.15) - s, 0.0, 1.0), LW) * .25) + (h + pow(h.yzx, vec3(4.0))) * 3.0;
+}
+` + sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
       fxm = texture2D(tFxMask, vMapUv);
+      rawA = diffuseColor.a;
       // el alfa de la textura es solo la silueta: el juego la usa como saturate(A · 12,75), así que media pegatina con
       // alfa 0,1–0,8 (las firmas nuevas) se ve entera
-      diffuseColor.a = clamp(diffuseColor.a * 12.75, 0.0, 1.0);
-      // desgaste: se «rasca» con un ruido suave (como al rascar la pegatina en el juego)
-      if (uWear > 0.0) { vec2 q = vMapUv * 9.0, i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f);
-        float nz = mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
-        vec2 q2 = vMapUv * 31.0, j = floor(q2), g = fract(q2); g = g * g * (3.0 - 2.0 * g);
-        nz = nz * .7 + .3 * mix(mix(h21(j), h21(j + vec2(1, 0)), g.x), mix(h21(j + vec2(0, 1)), h21(j + vec2(1, 1)), g.x), g.y);
-        if (nz < uWear * 1.05) discard; }`)
-      .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
-      // metal como en csgo_weapon_sticker: 1 en las metálicas; la purpurina pone algo de metal donde está (1 − A de la máscara)
-      metalnessFactor = uMetal;
-      if (uGlit > 0.0) metalnessFactor = max(metalnessFactor, (1.0 - fxm.a) * .5);`)
-      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
-      if (uNrm > 0.0) {   // relieve de la pegatina (g_tNormalRoughnessSticker0: normal octaédrica en RG, como la decodifica CS2)
-        vec4 nr = texture2D(tNrm, vMapUv);
-        float oa = nr.x + nr.y - 1.0039216, ob = nr.x - nr.y;
-        vec3 tn = normalize(vec3(oa, ob, 1.0 - abs(oa) - abs(ob)));
-        tn.y = -tn.y;
-        // ejes de la superficie a partir de las derivadas (las calcomanías no traen tangentes)
-        vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition);
+      diffuseColor.a = clamp(rawA * 12.75, 0.0, 1.0);
+      // ejes de la superficie (las calcomanías no traen tangentes): de las derivadas de la posición y de la UV
+      {
+        vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition), N0 = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
         vec2 st0 = dFdx(vMapUv), st1 = dFdy(vMapUv);
-        vec3 q1p = cross(q1, normal), q0p = cross(normal, q0);
-        vec3 T = q1p * st0.x + q0p * st1.x, Bt = q1p * st0.y + q0p * st1.y;
-        float det = max(dot(T, T), dot(Bt, Bt));
-        if (det > 0.0) normal = normalize(mat3(T * inversesqrt(det), Bt * inversesqrt(det), normal) * tn);
-        // rugosidad (B): el papel queda mate y el metal con brillo suave
-        roughnessFactor = uMetal > 0.0 ? .28 : clamp(.6 * nr.z * nr.z, .12, 1.0);
+        vec3 q1p = cross(q1, N0), q0p = cross(N0, q0);
+        gT = q1p * st0.x + q0p * st1.x; gB = q1p * st0.y + q0p * st1.y;
+        float det = max(dot(gT, gT), dot(gB, gB)), sc = det > 0.0 ? inversesqrt(det) : 0.0;
+        gT *= sc; gB *= sc;
+        // grosor: el juego repite la silueta un poco desplazada según la vista (al 70 %), y el borde parece tener canto
+        if (uFx > 0.0) {
+          vec3 V0 = normalize(vViewPosition);
+          vec2 off = vec2(dot(V0, normalize(gT)), dot(V0, normalize(gB))) * .01;
+          float a2 = clamp(texture2D(map, clamp(vMapUv - off, 0.0, 1.0)).a * 12.75, 0.0, 1.0) * .7;
+          diffuseColor.a = max(diffuseColor.a, a2);
+        }
+      }`)
+      .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
+      metalnessFactor = uMetal;`)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+      nrt = texture2D(tNrm, vMapUv);
+      if (uNrm > 0.0) {   // relieve de la pegatina (g_tNormalRoughnessSticker0: normal en RG, rugosidad en B)
+        vec3 tn = octN(nrt.xy); tn.y = -tn.y;
+        if (dot(gT, gT) > 0.0) normal = normalize(mat3(gT, gB, normal) * tn);
+        // rugosidad: el papel queda mate y el metal con brillo suave
+        roughnessFactor = uMetal > 0.0 ? .28 : clamp(.6 * nrt.z * nrt.z, .12, 1.0);
       }`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-      {
+      if (uFx > 0.0) {
         vec3 V = normalize(vViewPosition);
         float ang = dot(normal, V);
-        // Holográfica, como el shader de CS2 (csgo_weapon_sticker): R de la máscara = cuánto holo; el espectro se lee en
-        // (G + vista·normal + vista·luz, B): B elige la fila (las firmas usan la de abajo, pálida) y la vista recorre los colores.
-        // El color pasa por los niveles de albedo del holo (g_vHoloAlbedoLevels = 0,05 · 0,35 · 1,15) y sustituye al de la
-        // pegatina en la proporción de R; ahí deja de ser metal.
+        vec3 C = diffuseColor.rgb;
+        // cuánto metal: 1 en las metálicas; la purpurina pone la mitad donde está (1 − A de la máscara);
+        // las reflectantes («foil») usan esa misma zona como metal
+        float g = 1.0 - fxm.a, M = uMetal;
+        vec3 glc = vec3(0.0);
+        if (uGlit > 0.0 && g > 0.0) {
+          vec2 gu = vMapUv * 2.5 * uGScale;
+          vec4 g1 = texture2D(tGlitP, gu), g2 = texture2D(tGlit, gu + 1.25 * uGScale);
+          vec3 n1 = octN(g1.xy); n1 *= n1.z;
+          vec3 n2 = octN(g2.xy);
+          vec3 fit = uPBR > 0.0 ? levels(C, vec3(.045, .4, 1.15), .045, 1.0) : C;
+          glc = max(sparkle(V, n1, normal) * g1.a, sparkle(V, n2, normal) * g2.a) * fit * uBoost * g;
+          M = max(M, g * .5);
+        }
+        if (uFoil > 0.0) M = max(M, g);
+        // color como el juego: niveles de albedo (los de metal donde hay metal: más claro, o el oscuro si el color es oscuro)
+        float lum = dot(clamp(C * uCBoost, 0.0, 1.0), LW);
+        vec3 tint = mix(vec3(1.0), uTint, M);
+        if (uPBR > 0.0) {
+          vec3 L = mix(vec3(.045, .4, 1.15), mix(vec3(.45, .4, 1.08), vec3(.1, .4, 1.08), smoothstep(.55, .0156, lum)), M);
+          C = levels(C * tint, L, mix(.045, .1, M), uCBoost);
+        } else if (uMetal > 0.0) C *= uTint;
+        diffuseColor.rgb = C;
+        if (uSelf > 0.0) totalEmissiveRadiance += C * nrt.a * 2.0;   // partes que brillan solas (A del mapa de relieve)
+        // Holográfica (R de la máscara = cuánto holo; espectro en G + vista, fila B; niveles del holo; ahí deja de ser metal)
         if (uHolo > 0.0 && fxm.r > 0.0) {
-          const vec3 W = vec3(.2125, .7154, .0721);
-          const vec3 HL = vec3(.05, .35, 1.15);
           vec3 Ld = normalize(vec3(.35, .55, .75));
           // (1 − B: three.js carga las texturas giradas en vertical y el juego cuenta la fila desde arriba)
           vec3 c = texture2D(tSpec, vec2(fxm.g + ang + dot(V, Ld), 1.0 - fxm.b)).rgb;
-          float lum = dot(clamp(c * uBoost, 0.0, 1.0), W);
-          vec3 n = normalize(max(vec3(.0003), c)) * 1.06;
-          vec3 a = max(n * HL.x * 1.732 / length(n) / dot(n, W),
-                       n * mix(HL.x, HL.z, clamp(pow(max(c.r, max(c.g, c.b)) * uBoost, HL.y), 0.0, 1.0)));
-          vec3 holoc = mix(vec3(HL.x), a, pow(smoothstep(.0003, HL.x, lum), .5));
-          diffuseColor.rgb = mix(diffuseColor.rgb, holoc, fxm.r);
-          metalnessFactor *= 1.0 - fxm.r;
+          diffuseColor.rgb = mix(diffuseColor.rgb, levels(c, vec3(.05, .35, 1.15), .05, uBoost), fxm.r);
+          M *= 1.0 - fxm.r;
         }
-        if (uGlit > 0.0) {   // purpurina: destellos que aparecen y desaparecen al girar, donde la máscara no tiene alfa
-          float sp = step(.92, h21(floor(vMapUv * 160.0) + floor(ang * 16.0)));
-          totalEmissiveRadiance += diffuseColor.rgb * sp * 1.8 * (1.0 - fxm.a) * diffuseColor.a;
+        metalnessFactor = M;
+        // desgaste como el juego: la textura de arañazos decide qué se va antes; la tinta fina se va primero; el papel
+        // rascado se aclara, y todo pierde algo de color y se vuelve mate
+        if (uWear > 0.0) {
+          float w = clamp(uWear, 0.0, 1.0);
+          float s1 = 1.0 - min(uScrW, texture2D(tScr, vMapUv).r), s2 = mix(s1, s1 * .5, w);
+          float bias = uPaper > 0.0 ? .5 : (uWB.y * (uWB.y > 0.0 ? .5 : .25) + .5) * .5;
+          float e = clamp(w - pow(clamp((rawA - .0784) * 1.0851, 0.0, 1.0), uWB.x * uWB.x), 0.0, 1.0);
+          if (uPaper > 0.0) { float c = clamp(e * 2.0, 0.0, 1.0) + uWB.y * w;
+            diffuseColor.rgb = mix(vec3(mix(.7, .2 + .4 * s2, w)), diffuseColor.rgb, smoothstep(c, c + .1, s2)); }
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * s2, w * .3);
+          float f = clamp(e * (1.0 + bias) - bias, 0.0, 1.0);
+          diffuseColor.a *= smoothstep(f, f + .1, s2);
+          if (uMetal == 0.0 && uKeepR == 0.0) roughnessFactor = mix(roughnessFactor, .8, step(s2, smoothstep(0.0, .35, w)));
         }
+        // los destellos los ilumina la luz difusa (en el juego se suman a la difusa): aquí, al color, compensando el metal
+        diffuseColor.rgb += glc / max(.3, 1.0 - metalnessFactor);
       }`);
   };
-  m.customProgramCacheKey = () => "st9";
+  m.customProgramCacheKey = () => "st10";
   return m;
 }
 

@@ -1239,7 +1239,7 @@ def sticker_material(sid, lang="es"):
     it = next((x for x in extras_catalog(lang)["stickers"] if x["id"] == int(sid)), None)
     if not it:
         raise ValueError("pegatina desconocida")
-    f = CACHE / "pegatinas" / f"v2-{int(sid)}.json"
+    f = CACHE / "pegatinas" / f"v3-{int(sid)}.json"
     if f.is_file():
         try:
             return json.loads(f.read_text(encoding="utf-8"))
@@ -1249,9 +1249,9 @@ def sticker_material(sid, lang="es"):
         p = _mat_params(f"stickers/{it['mat']}.vmat")
     if p.get("shader") != "csgo_weapon_sticker.vfx":
         raise RuntimeError("material de pegatina desconocido")
-    tx, ints = p["texture"], p["int"]
-    want = {k: tx.get(k) for k in ("g_tSticker0", "g_tSfxMaskSticker0", "g_tHoloSpectrumSticker0", "g_tNormalRoughnessSticker0")
-            if tx.get(k)}
+    tx, ints, fl, vec = p["texture"], p["int"], p["float"], p["vector"]
+    want = {k: tx.get(k) for k in ("g_tSticker0", "g_tSfxMaskSticker0", "g_tHoloSpectrumSticker0", "g_tNormalRoughnessSticker0",
+                                   "g_tGlitterNormalSticker0", "g_tStickerScratches") if tx.get(k)}
     with _extras_lock:
         got = _decode_textures(list(want.values()), CACHE / "tex")
     rel = {k: got[v].relative_to(CACHE).as_posix() for k, v in want.items() if v in got}
@@ -1260,7 +1260,16 @@ def sticker_material(sid, lang="es"):
            "holo": bool(ints.get("g_bHolographicSticker0")), "glitter": bool(ints.get("g_bGlitterSticker0")),
            "metal": bool(ints.get("g_bMetallicSticker0")), "paper": bool(ints.get("g_bPaperBackingSticker0")),
            "clampv": bool(ints.get("g_bClampSpectrumVSticker0")),
-           "boost": float(p["float"].get("g_flSfxColorBoostSticker0") or 1)}
+           "boost": float(p["float"].get("g_flSfxColorBoostSticker0") or 1),
+           # purpurina (normales de los destellos), desgaste (arañazos y cómo se rasca), niveles de color y tinte
+           "glitnrm": rel.get("g_tGlitterNormalSticker0"), "scratches": rel.get("g_tStickerScratches"),
+           "foil": bool(ints.get("g_bFoilUsingGlitterMaskSticker0")), "selfillum": bool(ints.get("g_bSelfIllumSticker0")),
+           "pbr": bool(ints.get("g_bAutomaticPBRColorFittingSticker0", 1)),
+           "keeprough": bool(ints.get("g_bPreserveRoughnessSticker0")),
+           "cboost": float(fl.get("g_flColorBoostSticker0") or 1), "glitscale": float(fl.get("g_flGlitterScaleSticker0") or 1),
+           "scrw": float(fl.get("g_fWearScratchesSticker0", 1)),
+           "tint": (vec.get("g_vColorTintSticker0") or [1, 1, 1])[:3],
+           "wbias": (vec.get("g_vWearBiasSticker0") or [1, 1])[:2]}
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(out), encoding="utf-8")
     return out
