@@ -690,11 +690,18 @@ async function loadModel(m) {
   const wanted = o => { for (let p = o; p; p = p.parent) if (keep.some(n => p.name === n || p.name.startsWith(n + "_"))) return true; return false; };
   const targets = m.targets || [m.target_material];
   if (m.glove) { fin.normalScale = new THREE.Vector2(1, -1); fin.side = THREE.DoubleSide; }
+  // Lente de las miras (AWP, SSG, AUG…): cristal oscuro tratado que refleja; sin ella se veía a través del visor
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x05080c, roughness: .04, metalness: 0, clearcoat: 1, clearcoatRoughness: .03,
+    envMapIntensity: 1.6, sheen: 1, sheenColor: new THREE.Color(0x3a1a5a), sheenRoughness: .35, side: THREE.DoubleSide });
+  const mats = m.mats || [];
   root.traverse(o => {
     if (!o.isMesh) return;
     const idx = o.material && /^m(\d+)$/.test(o.material.name) ? +o.material.name.slice(1) : -1;
-    o.visible = wanted(o) && targets.includes(idx);
-    o.material = targets.includes(idx) ? fin : other;
+    const name = (mats[idx] || "").toLowerCase();
+    const isTarget = targets.includes(idx), isGlass = /shared_scope|lens|glass/.test(name);   // el tubo (p. ej. snip_ssg08_scope) es metal, no cristal
+    // Las piezas con otro material del arma también se ven (no las pegatinas, que van aparte)
+    o.visible = wanted(o) && (isTarget || (!m.glove && !!name && !/sticker/.test(name)));
+    o.material = isTarget ? fin : isGlass ? glass : other;
     if (o.isSkinnedMesh) o.frustumCulled = false;      // su caja es la de la malla sin deformar
   });
   S.group.clear();

@@ -806,6 +806,16 @@ def job(weapon, kit):
     return _jobs.get(f"{weapon}|{kit}")
 
 
+def _mat_names(lite):
+    """Nombre del .vmat de cada material del modelo (el glTF del visor solo los numera): con él se
+    reconocen piezas como la lente de la mira."""
+    try:
+        g = json.loads(lite.with_name(lite.name.replace(".visor.gltf", ".gltf")).read_text(encoding="utf-8"))
+        return [((mt.get("extras") or {}).get("vmat") or {}).get("Name") or "" for mt in g.get("materials", [])]
+    except (OSError, ValueError):
+        return []
+
+
 def prepare(weapon, kit):
     """Lanza (o devuelve) la preparación de un arma+skin. Devuelve el estado o el manifiesto ya hecho."""
     key = f"{weapon}|{kit}"
@@ -815,6 +825,9 @@ def prepare(weapon, kit):
         try:
             m = json.loads(man.read_text(encoding="utf-8"))
             if m.get("v") == VERSION and m.get("stamp") == _vpk_stamp():
+                if "mats" not in m:        # preparadas antes: se añaden los nombres sin rehacer nada
+                    m["mats"] = _mat_names(CACHE / m["model"])
+                    man.write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
                 return {"state": "done", "manifest": m}
         except ValueError:
             pass
@@ -1017,6 +1030,7 @@ def _build(weapon, kit, out_dir, j):
         "v": VERSION, "stamp": _vpk_stamp(), "weapon": weapon, "kit": kit, "name": k["tag"],
         "weapon_name": w["name"], "wmin": k["wmin"], "wmax": k["wmax"], "style": k["style"],
         "model": gl_rel, "show": show, "target_material": target_mat, "targets": tmats,
+        "mats": [targets.get(i) or "" for i in range(len(g.get("materials", [])))],
         "glove": glove, "passes": GLOVE_PASSES if glove else WEAPON_PASSES,
         "shader": {"frag": ps["frag"], "uniforms": ps["uniforms"], "inputs": ps["inputs"],
                    "vert": vs and vs["vert"], "vs_uniforms": vs["uniforms"] if vs else [],
