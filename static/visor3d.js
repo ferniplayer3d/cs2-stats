@@ -1010,11 +1010,9 @@ function stickerMat(it, fx) {
       "float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\n" +
       sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
       fxm = texture2D(tFxMask, vMapUv);
-      // el alfa de la textura es solo la silueta: en las firmas nuevas media pegatina tiene alfa 0,1–0,8 y en el juego
-      // se ve entera (opaca). Cualquier píxel con algo de alfa es pegatina; el borde se suaviza
-      // (en las holográficas la tinta fina deja ver la lámina: más holo donde hay menos tinta)
-      inkA = diffuseColor.a;
-      diffuseColor.a = smoothstep(.015, .08, diffuseColor.a);
+      // el alfa de la textura es solo la silueta: el juego la usa como saturate(A · 12,75), así que media pegatina con
+      // alfa 0,1–0,8 (las firmas nuevas) se ve entera
+      diffuseColor.a = clamp(diffuseColor.a * 12.75, 0.0, 1.0);
       // desgaste: se «rasca» con un ruido suave (como al rascar la pegatina en el juego)
       if (uWear > 0.0) { vec2 q = vMapUv * 9.0, i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f);
         float nz = mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
@@ -1022,27 +1020,38 @@ function stickerMat(it, fx) {
         nz = nz * .7 + .3 * mix(mix(h21(j), h21(j + vec2(1, 0)), g.x), mix(h21(j + vec2(0, 1)), h21(j + vec2(1, 1)), g.x), g.y);
         if (nz < uWear * 1.05) discard; }`)
       .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
-      if (uMetal > 0.0) metalnessFactor = fxm.r;   // dorada / reflectante: metal donde marca la máscara`)
+      // metal como en csgo_weapon_sticker: 1 en las metálicas; la purpurina pone algo de metal donde está (1 − A de la máscara)
+      metalnessFactor = uMetal;
+      if (uGlit > 0.0) metalnessFactor = max(metalnessFactor, (1.0 - fxm.a) * .5);`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
       {
         vec3 V = normalize(vViewPosition);
         float ang = dot(normal, V);
-        if (uHolo > 0.0) {   // holográfica: el color sale del espectro, solo donde la máscara lo dice
-          vec2 su = vec2(fract(ang * 1.3 + fxm.g + vMapUv.x * .35 + vMapUv.y * .2), vMapUv.y * .85 + (1.0 - ang) * .25);
-          vec3 sp = texture2D(tSpec, su).rgb * uBoost;
-          float lum = dot(diffuseColor.rgb, vec3(.299, .587, .114));
-          vec3 holoc = sp * (.8 + .6 * lum);
-          float hm = max(fxm.r, smoothstep(.85, .15, inkA) * .9);
-          diffuseColor.rgb = mix(diffuseColor.rgb, holoc, hm);
-          totalEmissiveRadiance += sp * hm * .3 * diffuseColor.a;
+        // Holográfica, como el shader de CS2 (csgo_weapon_sticker): R de la máscara = cuánto holo; el espectro se lee en
+        // (G + vista·normal + vista·luz, B): B elige la fila (las firmas usan la de abajo, pálida) y la vista recorre los colores.
+        // El color pasa por los niveles de albedo del holo (g_vHoloAlbedoLevels = 0,05 · 0,35 · 1,15) y sustituye al de la
+        // pegatina en la proporción de R; ahí deja de ser metal.
+        if (uHolo > 0.0 && fxm.r > 0.0) {
+          const vec3 W = vec3(.2125, .7154, .0721);
+          const vec3 HL = vec3(.05, .35, 1.15);
+          vec3 Ld = normalize(vec3(.35, .55, .75));
+          // (1 − B: three.js carga las texturas giradas en vertical y el juego cuenta la fila desde arriba)
+          vec3 c = texture2D(tSpec, vec2(fxm.g + ang + dot(V, Ld), 1.0 - fxm.b)).rgb;
+          float lum = dot(clamp(c * uBoost, 0.0, 1.0), W);
+          vec3 n = normalize(max(vec3(.0003), c)) * 1.06;
+          vec3 a = max(n * HL.x * 1.732 / length(n) / dot(n, W),
+                       n * mix(HL.x, HL.z, clamp(pow(max(c.r, max(c.g, c.b)) * uBoost, HL.y), 0.0, 1.0)));
+          vec3 holoc = mix(vec3(HL.x), a, pow(smoothstep(.0003, HL.x, lum), .5));
+          diffuseColor.rgb = mix(diffuseColor.rgb, holoc, fxm.r);
+          metalnessFactor *= 1.0 - fxm.r;
         }
-        if (uGlit > 0.0) {   // purpurina: destellos que aparecen y desaparecen al girar
+        if (uGlit > 0.0) {   // purpurina: destellos que aparecen y desaparecen al girar, donde la máscara no tiene alfa
           float sp = step(.92, h21(floor(vMapUv * 160.0) + floor(ang * 16.0)));
-          totalEmissiveRadiance += vec3(sp * 1.8) * fxm.r * diffuseColor.a;
+          totalEmissiveRadiance += diffuseColor.rgb * sp * 1.8 * (1.0 - fxm.a) * diffuseColor.a;
         }
       }`);
   };
-  m.customProgramCacheKey = () => "st5";
+  m.customProgramCacheKey = () => "st7";
   return m;
 }
 
