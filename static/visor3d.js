@@ -267,6 +267,19 @@ async function mapEnv(id) {
   const tex = await new EXRLoader().setDataType(THREE.FloatType).loadAsync(FILE(r.file));
   tex.mapping = THREE.EquirectangularReflectionMapping;
   const { width: w, height: h, data } = tex.image;
+  // Mitad de abajo: en el juego la tapa el suelo del mapa y en algunos cielos (Anubis) es un azul muy fuerte
+  // que, reflejado, lava el metal. Se cambia por un suelo en sombra con el color del horizonte.
+  const hz = [0, 0, 0], hr = Math.floor(h / 2) + 2;
+  for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) hz[c] += data[(hr * w + x) * 4 + c] / w;
+  const ground = [hz[0] * .32 + .02, hz[1] * .28 + .018, hz[2] * .22 + .015];
+  for (let y = 0; y < h / 2; y++) {
+    const k = Math.min(1, (h / 2 - y) / (h * .03));        // fundido justo bajo el horizonte
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      for (let c = 0; c < 3; c++) data[i + c] = data[i + c] * (1 - k) + ground[c] * k;
+    }
+  }
+  tex.needsUpdate = true;
   let sum = 0, best = -1, bi = 0, n = 0;
   for (let i = 0; i < w * h; i += 7) {
     const l = .2126 * data[i * 4] + .7152 * data[i * 4 + 1] + .0722 * data[i * 4 + 2];
@@ -274,7 +287,9 @@ async function mapEnv(id) {
   }
   const u = (bi % w + .5) / w, v = (Math.floor(bi / w) + .5) / h, a = (u - .5) * 2 * Math.PI, el = (v - .5) * Math.PI;
   const sun = new THREE.Vector3(Math.cos(el) * Math.cos(a), Math.sin(el), Math.cos(el) * Math.sin(a));
-  const env = { tex: S.pmrem.fromEquirectangular(tex).texture, bg: tex, gain: Math.min(4, Math.max(.15, .45 / Math.max(1e-4, sum / n))), sun };
+  // Casi ningún cielo trae el sol pintado (en CS2 es una luz aparte): solo se usa si de verdad destaca
+  const env = { tex: S.pmrem.fromEquirectangular(tex).texture, bg: tex, gain: Math.min(4, Math.max(.15, .45 / Math.max(1e-4, sum / n))),
+                sun: best > 20 && sun.y > .05 ? sun : null };
   S.envs["map:" + id] = env;
   return env;
 }
@@ -291,7 +306,7 @@ async function applyEnv() {
       S.scene.background = st.bg !== false ? m.bg : null;
       S.scene.environmentIntensity = S.scene.backgroundIntensity = m.gain;
       S.renderer.toneMappingExposure = 1;
-      S.keyDir = (m.sun.y > .05 ? m.sun : SUN).clone().multiplyScalar(40);
+      S.keyDir = (m.sun || SUN).clone().multiplyScalar(40);
       S.key.color.set(0xfff1dc); S.key.intensity = 1.6; S.rim.intensity = 0;
       msg("");
       return;
@@ -618,18 +633,22 @@ function pairGloves(root) {
 }
 
 // Aspecto como en CS2: colores algo más saturados y el metal más pulido (refleja con más nitidez)
-const LOOK = { sat: 1.22, metalGloss: .78 };
+const LOOK = { sat: 1.22, metalGloss: .78, metalBoost: 2.2 };
 function skinLook(mat) {
   mat.onBeforeCompile = sh => {
     sh.uniforms.uSat = { value: LOOK.sat };
     sh.uniforms.uMetalGloss = { value: LOOK.metalGloss };
+    sh.uniforms.uMetalBoost = { value: LOOK.metalBoost };
     sh.fragmentShader = sh.fragmentShader
-      .replace("void main() {", "uniform float uSat, uMetalGloss;\nvoid main() {")
+      .replace("void main() {", "uniform float uSat, uMetalGloss, uMetalBoost;\nvoid main() {")
       .replace("#include <map_fragment>", `#include <map_fragment>
         { float l = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
           diffuseColor.rgb = max(mix(vec3(l), diffuseColor.rgb, uSat), 0.0); }`)
       .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
-        roughnessFactor *= mix(1.0, uMetalGloss, metalnessFactor);`);
+        roughnessFactor *= mix(1.0, uMetalGloss, metalnessFactor);
+        // En el metal el color es el tinte del reflejo y el que sale del compositor es muy oscuro (un 15-20 %):
+        // con eso el Mármol desteñido o los Doppler quedaban apagados. Se aclara solo en las zonas metálicas.
+        diffuseColor.rgb = min(diffuseColor.rgb * mix(1.0, uMetalBoost, metalnessFactor), vec3(1.0));`);
   };
   mat.customProgramCacheKey = () => "cs2look";
 }
