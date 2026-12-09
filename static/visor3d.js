@@ -887,12 +887,46 @@ function decoSource() {
       if (o.isSkinnedMesh) o.applyBoneTransform(i, v);
       v.applyMatrix4(m); pos[i * 3] = v.x; pos[i * 3 + 1] = v.y; pos[i * 3 + 2] = v.z;
     }
-    out.push({ pos, index: idx ? idx.array : null, count: idx ? idx.count : pa.count });
+    // 2º juego de UV del modelo: la proyección lateral del arma donde CS2 coloca las pegatinas (StickerMarkup)
+    const uv = o.geometry.attributes.uv1;
+    out.push({ pos, index: idx ? idx.array : null, count: idx ? idx.count : pa.count, name: o.name,
+               uv: o.material === S.finalMat && uv ? uv.array : null });
   });
   const box = new THREE.Box3();
   for (const s of out) for (let i = 0; i < s.pos.length; i += 3) box.expandByPoint(v.set(s.pos[i], s.pos[i + 1], s.pos[i + 2]));
   out.span = box.getSize(new THREE.Vector3()).length();
   return S.decoSrc = out;
+}
+
+// Tamaño de las pegatinas como en el juego: el modelo trae sus ranuras (StickerMarkup) con un «Scale» y la pegatina
+// mide 1/Scale del espacio de pegatinas del arma (su 2º juego de UV). Para pasarlo a centímetros se mira cuánto mundo ocupa una unidad
+// de UV alrededor del punto (área de los triángulos en el mundo frente a su área en UV).
+function uvDensity(c, r) {
+  let wA = 0, uA = 0;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3();
+  for (const s of decoSource()) {
+    if (!s.uv) continue;
+    const { pos, index, count, uv } = s;
+    for (let t3 = 0; t3 < count; t3 += 3) {
+      const i0 = index ? index[t3] : t3, i1 = index ? index[t3 + 1] : t3 + 1, i2 = index ? index[t3 + 2] : t3 + 2;
+      a.fromArray(pos, i0 * 3);
+      if (a.distanceToSquared(c) > r * r) continue;
+      b.fromArray(pos, i1 * 3).sub(a); d.fromArray(pos, i2 * 3).sub(a);
+      const w = b.cross(d).length() / 2;
+      const u = Math.abs((uv[i1 * 2] - uv[i0 * 2]) * (uv[i2 * 2 + 1] - uv[i0 * 2 + 1]) - (uv[i2 * 2] - uv[i0 * 2]) * (uv[i1 * 2 + 1] - uv[i0 * 2 + 1])) / 2;
+      if (u > 1e-9 && w > 0) { wA += w; uA += u; }
+    }
+  }
+  return uA > 0 ? Math.sqrt(wA / uA) : 0;   // metros por unidad de UV
+}
+function stickerSize(it) {
+  const src = decoSource(), c = new THREE.Vector3().fromArray(it.p);
+  const legacy = src.some(s => s.uv && /legacy/i.test(s.name));
+  const sl = (S.slots || []).filter(x => x.legacy === legacy);
+  const scale = sl.length ? sl.map(x => x.scale).sort((x, y) => x - y)[sl.length >> 1] : 0;
+  let dens = 0;
+  for (const r of [.03, .06, .12]) { dens = uvDensity(c, r * (src.span || 1)); if (dens) break; }
+  return scale && dens ? dens / scale : (src.span || 1) * .055;
 }
 
 function decalGeometry(c, n, rot, size) {
@@ -1024,8 +1058,7 @@ async function buildSticker(it) {
   const old = it.obj && it.obj.material;
   if (it.obj) { it.obj.geometry.dispose(); it.obj.parent && it.obj.parent.remove(it.obj); it.obj = null; }
   if (!it.img || !it.p) return;
-  const span = decoSource().span || 1;
-  const g = decalGeometry(new THREE.Vector3().fromArray(it.p), new THREE.Vector3().fromArray(it.n), (it.rot || 0) * Math.PI / 180, span * .055);   // tamaño fijo, como en el juego (no se puede cambiar)
+  const g = decalGeometry(new THREE.Vector3().fromArray(it.p), new THREE.Vector3().fromArray(it.n), (it.rot || 0) * Math.PI / 180, stickerSize(it));   // tamaño del juego (no se puede cambiar)
   const mesh = new THREE.Mesh(g, old || stickerMat(it, fx));
   mesh.userData.deco = true; mesh.renderOrder = 2;
   root.add(mesh);
@@ -1047,9 +1080,13 @@ async function buildKeychain(kc) {
   root.add(o); S.kc = o;
 }
 
-function applyDeco() {
+async function applyDeco() {
   if (S.kc) { S.kc.parent && S.kc.parent.remove(S.kc); S.kc = null; }
   if (!decoAllowed() || !modelRoot()) { edRender(); return; }
+  const root = modelRoot(), w = st.weapon;
+  const r = await fetch(`/api/visor3d/ranuras?weapon=${encodeURIComponent(w)}`).then(r => r.json()).catch(() => ({}));
+  if (modelRoot() !== root) return;
+  S.slots = r.ok ? r.slots : [];
   const d = decoOf();
   d.stickers.forEach(buildSticker);
   buildKeychain(d.kc);

@@ -158,6 +158,15 @@ def visor3d_sticker():
         return jsonify({"ok": False, "error": str(e)}), 400
 
 
+@app.get("/api/visor3d/ranuras")
+def visor3d_slots():
+    from cs2stats import visor3d
+    try:
+        return jsonify({"ok": True, **visor3d.sticker_markup(request.args.get("weapon") or "")})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+
 @app.get("/api/visor3d/llavero")
 def visor3d_keychain():
     from cs2stats import visor3d

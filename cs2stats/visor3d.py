@@ -1262,3 +1262,39 @@ def sticker_material(sid, lang="es"):
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(out), encoding="utf-8")
     return out
+
+
+def sticker_markup(weapon, lang="es"):
+    """Ranuras de pegatina del modelo del arma (StickerMarkup del .vmdl): por malla (HD o antigua) su «Scale», que fija
+    el tamaño de las pegatinas en el juego (1/Scale del espacio de textura del arma), su posición y su giro."""
+    w = next((x for x in catalog(lang)["weapons"] if x["id"] == weapon), None)
+    if not w:
+        raise ValueError("arma desconocida")
+    f = CACHE / "marcas" / f"{_safe(weapon)}.json"
+    stamp = _vpk_stamp()
+    if f.is_file():
+        try:
+            c = json.loads(f.read_text(encoding="utf-8"))
+            if c.get("stamp") == stamp:
+                return c
+        except ValueError:
+            pass
+    with _extras_lock:
+        out = _cli(["-i", str(_vpk_path()), "-f", w["model"] + "_c", "-b", "DATA"])
+    i = out.find("StickerMarkup")
+    txt = out[i:out.find("AttachmentCameraData", i) if "AttachmentCameraData" in out[i:] else len(out)] if i >= 0 else ""
+    slots = []
+    for blk in re.split(r"\n\t\t\{", txt)[1:]:
+        head = blk.split("Polygons")[0]
+        g = lambda k: (re.search(r"(?:^|\n)\s*" + k + r" = ([^\n]+)", head) or [None, None])[1]
+        sc = g("Scale")
+        if not sc or (g("Deprecated") or "").strip() == "true":
+            continue
+        off = re.findall(r"-?[\d.]+(?:e-?\d+)?", g("Offset") or "")
+        slots.append({"mesh": (g("Mesh") or "").strip('" '), "legacy": (g("LegacyModel") or "").strip() == "true",
+                      "scale": float(sc), "rot": float(g("Rotation") or 0), "offset": [float(x) for x in off[:2]],
+                      "id": (g("SpecialIdentifier") or "").strip('" ')})
+    c = {"stamp": stamp, "weapon": weapon, "slots": slots}
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(c), encoding="utf-8")
+    return c
