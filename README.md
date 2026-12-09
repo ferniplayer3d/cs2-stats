@@ -1,8 +1,21 @@
-# CS2 STATS 1.1
+# CS2 STATS 1.2
 
 App de escritorio para Windows con tus estadísticas de Counter-Strike 2 calculadas **en tu propio PC**:
 datos en vivo mientras juegas, análisis de demos, repetición 2D, clips de vídeo, lineups, historial de
-csstats.gg y minijuegos. Interfaz en **español o inglés**.
+csstats.gg, visor 3D de skins y minijuegos. Interfaz en **español o inglés**.
+
+### Novedades de la 1.2
+- **Visor 3D de skins** con el shader real de CS2: todas las armas, cuchillos y guantes, con float,
+  patrón, pegatinas, llavero, StatTrak, tu inventario de Steam, precio orientativo y primera persona.
+- **FACEIT:** tus partidas y perfil, y los rivales con su nivel e historial.
+- **Niveles, prestigios y logros** con la XP de cada partida.
+- **Análisis:** tu nivel frente a cada rango, mira y rapidez, zonas de impacto, ventaja numérica, errores
+  por ronda, plan de entrenamiento y economía ronda a ronda.
+- **Cuentas de Steam por separado**, cada una con sus estadísticas.
+- **Clips:** clips 3D en vertical 9:16, aviso de jugadas al acabar la partida, textos y música de fondo.
+- **Vista para OBS**, retos semanales y «Tu mes en CS2».
+- **Instalador mucho más ligero:** el lector de demos va en Rust, las capturas de lineups se descargan por
+  mapa y el traductor de las noticias se baja la primera vez que lo usas.
 
 Tus datos se quedan en tu PC (`%LOCALAPPDATA%\CS2 STATS (datos)`): no se suben a ningún servidor y no
 se borran al actualizar ni al desinstalar.
@@ -91,6 +104,7 @@ configuración oficial), las demos de tus partidas y las APIs públicas de Steam
 - **Mapas de calor y puntería:** kills, muertes y utilidad sobre el radar oficial, filtrables por
   jugador, lado, ronda y piso; puntería de los 10 (precisión, primera bala, cabeza, TTK, colocación de mira).
 - **Inventario de Steam:** valor total en euros con precios de CSFloat, objetos por valor y evolución.
+- **Varias cuentas de Steam:** cada una con sus estadísticas; se elige en ⚙ Configuración → Mi cuenta.
 
 ### Extras
 - Sesiones de juego, duelos, tradeos y clutches, economía por ronda.
@@ -106,6 +120,23 @@ configuración oficial), las demos de tus partidas y las APIs públicas de Steam
 - **Análisis de granadas:** qué tal usas cada humo, flash, HE y molotov.
 - **Demos de profesionales.**
 - **Jugadores:** quién ha jugado contigo y contra ti, con sus perfiles.
+- **Tu nivel:** tus números frente a los de cada rango de Premier.
+- **Mira y rapidez, zonas de impacto y ventaja numérica** (cómo juegas los 5 contra 4, 4 contra 5…).
+- **Errores por ronda, plan de entrenamiento semanal y economía ronda a ronda.**
+
+### FACEIT
+Tus partidas y tu perfil de FACEIT con su API oficial, y los rivales de cada partida con su nivel e
+historial.
+
+### Visor 3D de skins
+- Cualquier skin de cualquier arma, cuchillo o guante, pintada con el **shader real de CS2** que lee de tu
+  juego: float, patrón (seed), desgaste y colores como en la inspección.
+- **Buscador** en ventana emergente con el icono y el precio orientativo de cada skin, pegatina y llavero.
+- **Pegatinas y llaveros** de todo el juego en su sitio (holográficas, purpurina, doradas…) y
+  **contador StatTrak** con el número que quieras.
+- **Tu inventario de Steam:** carga tus skins con sus pegatinas, llavero, float y patrón exactos.
+- **Precio orientativo** (CSFloat), cielos de los mapas de CS2 para la luz y los reflejos, capturas y
+  **primera persona** con la animación de inspeccionar.
 
 ### Replay 2D
 Repetición ronda a ronda de cada demo, que se conserva aunque borres la demo: posiciones y mirada de los
@@ -118,11 +149,17 @@ de teclado (espacio, flechas, N/P).
   codificados con la tarjeta gráfica (NVENC). Intro con tu nombre de jugador, tarjetas de cada jugada,
   cámara lenta en tus bajas y avance rápido en los ratos muertos.
 - **Clips 3D:** graba tus jugadas dentro del propio CS2 (modo repetición) con OBS Studio, de forma
-  automática. Los cambios en OBS son temporales y se deshacen al terminar.
+  automática, en horizontal o en vertical 9:16. Los cambios en OBS son temporales y se deshacen al terminar.
+- **Aviso de jugadas** al acabar la partida, con botones para crear el clip 2D o 3D de cada una; textos
+  en los clips y música de fondo (⚙ Configuración → Clips).
 - **Tarjetas PNG** de tus partidas para compartir.
 
 ### Lineups
-Biblioteca de lineups de granadas por mapa, con capturas desde CS2 y enlaces a csnades.gg.
+Biblioteca de lineups de granadas por mapa, con capturas desde CS2 (se descargan por mapa la primera vez)
+y enlaces a csnades.gg.
+
+### Niveles y logros
+Niveles y prestigios con la XP de cada partida, logros, retos semanales y «Tu mes en CS2».
 
 ### Minijuegos
 **Case Clicker:** haz clic para ganar dinero, compra mejoras y abre las 42 cajas de armas reales de CS2,
@@ -140,6 +177,7 @@ más adelante.
 - **Arrancar con CS2:** la app se abre sola en segundo plano cuando abres el juego.
 - **Paneles movibles:** arrastra cada panel por su cabecera (o Alt + ↑/↓) para ordenarlos a tu gusto;
   en Apariencia hay un botón para volver al orden original.
+- **Vista para OBS:** una barra con tus datos (K/D, aim, rating, ADR…) para poner en directo.
 - Tema neón morado, números con punto de millar y precios en euros.
 - **Actualizaciones automáticas firmadas:** la app solo acepta actualizaciones firmadas por el autor.
 
