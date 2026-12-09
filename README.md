@@ -38,6 +38,9 @@ se borran al actualizar ni al desinstalar.
 | ![Mapa de calor](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/02-mapa-de-calor.png) **Mapas de calor** | ![Zonas débiles](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/08-zonas-debiles.png) **Zonas débiles** por mapa |
 | ![Lineups](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/09-lineups.png) **Lineups** de profesionales | ![Clips](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/10-clips.png) **Clips** de tus jugadas |
 | ![Mapas y vetos](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/03-mapas-y-vetos.png) **Mapas y vetos** | ![Market cap](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/12-market-cap.png) **Market cap** de las skins |
+| ![Visor 3D](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/13-visor-3d.png) **Visor 3D** de skins con el shader de CS2 | ![Buscador de skins](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/14-buscador-de-skins.png) **Buscador de skins** con precio orientativo |
+| ![FACEIT](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/15-faceit.png) **FACEIT** | ![Logros](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/16-logros.png) **Logros** y niveles |
+| ![Tu nivel](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/17-tu-nivel.png) **Tu nivel** frente a cada rango | ![Plan de entrenamiento](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/18-plan-de-entrenamiento.png) **Plan de entrenamiento** semanal |
 | ![Case Clicker](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/11-case-clicker.png) **Case Clicker** | |
 
 ---
