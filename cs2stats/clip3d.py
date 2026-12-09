@@ -951,6 +951,11 @@ def _run(items, opts):
                         if before is None:
                             _log("CS2 no tiene", cv)
                             continue
+                        if cv in ("fps_max", "fps_max_tools") and before not in ("0", "0.0"):
+                            # Al acabar se deja sin límite (fps_max 0): si se devolvía lo leído, un límite que
+                            # había quedado de una grabación anterior (120) se quedaba para siempre (9 dic 2026)
+                            _log(f"{cv} estaba en {before}: al acabar se deja en 0")
+                            before = "0"
                         restore[cv] = before
                         nc.send(f"{cv} {val}")
                 _set(step=f"Jugada {i + 1} de {len(items)}: abriendo la demo en CS2…")
