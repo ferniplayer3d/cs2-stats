@@ -1004,7 +1004,7 @@ function buildSticker(it) {
   if (it.obj) { it.obj.geometry.dispose(); it.obj.parent && it.obj.parent.remove(it.obj); it.obj = null; }
   if (!it.img || !it.p) return;
   const span = decoSource().span || 1;
-  const g = decalGeometry(new THREE.Vector3().fromArray(it.p), new THREE.Vector3().fromArray(it.n), (it.rot || 0) * Math.PI / 180, span * .055 * (it.scale || 1));
+  const g = decalGeometry(new THREE.Vector3().fromArray(it.p), new THREE.Vector3().fromArray(it.n), (it.rot || 0) * Math.PI / 180, span * .055);   // tamaño fijo, como en el juego (no se puede cambiar)
   const mesh = new THREE.Mesh(g, old || stickerMat(it, stickerTex(it.img)));
   mesh.userData.deco = true; mesh.renderOrder = 2;
   root.add(mesh);
@@ -1076,8 +1076,7 @@ async function edRender() {
       <span class="v3-sep"></span>${d.kc ? slot(d.kc, "kc") : `<span class="v3-slot empty kc" title="${t("Llavero", "Charm")}">🔗</span>`}</div>
     ${sel ? `<div class="v3-selbox"><b>${esc(sel.name)}</b>
       ${placing ? `<div class="v3-place">${t("Haz clic en el arma para colocarl", "Click the weapon to place it")}${EN ? "" : (edSel === "kc" ? "o" : "a")}</div>` : `<button class="btn sm ghost" id="v3Move">${t("Mover (clic en el arma)", "Move (click the weapon)")}</button>`}
-      ${edSel === "kc" ? "" : `<label class="v3-mini">${t("Tamaño", "Size")}<input type="range" id="v3DS" min=".5" max="2" step=".05" value="${sel.scale || 1}"></label>
-      <label class="v3-mini">${t("Giro", "Rotation")}<input type="range" id="v3DR" min="-180" max="180" step="1" value="${sel.rot || 0}"></label>
+      ${edSel === "kc" ? "" : `<label class="v3-mini">${t("Giro", "Rotation")}<input type="range" id="v3DR" min="-180" max="180" step="1" value="${sel.rot || 0}"></label>
       <label class="v3-mini">${t("Desgaste", "Wear")}<input type="range" id="v3DW" min="0" max=".9" step=".05" value="${sel.wear || 0}"></label>`}
       <button class="btn sm ghost danger" id="v3Del">${t("Quitar", "Remove")}</button></div>` : ""}
     <div class="v3-tabs"><button data-tab="sticker" class="${edTab === "sticker" ? "on" : ""}">${t("Pegatinas", "Stickers")}${extras ? ` <small>${extras.stickers.length.toLocaleString()}</small>` : ""}</button><button data-tab="keychain" class="${edTab === "keychain" ? "on" : ""}">${t("Llaveros", "Charms")}${extras ? ` <small>${extras.keychains.length}</small>` : ""}</button>
@@ -1096,7 +1095,7 @@ async function edRender() {
       edSel = -1; placing = false; decoSave(); edRender();
     };
     const live = (id, key) => { const el = $(id); if (!el) return; el.oninput = () => { sel[key] = +el.value; if (key === "wear") { if (sel.obj) sel.obj.material.userData.wear.value = sel.wear; } else buildSticker(sel); }; el.onchange = decoSave; };
-    live("#v3DS", "scale"); live("#v3DR", "rot"); live("#v3DW", "wear");
+    live("#v3DR", "rot"); live("#v3DW", "wear");
   }
   if (!extras) {
     extras = await fetch("/api/visor3d/extras" + (EN ? "?lang=en" : "")).then(r => r.json()).catch(() => null);
@@ -1133,7 +1132,7 @@ async function edAdd(x) {
     placing = !d.kc.p;
   } else {
     if (d.stickers.length >= DECO_MAX) { toastV(t(`Ya hay ${DECO_MAX} pegatinas: quita una o cámbiala seleccionándola.`, `Already ${DECO_MAX} stickers: remove one first.`)); return; }
-    d.stickers.push({ id: x.id, name: x.name, mat: x.mat, color: x.color, img, p: null, n: null, rot: 0, scale: 1, wear: 0 });
+    d.stickers.push({ id: x.id, name: x.name, mat: x.mat, color: x.color, img, p: null, n: null, rot: 0, wear: 0 });
     edSel = d.stickers.length - 1; placing = true;
   }
   autoRot = false; syncAuto();
