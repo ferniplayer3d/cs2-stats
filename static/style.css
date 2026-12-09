@@ -1901,3 +1901,39 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .v3-tool p { color: var(--text-2); line-height: 1.6; }
 .aim-note.bad { color: var(--bad); }
 @media (max-width: 900px) { .v3-wrap { grid-template-columns: 1fr; } .v3-stage { position: relative; height: 380px; } }
+
+/* ---------- Entrenador: errores por ronda, plan semanal y economía ---------- */
+.err-top { background: rgba(224,70,75,.10); border: 1px solid rgba(224,70,75,.35); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; }
+.err-top p { margin: 4px 0 0; color: var(--text-2); }
+.err-sum { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.err-k { display: grid; text-align: left; gap: 1px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line, rgba(255,255,255,.1)); background: rgba(255,255,255,.03); color: inherit; font: inherit; cursor: pointer; min-width: 130px; }
+.err-k b { font-size: 20px; } .err-k small { color: var(--text-2); font-size: 11px; }
+.err-k.on { border-color: var(--acc, #b45cff); background: rgba(180,92,255,.14); }
+.err-list { display: grid; gap: 6px; }
+.err-it { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.03); }
+.err-txt { display: grid; flex: 1; min-width: 0; } .err-txt small { color: var(--text-2); }
+.err-badge { font-size: 11px; font-weight: 800; letter-spacing: .04em; padding: 4px 8px; border-radius: 8px; background: rgba(224,70,75,.18); color: #ff8f93; min-width: 96px; text-align: center; }
+.err-badge.teamflash, .err-badge.save { background: rgba(240,181,74,.16); color: #f0c46a; }
+.err-badge.same_spot { background: rgba(127,180,255,.16); color: #9cc4ff; }
+.plan-top { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; justify-content: space-between; margin-bottom: 12px; }
+.plan-weak { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; max-width: 760px; }
+.plan-ax { display: grid; padding: 6px 12px; border-radius: 10px; background: rgba(224,70,75,.10); }
+.plan-ax b { font-size: 22px; } .plan-ax small { color: var(--text-2); }
+.plan-prog { min-width: 240px; } .plan-bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; margin-bottom: 4px; }
+.plan-bar i { display: block; height: 100%; background: var(--acc, #b45cff); transition: width .3s; }
+.plan-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.plan-day { border: 1px solid var(--line, rgba(255,255,255,.1)); border-radius: 12px; padding: 10px; display: grid; gap: 6px; align-content: start; }
+.plan-day.today { border-color: var(--acc, #b45cff); box-shadow: 0 0 0 1px var(--acc, #b45cff) inset; }
+.plan-dh { display: flex; justify-content: space-between; align-items: center; }
+.plan-t { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; cursor: pointer; }
+.plan-t input { margin-top: 3px; } .plan-t.ok span { opacity: .55; text-decoration: line-through; }
+.eco-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.eco-tile { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.03); border: 1px solid var(--line, rgba(255,255,255,.1)); }
+.eco-tile b { font-size: 22px; } .eco-tile small { color: var(--text-2); font-size: 11px; }
+.eco-pick { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.eco-c { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; color: var(--c); border: 1px solid var(--c); }
+.eco-t tr.eco-flag td { background: rgba(240,181,74,.05); }
+.eco-w { display: inline-block; font-size: 12px; margin: 1px 6px 1px 0; padding: 2px 8px; border-radius: 8px; background: rgba(255,255,255,.06); }
+.eco-w.save, .eco-w.alone { background: rgba(240,181,74,.16); color: #f0c46a; } .eco-w.desync { background: rgba(224,70,75,.16); color: #ff8f93; }
+.eco-t td:last-child { white-space: normal; min-width: 240px; }
+.eco-w.lost { background: none; padding: 0; color: var(--text-2); }

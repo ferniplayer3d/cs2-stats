@@ -77,6 +77,9 @@ window.cs2Look = (() => {
     <div class="side-sub" id="sideSub" aria-label="Apartados de Análisis">
       <a href="#analisis" data-sub="an-post">Post-partida</a>
       <a href="#analisis" data-sub="an-momentos">Mejores momentos</a>
+      <a href="#analisis" data-sub="an-errores">Errores por ronda</a>
+      <a href="#analisis" data-sub="an-plan">Plan de entrenamiento</a>
+      <a href="#analisis" data-sub="an-economia">Economía</a>
       <a href="#analisis" data-sub="an-granadas">Granadas</a>
       <a href="#analisis" data-sub="an-nivel">Tu nivel</a>
       <a href="#analisis" data-sub="an-mira">Mira y rapidez</a>
@@ -229,6 +232,21 @@ window.cs2Look = (() => {
   <details class="card fold" data-key="an-momentos" id="an-momentos" open>
     <summary><h2>Mejores momentos <small class="tag" id="anMomTag">tus demos</small></h2></summary>
     <div id="anMoments"><div class="empty">Buscando tus mejores rondas…</div></div>
+  </details>
+
+  <details class="card fold" data-key="an-errores" id="an-errores" open>
+    <summary><h2>Errores por ronda <small class="tag" id="anErrTag">tus demos</small></h2></summary>
+    <div id="anErr"><div class="empty">Repasando tus muertes…</div></div>
+  </details>
+
+  <details class="card fold" data-key="an-plan" id="an-plan" open>
+    <summary><h2>Plan de entrenamiento semanal <small class="tag" id="anPlanTag">según tus puntos flojos</small></h2></summary>
+    <div id="anPlan"><div class="empty">Preparando tu semana…</div></div>
+  </details>
+
+  <details class="card fold" data-key="an-economia" id="an-economia" open>
+    <summary><h2>Economía ronda a ronda <small class="tag" id="anEcoTag">tus demos</small></h2></summary>
+    <div id="anEco"><div class="empty">Contando tu dinero…</div></div>
   </details>
 
   <details class="card fold" data-key="an-granadas" id="an-granadas" open>
@@ -448,6 +466,7 @@ window.cs2Look = (() => {
 <script src="/static/app.js"></script>
 <script src="/static/analysis.js"></script>
 <script src="/static/nivel.js"></script>
+<script src="/static/coach.js"></script>
 <script src="/static/logros.js"></script>
 <script src="/static/faceit.js"></script>
 <script src="/static/retos.js"></script>

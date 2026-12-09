@@ -77,6 +77,7 @@ async function clipSegment(h, onWait) {
   t1 = mine.length ? mine[mine.length - 1].t + 2.5 * TR : t0 + 12 * TR;
   // Clutch o ACE: se ve el cartel de ronda ganada si llega poco después de tu última baja
   if ((h.kinds.includes("clutch") || h.kinds.includes("ace")) && rd.end_tick - t1 < 6 * TR) t1 = Math.max(t1, rd.end_tick + 1.2 * TR);
+  if (h.death_tick) t1 = Math.max(t1, h.death_tick + 3 * TR);   // errores: hasta poco después de tu muerte
   t1 = Math.min(rd.end, t1, t0 + 60 * TR);
   const W = await Promise.all([...new Set(rd.kills.map(k => k.w))].map(async w => [w, await weaponImg(w)]));
   return { h, src, rd, me, mine, t0, t1, icons: Object.fromEntries(W) };
@@ -126,7 +127,7 @@ function drawBrand(g, x, y, T, size = 34) {
   g.fillStyle = "#f3eefb"; g.fillText("CS2", x, y);
   g.fillStyle = T.rgb(T.neon); g.shadowColor = T.rgb(T.neon, .9); g.shadowBlur = 16; g.fillText("STATS", x + g.measureText("CS2 ").width, y); g.shadowBlur = 0;
 }
-const MOM_LABEL = h => h.kinds.includes("ace") ? "ACE" : h.kinds.includes("4k") ? "4K" : h.kinds.includes("clutch") ? (h.tags.find(t => t.startsWith("1v")) || "Clutch").split(" ")[0] : h.kinds.includes("3k") ? "3K" : `${h.damage} DAÑO`;
+const MOM_LABEL = h => h.big ? h.big : h.kinds.includes("ace") ? "ACE" : h.kinds.includes("4k") ? "4K" : h.kinds.includes("clutch") ? (h.tags.find(t => t.startsWith("1v")) || "Clutch").split(" ")[0] : h.kinds.includes("3k") ? "3K" : `${h.damage} DAÑO`;
 
 function drawTitleCard(g, L, T, seg, p) {   // p: 0..1 de la tarjeta
   drawBackdrop(g, L, T);
@@ -135,6 +136,8 @@ function drawTitleCard(g, L, T, seg, p) {   // p: 0..1 de la tarjeta
   const sc = 0.9 + 0.1 * easeOut(p * 3);
   g.translate(cx, cy); g.scale(sc, sc);
   g.font = `900 ${L.H > L.W ? 230 : 210}px 'Segoe UI', system-ui, sans-serif`;
+  { const tw = g.measureText(MOM_LABEL(h)).width, max = L.W * .9;   // textos largos (p. ej. «SIN CAMBIO»): se encogen
+    if (tw > max) g.font = `900 ${Math.floor((L.H > L.W ? 230 : 210) * max / tw)}px 'Segoe UI', system-ui, sans-serif`; }
   g.fillStyle = T.rgb(T.neon); g.shadowColor = T.rgb(T.acc, .95); g.shadowBlur = 40;
   g.fillText(MOM_LABEL(h), 0, 0); g.shadowBlur = 0;
   g.restore(); g.save(); g.globalAlpha = a; g.textAlign = "center";

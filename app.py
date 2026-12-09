@@ -416,6 +416,27 @@ def analysis_highlights():
     return jsonify(analysis.highlights(where, args))
 
 
+@app.get("/api/analysis/mistakes")
+def analysis_mistakes():
+    from cs2stats import coach
+    where, args = _where()
+    return jsonify(coach.mistakes(where, args))
+
+
+@app.get("/api/analysis/training")
+def analysis_training():
+    from cs2stats import coach
+    where, args = _where()
+    return jsonify(coach.training(where, args))
+
+
+@app.get("/api/analysis/economy-rounds")
+def analysis_economy_rounds():
+    from cs2stats import coach
+    where, args = _where()
+    return jsonify(coach.economy_rounds(where, args, request.args.get("id", type=int)))
+
+
 @app.get("/api/analysis/postmatch")
 def analysis_postmatch():
     from cs2stats import analysis
