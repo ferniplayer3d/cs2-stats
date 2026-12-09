@@ -1006,12 +1006,15 @@ function stickerMat(it, fx) {
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, { uWear: m.userData.wear, tFxMask: { value: mask }, tSpec: { value: spec },
       uHolo: { value: holo ? 1 : 0 }, uGlit: { value: glit ? 1 : 0 }, uMetal: { value: metal ? 1 : 0 }, uBoost: { value: ok ? fx.boost || 1 : 1 } });
-    sh.fragmentShader = "uniform float uWear, uHolo, uGlit, uMetal, uBoost;\nuniform sampler2D tFxMask, tSpec;\nvec4 fxm;\n" +
+    sh.fragmentShader = "uniform float uWear, uHolo, uGlit, uMetal, uBoost;\nuniform sampler2D tFxMask, tSpec;\nvec4 fxm;\nfloat inkA;\n" +
       "float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\n" +
       sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
       fxm = texture2D(tFxMask, vMapUv);
-      // el alfa de la textura es la silueta (no llega a 1): en el juego la pegatina es opaca, con su papel detrás
-      diffuseColor.a = smoothstep(.03, .45, diffuseColor.a);
+      // el alfa de la textura es solo la silueta: en las firmas nuevas media pegatina tiene alfa 0,1–0,8 y en el juego
+      // se ve entera (opaca). Cualquier píxel con algo de alfa es pegatina; el borde se suaviza
+      // (en las holográficas la tinta fina deja ver la lámina: más holo donde hay menos tinta)
+      inkA = diffuseColor.a;
+      diffuseColor.a = smoothstep(.015, .08, diffuseColor.a);
       // desgaste: se «rasca» con un ruido suave (como al rascar la pegatina en el juego)
       if (uWear > 0.0) { vec2 q = vMapUv * 9.0, i = floor(q), f = fract(q); f = f * f * (3.0 - 2.0 * f);
         float nz = mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
@@ -1029,8 +1032,9 @@ function stickerMat(it, fx) {
           vec3 sp = texture2D(tSpec, su).rgb * uBoost;
           float lum = dot(diffuseColor.rgb, vec3(.299, .587, .114));
           vec3 holoc = sp * (.8 + .6 * lum);
-          diffuseColor.rgb = mix(diffuseColor.rgb, holoc, fxm.r);
-          totalEmissiveRadiance += sp * fxm.r * .3 * diffuseColor.a;
+          float hm = max(fxm.r, smoothstep(.85, .15, inkA) * .9);
+          diffuseColor.rgb = mix(diffuseColor.rgb, holoc, hm);
+          totalEmissiveRadiance += sp * hm * .3 * diffuseColor.a;
         }
         if (uGlit > 0.0) {   // purpurina: destellos que aparecen y desaparecen al girar
           float sp = step(.92, h21(floor(vMapUv * 160.0) + floor(ang * 16.0)));
@@ -1038,7 +1042,7 @@ function stickerMat(it, fx) {
         }
       }`);
   };
-  m.customProgramCacheKey = () => "st3";
+  m.customProgramCacheKey = () => "st5";
   return m;
 }
 
