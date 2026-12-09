@@ -1239,7 +1239,7 @@ def sticker_material(sid, lang="es"):
     it = next((x for x in extras_catalog(lang)["stickers"] if x["id"] == int(sid)), None)
     if not it:
         raise ValueError("pegatina desconocida")
-    f = CACHE / "pegatinas" / f"{int(sid)}.json"
+    f = CACHE / "pegatinas" / f"v2-{int(sid)}.json"
     if f.is_file():
         try:
             return json.loads(f.read_text(encoding="utf-8"))
@@ -1250,11 +1250,13 @@ def sticker_material(sid, lang="es"):
     if p.get("shader") != "csgo_weapon_sticker.vfx":
         raise RuntimeError("material de pegatina desconocido")
     tx, ints = p["texture"], p["int"]
-    want = {k: tx.get(k) for k in ("g_tSticker0", "g_tSfxMaskSticker0", "g_tHoloSpectrumSticker0") if tx.get(k)}
+    want = {k: tx.get(k) for k in ("g_tSticker0", "g_tSfxMaskSticker0", "g_tHoloSpectrumSticker0", "g_tNormalRoughnessSticker0")
+            if tx.get(k)}
     with _extras_lock:
         got = _decode_textures(list(want.values()), CACHE / "tex")
     rel = {k: got[v].relative_to(CACHE).as_posix() for k, v in want.items() if v in got}
     out = {"color": rel.get("g_tSticker0"), "mask": rel.get("g_tSfxMaskSticker0"), "spectrum": rel.get("g_tHoloSpectrumSticker0"),
+           "normal": rel.get("g_tNormalRoughnessSticker0"),   # relieve (RG, octaédrico) y rugosidad (B)
            "holo": bool(ints.get("g_bHolographicSticker0")), "glitter": bool(ints.get("g_bGlitterSticker0")),
            "metal": bool(ints.get("g_bMetallicSticker0")), "paper": bool(ints.get("g_bPaperBackingSticker0")),
            "clampv": bool(ints.get("g_bClampSpectrumVSticker0")),

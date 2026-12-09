@@ -1002,11 +1002,12 @@ function stickerMat(it, fx) {
   m.userData.wear = { value: it.wear || 0 };
   const mask = ok && fx.mask ? linTex(fx.mask) : white;
   const spec = holo ? stickerTex(fx.spectrum) : white;
+  const nrm = ok && fx.normal ? linTex(fx.normal) : white;
   if (holo) { spec.wrapS = THREE.RepeatWrapping; spec.wrapT = fx.clampv ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping; }
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, { uWear: m.userData.wear, tFxMask: { value: mask }, tSpec: { value: spec },
-      uHolo: { value: holo ? 1 : 0 }, uGlit: { value: glit ? 1 : 0 }, uMetal: { value: metal ? 1 : 0 }, uBoost: { value: ok ? fx.boost || 1 : 1 } });
-    sh.fragmentShader = "uniform float uWear, uHolo, uGlit, uMetal, uBoost;\nuniform sampler2D tFxMask, tSpec;\nvec4 fxm;\nfloat inkA;\n" +
+      uHolo: { value: holo ? 1 : 0 }, uGlit: { value: glit ? 1 : 0 }, uMetal: { value: metal ? 1 : 0 }, tNrm: { value: nrm }, uNrm: { value: nrm === white ? 0 : 1 }, uBoost: { value: ok ? fx.boost || 1 : 1 } });
+    sh.fragmentShader = "uniform float uWear, uHolo, uGlit, uMetal, uBoost, uNrm;\nuniform sampler2D tFxMask, tSpec, tNrm;\nvec4 fxm;\n" +
       "float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\n" +
       sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
       fxm = texture2D(tFxMask, vMapUv);
@@ -1023,6 +1024,22 @@ function stickerMat(it, fx) {
       // metal como en csgo_weapon_sticker: 1 en las metálicas; la purpurina pone algo de metal donde está (1 − A de la máscara)
       metalnessFactor = uMetal;
       if (uGlit > 0.0) metalnessFactor = max(metalnessFactor, (1.0 - fxm.a) * .5);`)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+      if (uNrm > 0.0) {   // relieve de la pegatina (g_tNormalRoughnessSticker0: normal octaédrica en RG, como la decodifica CS2)
+        vec4 nr = texture2D(tNrm, vMapUv);
+        float oa = nr.x + nr.y - 1.0039216, ob = nr.x - nr.y;
+        vec3 tn = normalize(vec3(oa, ob, 1.0 - abs(oa) - abs(ob)));
+        tn.y = -tn.y;
+        // ejes de la superficie a partir de las derivadas (las calcomanías no traen tangentes)
+        vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition);
+        vec2 st0 = dFdx(vMapUv), st1 = dFdy(vMapUv);
+        vec3 q1p = cross(q1, normal), q0p = cross(normal, q0);
+        vec3 T = q1p * st0.x + q0p * st1.x, Bt = q1p * st0.y + q0p * st1.y;
+        float det = max(dot(T, T), dot(Bt, Bt));
+        if (det > 0.0) normal = normalize(mat3(T * inversesqrt(det), Bt * inversesqrt(det), normal) * tn);
+        // rugosidad (B): el papel queda mate y el metal con brillo suave
+        roughnessFactor = uMetal > 0.0 ? .28 : clamp(.6 * nr.z * nr.z, .12, 1.0);
+      }`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
       {
         vec3 V = normalize(vViewPosition);
@@ -1051,7 +1068,7 @@ function stickerMat(it, fx) {
         }
       }`);
   };
-  m.customProgramCacheKey = () => "st7";
+  m.customProgramCacheKey = () => "st9";
   return m;
 }
 
