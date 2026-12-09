@@ -1290,6 +1290,8 @@ html.rm *, html.rm *::before, html.rm *::after { animation-duration: .001ms !imp
 
 /* Lineups: capturas del juego */
 .lu-shotsbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 10px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: rgba(183,102,255,.06); color: var(--text-2); }
+.lu-pack { color: var(--text); font-size: 13px; }
+.lu-pack.bad { color: var(--bad, #ff6b6b); }
 .lu-shotsbar .lu-working, .lu-shotsbar p { margin: 0; width: 100%; }
 .lu-shot { margin: 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: #07040c; }
 .lu-shot img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; cursor: zoom-in; }

@@ -1648,7 +1648,8 @@ def lineups_shot(map_name, sid, kind):
     p = lineshots.find_shot(map_name, sid, kind)
     if not p:
         abort(404)
-    return send_from_directory(p.parent, p.name, max_age=0)
+    return send_from_directory(p.parent, p.name, max_age=0,
+                               mimetype="image/webp" if p.suffix == ".webp" else "image/jpeg")
 
 
 @app.post("/api/lineups/open")

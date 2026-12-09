@@ -66,6 +66,7 @@
     setRadarImg();
     $("#luLegend").innerHTML = Object.entries(KIND_ES).map(([k, t]) => `<span><i style="background:${KIND_COL[k]}"></i>${t}</span>`).join("");
     render();
+    pollPack();
   }
   function setRadarImg() { const im = $("#luRadar img"); if (im) im.src = `/api/radar/${S.map}${S.layer ? "?layer=" + S.layer : ""}`; }
 
@@ -220,11 +221,34 @@
     const old = L.filter(l => l.shot_old).length;
     const mapBtn = miss && !jobRunning() ? `<button class="btn sm" data-act="shotsMap" title="Abre CS2 en modo herramientas con el mapa en local, se coloca en cada lineup y hace las fotos con OBS (unos 3,5 s por lineup). Al acabar cierra CS2.">${miss > 1 ? `Hacer las ${nf(miss)} de este mapa` : "Hacer la de este mapa"}</button>` : "";
     return `<div class="lu-shotsbar"><span>Capturas en CS2: <b>${nf(have)}</b> de ${nf(L.length)}${old ? ` · ${nf(old)} desfasada${old > 1 ? "s" : ""}` : ""}</span>
-      ${mapBtn}${allBtn(miss ? "btn ghost sm" : "btn sm")}
+      ${packLine() || mapBtn + allBtn(miss ? "btn ghost sm" : "btn sm")}
       ${jobLine()}</div>`;
+  }
+  // Capturas que se descargan por mapa: mientras bajan se avisa y se vuelve a pedir el mapa hasta que acaben
+  const packBusy = () => S.data && S.data.pack && S.data.pack.state === "running";
+  function packLine() {
+    const p = S.data && S.data.pack;
+    if (!p) return "";
+    if (p.state === "running") return `<span class="lu-pack">Descargando las capturas de este mapa… <b>${p.pct || 0} %</b>${p.size ? ` de ${nf(Math.round(p.size / 1048576))} MB` : ""}</span>`;
+    if (p.state === "error") return `<span class="lu-pack bad" title="${esc(p.error || "")}">No se pudieron descargar las capturas de este mapa: se reintentará al volver a abrirlo.</span>`;
+    return "";
+  }
+  async function pollPack() {
+    clearTimeout(S.packPoll);
+    if (!packBusy() || !S.visible) return;
+    S.packPoll = setTimeout(async () => {
+      const mp = S.map, d = await api(`/api/lineups/map/${mp}`);
+      if (d.error || d.map !== S.map) return;
+      const was = S.data.pack;
+      S.data = d;
+      if (d.pack && d.pack.state !== "running") { S.shotV = Date.now(); render(); }
+      else { const bar = $(".lu-pack"); if (bar) bar.outerHTML = packLine(); else render(); }
+      if (was) pollPack();
+    }, 1500);
   }
   function shotBox(l) {
     const v = S.wideView && l.shot ? "wide" : "zoom";
+    if (!l.shot && packBusy()) return `<div class="lu-shot empty"><p>${packLine()}</p></div>`;
     if (!l.shot) return `<div class="lu-shot empty"><p>Sin captura del juego todavía.</p>
       ${jobRunning() ? jobLine() : `<button class="btn sm" data-act="shotOne" title="Abre CS2 en modo herramientas, se coloca en este lineup y lo fotografía con OBS">Capturar en CS2</button>`}</div>`;
     const src = `/api/lineups/shot/${S.map}/${l.sid}/${v}?v=${S.shotV}`;

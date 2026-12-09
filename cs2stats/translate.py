@@ -79,6 +79,8 @@ def ensure_model():
 def _load():
     global _model
     if _model is None:
+        from . import optlibs
+        optlibs.ensure("translator")      # en la versión instalada se descargan la primera vez
         import ctranslate2
         import sentencepiece as spm
         ensure_model()

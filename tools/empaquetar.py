@@ -5,8 +5,8 @@ Deja en src-tauri\\paquete\\app\\ lo que el instalador mete junto al .exe (carpe
 - Python 3.12 con las librerías del .venv (copia del Python instalado: no se descarga nada);
 - ffmpeg (clips con la tarjeta gráfica), con su licencia GPL v3 y la lista de fuentes de gyan.dev;
 - LICENSE y AVISOS-DE-TERCEROS.md;
-- seed\\: los lineups de demos pro ya procesados (lineups.db) y sus capturas recomprimidas a JPEG 75
-  (las originales ocupan ~2 GB y los instaladores NSIS no pueden pasar de 2 GB);
+- seed\\: los lineups de demos pro ya procesados (lineups.db). Las capturas no van: se descargan por
+  mapa desde la release «lineups» (tools\\publicar_lineups.py);
 - instalada.txt: marca la versión instalada. Con ella los datos de cada usuario van a
   %LOCALAPPDATA%\\CS2 STATS (datos), en blanco la primera vez (ver cs2stats/config.py).
 
@@ -22,12 +22,13 @@ Luego (PowerShell, desde src-tauri), sin rutas de este PC dentro del .exe (usuar
 import shutil
 import sqlite3
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "src-tauri" / "paquete" / "app"
-JPEG_Q = 75
+# De dónde salen los lineups procesados (seed\lineups.db): por defecto data\ de esta carpeta;
+# con --datos <carpeta> se puede usar otra (por ejemplo, la de la copia principal desde un worktree)
+DATA = ROOT / "data"
 
 
 def log(*a):
@@ -52,7 +53,7 @@ def copy_code():
 
 
 def copy_python():
-    venv = ROOT / ".venv"
+    venv = Path(sys.prefix)   # el .venv con el que se ejecuta este script
     cfg = dict(l.split(" = ", 1) for l in (venv / "pyvenv.cfg").read_text().splitlines() if " = " in l)
     base = Path(cfg["home"])
     log("Python base:", base, cfg.get("version"))
@@ -62,13 +63,44 @@ def copy_python():
                                   "Scripts", "NEWS.txt")
     shutil.copytree(base, dst, ignore=skip)
     shutil.copytree(venv / "Lib" / "site-packages", dst / "Lib" / "site-packages",
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "pip", "pip-*"))
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "pip", "pip-*",
+                                                  # el traductor se descarga al usarlo (cs2stats/optlibs.py)
+                                                  "ctranslate2", "ctranslate2-*", "sentencepiece*",
+                                                  # las demos las lee cs2-demo.exe (demolector), sin polars ni pyarrow
+                                                  "demoparser2", "demoparser2-*", "polars", "polars-*",
+                                                  "_polars_runtime*", "polars_runtime*", "pyarrow", "pyarrow-*",
+                                                  "pyarrow.libs", "tqdm", "tqdm-*",
+                                                  # ni pandas (el lector devuelve listas, cs2stats/demoparse.py)
+                                                  "pandas", "pandas-*", "pandas.libs", "dateutil",
+                                                  "python_dateutil-*", "tzdata", "tzdata-*"))
+    copy_demolector()
+
+
+def copy_demolector():
+    """El lector de demos en Rust (demolector): hay que compilarlo antes con cargo build --release."""
+    exe = ROOT / "demolector" / "target" / "release" / "cs2-demo.exe"
+    if not exe.is_file():
+        sys.exit(f"Falta {exe}: compílalo con «cargo build --release» en la carpeta demolector")
+    (OUT / "tools" / "demolector").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(exe, OUT / "tools" / "demolector" / "cs2-demo.exe")
+    shutil.copy2(ROOT / "demolector" / "vendor" / "LICENSE-demoparser.txt",
+                 OUT / "tools" / "demolector" / "LICENSE-demoparser.txt")
+    log("demolector:", exe)
+
+
+# ffmpeg para el instalador: la compilación «essentials» de gyan.dev (105 MB, con NVENC, AAC y loudnorm, que
+# es lo que usan los clips) en vez de la «full» (220 MB). Va en externosfmpeg-essentials (fuera de Git).
+EXTERNOS = ROOT / "externos"   # con --externos <carpeta> se puede usar otra
 
 
 def copy_ffmpeg():
-    ff = shutil.which("ffmpeg")
+    FFMPEG_ESSENTIALS = EXTERNOS / "ffmpeg-essentials" / "bin" / "ffmpeg.exe"
+    ff = str(FFMPEG_ESSENTIALS) if FFMPEG_ESSENTIALS.is_file() else shutil.which("ffmpeg")
     if not ff:
-        sys.exit("No encuentro ffmpeg en el PATH")
+        sys.exit(f"No encuentro ffmpeg (ni {FFMPEG_ESSENTIALS} ni en el PATH)")
+    if Path(ff).stat().st_size > 150 * 2**20:
+        log(f"Aviso: {ff} es una compilación completa ({Path(ff).stat().st_size / 2**20:.0f} MB). "
+            f"Con la «essentials» en {FFMPEG_ESSENTIALS.parent.parent} el instalador pesa unos 35 MB menos.")
     (OUT / "tools" / "ffmpeg").mkdir(parents=True)
     shutil.copy2(ff, OUT / "tools" / "ffmpeg" / "ffmpeg.exe")
     # GPL v3: el texto de la licencia y la lista de fuentes de la compilación van junto al programa
@@ -83,7 +115,7 @@ def copy_ffmpeg():
 def make_seed():
     seed = OUT / "seed"
     seed.mkdir()
-    src = sqlite3.connect(ROOT / "data" / "cs2stats.db")
+    src = sqlite3.connect(DATA / "cs2stats.db")
     dst = sqlite3.connect(seed / "lineups.db")
     for t in ("nade_throws", "nade_places", "nade_ids", "pro_demos"):
         sql = src.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone()[0]
@@ -107,20 +139,8 @@ def make_seed():
     dst.close()
     src.close()
 
-    from PIL import Image
-    shots = ROOT / "data" / "lineups"
-    files = sorted(shots.rglob("*.jpg"))
-
-    def one(f):
-        o = seed / "lineups" / f.relative_to(shots)
-        o.parent.mkdir(parents=True, exist_ok=True)
-        with Image.open(f) as im:
-            im.save(o, "JPEG", quality=JPEG_Q, optimize=True, progressive=True)
-        return o.stat().st_size
-
-    with ThreadPoolExecutor(8) as ex:
-        total = sum(ex.map(one, files))
-    log(f"capturas: {len(files)} -> {total / 2**30:.2f} GB")
+    # Las capturas ya no van en el instalador: cada mapa se descarga al abrirlo (release «lineups»,
+    # ver cs2stats/lineupspack.py y tools/publicar_lineups.py).
 
 
 def size(p):
@@ -128,6 +148,11 @@ def size(p):
 
 
 def main():
+    global DATA, EXTERNOS
+    if "--externos" in sys.argv:
+        EXTERNOS = Path(sys.argv[sys.argv.index("--externos") + 1])
+    if "--datos" in sys.argv:
+        DATA = Path(sys.argv[sys.argv.index("--datos") + 1])
     if OUT.parent.exists():
         shutil.rmtree(OUT.parent)
     OUT.mkdir(parents=True)

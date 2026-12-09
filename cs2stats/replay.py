@@ -92,7 +92,7 @@ def available(match_id):
 
 def build(match_id, demo_path, map_name, my_steamid):
     """Lee la demo y guarda el replay. Tarda unos segundos."""
-    from demoparser2 import DemoParser
+    from .demoparse import DemoParser
     from . import demoevents, radar
     from .heat import _start_tick
 
@@ -155,21 +155,27 @@ def build(match_id, demo_path, map_name, my_steamid):
 
     # Por columnas (no fila a fila): cada valor se calcula una vez por fila de la demo y luego cada ronda
     # y jugador toma sus filas por índice. Mismo resultado que antes, varias veces más rápido.
-    col = lambda c: df[c].tolist() if c in df.columns else [None] * len(df)   # noqa: E731
-    sid_of = {v: _sid(v) for v in df["steamid"].unique().tolist()}
-    keep = [i for i, (s, tm) in enumerate(zip(df["steamid"].tolist(), col("team_num"))) if sid_of.get(s) and tm in SIDE]
-    sub = df.iloc[keep]
-    R_tick = sub["tick"].astype("int64").to_numpy()
-    R_sid = [sid_of[v] for v in sub["steamid"].tolist()]
-    for s, n in zip(R_sid, sub["name"].tolist() if "name" in sub.columns else [None] * len(sub)):
+    col = lambda c: df[c] if c in df.columns else [None] * len(df)   # noqa: E731
+    sid_of = {v: _sid(v) for v in dict.fromkeys(df["steamid"])}
+    keep = [i for i, (s, tm) in enumerate(zip(df["steamid"], col("team_num"))) if sid_of.get(s) and tm in SIDE]
+    sub = df.take(keep)
+    R_tick = [int(t) for t in sub["tick"]]
+    R_sid = [sid_of[v] for v in sub["steamid"]]
+    for s, n in zip(R_sid, sub["name"] if "name" in sub.columns else [None] * len(sub)):
         names[s] = n
     df = sub
-    import pandas as pd
+
+    def _f(v):
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return 0.0
+        return 0.0 if v != v else v
 
     def numcol(c):   # como _num() pero por columnas: número, y 0 si falta
         if c not in df.columns:
             return [0] * len(df)
-        return pd.to_numeric(df[c], errors="coerce").astype("float64").fillna(0.0).tolist()
+        return [_f(v) for v in df[c]]
     nums = {c: numcol(c) for c in ("X", "Y", "Z", "yaw", "health", "armor_value", "flash_duration", "balance")}
     R_x, R_y, R_lw = [], [], []
     for x, y, z in zip(nums["X"], nums["Y"], nums["Z"]):
@@ -187,7 +193,7 @@ def build(match_id, demo_path, map_name, my_steamid):
     R_wname = col("active_weapon_name")
     # tick -> {jugador: fila}: conserva el orden de aparición en cada tick y, si se repite, gana la última fila
     samples = defaultdict(dict)
-    for i, (t, s) in enumerate(zip(R_tick.tolist(), R_sid)):
+    for i, (t, s) in enumerate(zip(R_tick, R_sid)):
         samples[t][s] = i
     wmap = {}   # nombre del arma -> índice (se asigna en el mismo orden que antes)
 
@@ -201,8 +207,7 @@ def build(match_id, demo_path, map_name, my_steamid):
     inv = defaultdict(dict)
     try:
         idf = p.parse_ticks(["inventory", "team_num"], ticks=inv_ticks)
-        for t, s, tm, items in zip(idf["tick"].tolist(), idf["steamid"].tolist(), idf["team_num"].tolist(),
-                                   idf["inventory"].tolist()):
+        for t, s, tm, items in zip(idf["tick"], idf["steamid"], idf["team_num"], idf["inventory"]):
             s = _sid(s)
             if s and tm in SIDE:
                 inv[int(t)][s] = [wi(x) for x in (items or [])]
@@ -245,12 +250,11 @@ def build(match_id, demo_path, map_name, my_steamid):
     nades = []
     try:
         g = p.parse_grenades()
-        g = g[g["grenade_type"].isin(list(NADE_KIND)) & g["x"].notna()]
-        g = g[g["tick"] >= start]
-        for (eid, gtype), grp in g.groupby(["grenade_entity_id", "grenade_type"]):
-            grp = grp.sort_values("tick")
+        g = g.where([gt in NADE_KIND and x is not None and x == x and t >= start
+                     for gt, x, t in zip(g["grenade_type"], g["x"], g["tick"])])
+        for (eid, gtype), grp in g.groups(["grenade_entity_id", "grenade_type"], "tick"):
             cur, prev = [], None
-            for row in grp.itertuples(index=False):
+            for row in grp.rows():
                 t = int(row.tick)
                 if prev is not None and t - prev > TICKRATE:
                     nades.append((gtype, cur))

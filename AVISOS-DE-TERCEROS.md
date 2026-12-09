@@ -21,7 +21,7 @@ Corporation, y se usan solo para mostrar tus propias estadísticas, sin fines co
 ---
 
 ## FFmpeg (incluido en el instalador)
-- **Qué es:** `tools\ffmpeg\ffmpeg.exe`, compilación «9.1-full_build» de www.gyan.dev, usada para
+- **Qué es:** `tools\ffmpeg\ffmpeg.exe`, compilación «9.1-essentials_build» de www.gyan.dev, usada para
   codificar los clips de vídeo.
 - **Licencia:** GNU General Public License v3 (GPL-3.0). El texto completo va junto al programa, en
   `tools\ffmpeg\LICENSE.txt`, y la lista de componentes de la compilación en `tools\ffmpeg\README.txt`.
@@ -72,21 +72,25 @@ SOFTWARE.
 |---|---|
 | Flask, Werkzeug, Jinja2, MarkupSafe, itsdangerous, click | BSD-3-Clause |
 | blinker | MIT |
-| demoparser2 | MIT |
-| pandas, python-dateutil | BSD-3-Clause |
 | numpy | BSD-3-Clause (y licencias compatibles de sus partes) |
-| polars, polars-runtime-32 | MIT |
-| pyarrow, sentencepiece, tzdata | Apache-2.0 |
-| ctranslate2, vpk, PyYAML | MIT |
+| vpk, PyYAML | MIT |
 | Pillow | MIT-CMU (HPND) |
 | lz4, colorama | BSD |
-| tqdm | MPL-2.0 y MIT |
+
+## Lector de demos (`tools\demolector\cs2-demo.exe`)
+- Hecho con los crates `parser` y `csgoproto` de **demoparser** (LaihoE, https://github.com/LaihoE/demoparser),
+  licencia MIT; el texto va en `tools\demolector\LICENSE-demoparser.txt`. Usa además crates de Rust con
+  licencia MIT o Apache-2.0.
 
 ## Ventana de escritorio
 - **Tauri** y sus complementos — MIT o Apache-2.0.
 - **Microsoft Edge WebView2** — lo instala Windows; no va dentro de la app.
 
 ## Se descargan al usarla (no van en la app)
+- **Librerías del traductor** (ctranslate2, MIT; sentencepiece, Apache-2.0): se bajan de PyPI la primera vez
+  que se traducen las noticias.
+- **Capturas de los lineups:** cada mapa se descarga al abrirlo desde la release «lineups» del repositorio
+  de la app.
 - **Modelo de traducción inglés → español** de Argos Translate (basado en OPUS-MT), descargado de
   argos-net.com la primera vez que se traducen las noticias, bajo su propia licencia.
 - **Datos de servicios externos:** Steam y su Web API (Valve), CSFloat, Leetify, cs2cap.com,

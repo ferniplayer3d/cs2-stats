@@ -1,6 +1,6 @@
 flask>=3.1
-demoparser2>=0.40
-pandas>=2.2
+demoparser2>=0.40      # solo si no está compilado demolector (cs2-demo.exe); trae pandas
+numpy>=2
 vpk>=1.4
 pillow>=10
 lz4>=4

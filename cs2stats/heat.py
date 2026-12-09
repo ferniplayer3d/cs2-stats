@@ -3,7 +3,7 @@ import math
 import statistics
 from collections import defaultdict
 
-from demoparser2 import DemoParser
+from .demoparse import DemoParser
 
 from . import demoevents, radar
 

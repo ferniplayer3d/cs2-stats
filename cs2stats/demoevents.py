@@ -52,7 +52,7 @@ def all_events(path, parser=None):
         if hit:
             return hit[1]
         if parser is None:
-            from demoparser2 import DemoParser
+            from .demoparse import DemoParser
             parser = DemoParser(str(path))
         out = {name: [] for name in EVENTS}
         for name, df in parser.parse_events(EVENTS, player=PLAYER, other=OTHER):

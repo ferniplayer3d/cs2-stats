@@ -31,7 +31,13 @@ def shot_id(key):
     return hashlib.sha1(key.encode()).hexdigest()[:16]
 
 
-SEED_SHOTS = config.SEED_DIR / "lineups"   # versión instalada: capturas que ya trae (solo lectura)
+SEED_SHOTS = config.SEED_DIR / "lineups"   # instalaciones antiguas: capturas que traía el instalador (JPEG)
+
+
+def _bases(mp):
+    """Dónde buscar las capturas de un mapa, por orden: las del usuario, las descargadas, las del instalador."""
+    from . import lineupspack
+    return ((SHOT_DIR / mp, ".jpg"), (lineupspack.map_dir(mp), ".webp"), (SEED_SHOTS / mp, ".jpg"))
 
 
 def shot_path(mp, sid, kind):
@@ -40,9 +46,9 @@ def shot_path(mp, sid, kind):
 
 
 def find_shot(mp, sid, kind):
-    """La captura para enseñar: la del usuario si la ha hecho o repetido; si no, la que trae la instalación."""
-    for base in (SHOT_DIR, SEED_SHOTS):
-        p = base / mp / f"{sid}_{kind}.jpg"
+    """La captura para enseñar: la del usuario si la ha hecho o repetido; si no, la descargada o la del instalador."""
+    for d, ext in _bases(mp):
+        p = d / f"{sid}_{kind}{ext}"
         if p.is_file():
             return p
     return None
@@ -50,10 +56,9 @@ def find_shot(mp, sid, kind):
 
 def existing(mp):
     out = set()
-    for base in (SHOT_DIR, SEED_SHOTS):
-        d = base / mp
+    for d, ext in _bases(mp):
         if d.is_dir():
-            out |= {p.name[:-9] for p in d.glob("*_zoom.jpg")}
+            out |= {p.name[:-len("_zoom" + ext)] for p in d.glob(f"*_zoom{ext}")}
     return out
 
 

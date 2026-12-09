@@ -122,7 +122,7 @@ def _land(pts):
 
 def extract(path):
     """Lee una demo: (mapa, lista de lanzamientos, contador de zonas por casilla)."""
-    from demoparser2 import DemoParser
+    from .demoparse import DemoParser
     p = DemoParser(str(path))
     mp = (p.parse_header() or {}).get("map_name") or ""
 
@@ -142,10 +142,9 @@ def extract(path):
     fire = [r for r in _records(fire) if r.get("weapon") in WEAPON_KIND and r["tick"] >= start]
 
     g = p.parse_grenades()
-    g = g[g["grenade_type"].isin(list(PROJ_KIND)) & g["x"].notna()]
+    g = g.where([gt in PROJ_KIND and x is not None and x == x for gt, x in zip(g["grenade_type"], g["x"])])
     projs = defaultdict(list)          # (steamid, kind) -> [(primer tick, puntos)]
-    for (eid, gtype), grp in g.groupby(["grenade_entity_id", "grenade_type"]):
-        grp = grp.sort_values("tick")
+    for (eid, gtype), grp in g.groups(["grenade_entity_id", "grenade_type"], "tick"):
         # El mismo id de entidad se reutiliza: se parte donde hay un salto de ticks
         pts, last = [], None
         for t, x, y, z, sid in zip(grp["tick"], grp["x"], grp["y"], grp["z"], grp["steamid"]):
@@ -199,7 +198,7 @@ def extract(path):
 
     # Zonas del radar: dónde estaba cada jugador (cada segundo) y cómo se llamaba esa zona
     cells = Counter()
-    last_tick = int(g["tick"].max()) if len(g) else start
+    last_tick = int(max(g["tick"])) if len(g) else start
     if last_tick > start:
         try:
             df = p.parse_ticks(["X", "Y", "Z", "last_place_name"], ticks=list(range(start, last_tick, TICKRATE)))
@@ -497,6 +496,12 @@ def lineups(mp):
     out["lineups"] = res
     out["shots"] = sum(l["shot"] and not l["shot_old"] for l in res)
     out["todo"] = len(res) - out["shots"]
+    # capturas que se descargan por mapa (release «lineups» del repositorio)
+    from . import lineupspack
+    try:
+        out["pack"] = lineupspack.ensure(mp, sum(not l["shot"] for l in res))
+    except Exception as e:  # noqa: BLE001
+        out["pack"] = {"state": "error", "error": str(e)}
     return out
 
 
