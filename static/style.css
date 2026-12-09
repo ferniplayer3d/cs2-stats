@@ -1986,3 +1986,25 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .v3-st:empty { display: none; }
 .v3-st .v3-mini { grid-template-columns: auto 1fr; }
 .v3-st input[type=number] { width: 100%; min-width: 0; background: var(--bg-2, #1a1d24); color: inherit; border: 1px solid var(--border, #333); border-radius: 6px; padding: 5px 8px; font: inherit; font-variant-numeric: tabular-nums; }
+/* inventario, precio y primera persona del visor 3D */
+.v3-invb { width: 100%; }
+.v3-invbox { display: grid; gap: 8px; }
+.v3-invbox[hidden] { display: none !important; }
+.v3-invbox input[type=search] { width: 100%; }
+.v3-inv { display: grid; gap: 4px; max-height: 340px; overflow: auto; }
+.v3-invit { display: grid; grid-template-columns: 56px 1fr auto; gap: 8px; align-items: center; text-align: left; padding: 4px 8px 4px 4px; border: 1px solid var(--border, #333); border-left: 3px solid var(--rc); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.v3-invit:hover { background: var(--bg-2, rgba(255,255,255,.04)); }
+.v3-invit img, .v3-invit i { width: 56px; height: 42px; object-fit: contain; }
+.v3-invit span { display: grid; min-width: 0; }
+.v3-invit b { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v3-invit small { font-size: 11px; color: var(--muted, #999); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v3-invit em { font-style: normal; font-size: 12px; font-variant-numeric: tabular-nums; }
+.v3-price { display: grid; gap: 2px; }
+.v3-price:empty { display: none; }
+.v3-prt { float: right; font-variant-numeric: tabular-nums; }
+.v3-pr { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-2, #bbb); }
+.v3-pr span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v3-pr b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.v3-insp { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); }
+.v3-insp[hidden] { display: none; }
+.v3-insp kbd { font-size: 11px; opacity: .7; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-left: 4px; }

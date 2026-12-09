@@ -53,7 +53,9 @@ def eur_rate():
     return _cached("eur", lambda: float(_get("https://csfloat.com/api/v1/meta/exchange-rates")["data"]["eur"]))
 
 
-def fetch_inventory(steamid):
+def fetch_inventory(steamid, props=None):
+    """(assets, descripciones). Si se pasa «props» (dict), se llena con las propiedades de cada objeto
+    (assetid -> [{propertyid, ...}]): patrón, desgaste y el certificado con el resto de datos."""
     assets, descs, start = [], {}, None
     for _ in range(100):
         url = f"https://steamcommunity.com/inventory/{steamid}/730/2?l=english&count=75"
@@ -75,6 +77,9 @@ def fetch_inventory(steamid):
         if not d:
             raise ValueError("Steam no devolvió el inventario (¿es privado?)")
         assets += d.get("assets", [])
+        if props is not None:
+            for ap in d.get("asset_properties") or []:
+                props[ap.get("assetid")] = ap.get("asset_properties") or []
         for x in d.get("descriptions", []):
             descs[(x["classid"], x["instanceid"])] = x
         if not d.get("more_items"):

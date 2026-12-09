@@ -176,6 +176,41 @@ def visor3d_keychain():
         return jsonify({"ok": False, "error": str(e)}), 400
 
 
+@app.get("/api/visor3d/inventario")
+def visor3d_inventory():
+    """Tus armas del inventario de Steam con sus datos exactos, para verlas en el visor."""
+    from cs2stats import visor3d
+    try:
+        return jsonify({"ok": True, **visor3d.visor_inventory(request.args.get("lang") or "es")})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+
+@app.get("/api/visor3d/precio")
+def visor3d_price():
+    """Precio orientativo del arma montada (skin, desgaste, StatTrak, pegatinas y llavero)."""
+    from cs2stats import visor3d
+    a = request.args
+    try:
+        ids = [int(x) for x in (a.get("stickers") or "").split(",") if x.isdigit()]
+        return jsonify({"ok": True, **visor3d.market_price(a.get("weapon") or "", a.get("kit") or None,
+                                                           a.get("wear", type=float), a.get("st") == "1", ids,
+                                                           a.get("kc", type=int))})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+
+@app.get("/api/visor3d/inspeccion")
+def visor3d_inspect():
+    """Primera persona: animación de inspeccionar del arma y los brazos."""
+    from cs2stats import visor3d
+    try:
+        c = visor3d.inspect_clip(request.args.get("weapon") or "")
+        return jsonify({"ok": True, "clip": c["file"], "arms": visor3d.arms_model()})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+
 @app.get("/api/visor3d/stattrak")
 def visor3d_stattrak():
     """Contador StatTrak de un arma: su modelo y dónde va (anclajes del arma)."""

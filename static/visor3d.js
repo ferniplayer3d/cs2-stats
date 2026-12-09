@@ -390,7 +390,7 @@ function initScene(canvas) {
     if (!canvas.isConnected || document.body.dataset.view !== "visor3d") return;
     if (autoRot) S.group.rotation.y += .004;
     if (S.kc) S.kc.rotation.z = Math.sin(performance.now() / 650) * .09;   // el llavero se balancea un poco
-    controls.update();
+    if (fp) fpTick(); else controls.update();
     followCamera();
     renderer.render(scene, camera);
   };
@@ -675,6 +675,7 @@ function skinLook(mat) {
 }
 
 async function loadModel(m) {
+  if (fp) fpExit();
   const gltf = await new GLTFLoader().loadAsync(FILE(m.model));
   const root = gltf.scene;
   // En repetición: piezas como el cargador tienen UV fuera de 0–1 y con «clamp» la AO salía en franjas negras.
@@ -713,7 +714,7 @@ async function loadModel(m) {
   S.finalMat = fin;
   S.decoSrc = null;
   applyDeco();
-  sttRender(); buildStatTrak();
+  sttRender(); buildStatTrak(); priceRender();
 }
 
 // ---------------------------------------------------------------- interfaz
@@ -731,6 +732,8 @@ function render() {
   box.innerHTML = `<div class="v3-wrap">
     <aside class="card v3-side">
       <label class="v3-l">${t("Arma", "Weapon")}<select id="v3W"></select></label>
+      <button class="btn ghost v3-invb" id="v3InvB">${t("Cargar de mi inventario de Steam", "Load from my Steam inventory")}</button>
+      <div class="v3-invbox" id="v3InvBox" hidden></div>
       <label class="v3-l">${t("Skin", "Skin")}<input id="v3Q" type="search" placeholder="${t("Buscar skin…", "Search skin…")}" autocomplete="off"></label>
       <div class="v3-list" id="v3List"></div>
       <div class="v3-l">${t("Float (desgaste)", "Float (wear)")} <b id="v3FV"></b><small id="v3FN"></small>
@@ -742,14 +745,17 @@ function render() {
         <button class="btn ghost" id="v3Rot"></button>
         <button class="btn ghost" id="v3Reset">${t("Vista por defecto", "Default view")}</button>
         <button class="btn ghost" id="v3Png">${t("Captura", "Screenshot")}</button>
+        <button class="btn ghost" id="v3Fp">${t("Primera persona", "First person")}</button>
       </div>
       <label class="v3-l v3-res">${t("Luz y reflejos", "Lighting")}<select id="v3Env">${[["mirage", "Mirage"], ["dust2", "Dust II"], ["anubis", "Anubis"], ["inferno", "Inferno"], ["nuke", "Nuke"], ["overpass", "Overpass"], ["vertigo", "Vertigo"], ["train", "Train"], ["italy", "Italy"], ["office", "Office"]].map(([i, n]) => `<option value="map:${i}">${t("Cielo de", "Sky of")} ${n}</option>`).join("")}<option value="sky">${t("Cielo despejado con sol", "Clear sky with sun")}</option><option value="studio">${t("Estudio", "Studio")}</option></select></label>
       <label class="v3-check"><input type="checkbox" id="v3Bg"> ${t("Ver el cielo de fondo", "Show the sky as background")}</label>
       <div class="v3-st" id="v3St"></div>
+      <div class="v3-price" id="v3Price"></div>
       <div class="v3-ed" id="v3Ed"></div>
       <label class="v3-l v3-res">${t("Calidad de la textura", "Texture quality")}<select id="v3Res"><option value="1024">1024</option><option value="2048">2048</option><option value="4096">4096</option></select></label>
     </aside>
     <section class="card v3-stage"><canvas id="v3C"></canvas><div class="v3-msg" id="v3Msg"></div><div class="v3-name" id="v3Name"></div>
+      <button class="btn v3-insp" id="v3Insp" hidden>${t("Inspeccionar", "Inspect")} <kbd>F</kbd></button>
       <button class="v3-home" id="v3Home" title="${t("Volver a la vista por defecto (tecla Inicio)", "Back to the default view (Home key)")}">⟲ ${t("Vista por defecto", "Default view")}</button>
       <div class="v3-help">${t("Izquierdo: girar · Central: mover · Rueda: acercar · Doble clic: girar sobre ese punto", "Left: rotate · Middle: move · Wheel: zoom · Double-click: orbit that point")}</div></section>
   </div>
@@ -765,9 +771,9 @@ function render() {
   $("#v3W").value = st.weapon;
   $("#v3Res").value = String(st.res || 2048);
   st.float = st.float ?? .15; st.seed = st.seed ?? 661;
-  $("#v3W").onchange = () => { st.weapon = $("#v3W").value; st.kit = null; save(); edSel = -1; placing = false; edRender(); listSkins(true); };
+  $("#v3W").onchange = () => { if (fp) fpExit(); st.weapon = $("#v3W").value; st.kit = null; save(); edSel = -1; placing = false; edRender(); listSkins(true); };
   $("#v3Q").oninput = () => listSkins(false);
-  const setF = f => { f = Math.min(man ? man.wmax : 1, Math.max(man ? man.wmin : 0, +f)); st.float = +f.toFixed(4); save(); syncF(); schedule(); };
+  const setF = f => { f = Math.min(man ? man.wmax : 1, Math.max(man ? man.wmin : 0, +f)); st.float = +f.toFixed(4); save(); syncF(); schedule(); priceRender(); };
   $("#v3F").oninput = e => setF(e.target.value);
   $("#v3Chips").onclick = e => { const b = e.target.closest("[data-f]"); if (b && b.dataset.f) setF(b.dataset.f); };
   const setS = s => { st.seed = Math.max(0, Math.min(1000, s | 0)); save(); $("#v3S").value = $("#v3SR").value = st.seed; schedule(); };
@@ -786,6 +792,10 @@ function render() {
     a.download = `${(man?.weapon_name || "arma")} - ${(man?.name || "skin")} - ${st.float} - ${st.seed}.png`.replace(/[\\/:*?"<>|]/g, "");
     a.click();
   };
+  $("#v3InvB").onclick = invOpen;
+  $("#v3Fp").onclick = () => fp ? fpExit() : fpEnter();
+  $("#v3Insp").onclick = fpInspect;
+  S.canvas.addEventListener("keydown", e => { if (fp && (e.key === "f" || e.key === "F")) { e.preventDefault(); fpInspect(); } if (fp && e.key === "Escape") fpExit(); });
   $("#v3Res").onchange = async () => { st.res = +$("#v3Res").value; save(); if (man) { await buildComposite(man); paint(); } };
   $("#v3Env").value = st.env || "map:mirage";
   $("#v3Bg").checked = st.bg !== false;
@@ -1177,6 +1187,212 @@ async function buildKeychain(kc) {
   root.add(o); S.kc = o;
 }
 
+// ---------------------------------------------------------------- tu inventario de Steam
+// Las armas de tu inventario público con sus datos exactos (el «certificado» que usa «Inspeccionar en el juego»):
+// float, patrón, StatTrak, pegatinas en su ranura con su desplazamiento, giro y desgaste, y el llavero.
+let invData = null;
+const fmtEur = v => v.toLocaleString(EN ? "en-GB" : "es-ES", { style: "currency", currency: "EUR" });
+async function invOpen() {
+  const box = $("#v3InvBox"); if (!box) return;
+  if (!box.hidden) { box.hidden = true; return; }
+  box.hidden = false;
+  if (!invData) {
+    box.innerHTML = `<div class="muted">${t("Leyendo tu inventario de Steam…", "Reading your Steam inventory…")}</div>`;
+    const r = await fetch("/api/visor3d/inventario" + (EN ? "?lang=en" : "")).then(r => r.json()).catch(e => ({ ok: false, error: String(e) }));
+    if (!r.ok) { box.innerHTML = `<div class="muted">${esc(r.error || t("No se pudo leer el inventario", "Could not read the inventory"))}</div>`; return; }
+    invData = r.items;
+  }
+  box.innerHTML = `<input id="v3InvQ" type="search" placeholder="${t("Buscar en tu inventario…", "Search your inventory…")}" autocomplete="off"><div class="v3-inv" id="v3InvL"></div>`;
+  const draw = () => {
+    const words = fold($("#v3InvQ").value).split(/\s+/).filter(Boolean);
+    const items = invData.filter(x => words.every(w => fold(x.label + " " + (x.name || "")).includes(w)));
+    $("#v3InvL").innerHTML = items.map(x => `<button class="v3-invit" data-i="${invData.indexOf(x)}" style="--rc:${x.color || "#888"}">
+      ${x.icon ? `<img src="https://community.cloudflare.steamstatic.com/economy/image/${x.icon}/96fx72f" alt="" loading="lazy">` : "<i></i>"}
+      <span><b>${esc(x.label)}</b>${x.name ? `<small>“${esc(x.name)}”</small>` : ""}
+      <small>${x.wear != null ? `Float ${x.wear.toFixed(4)} · ${t("patrón", "pattern")} ${x.seed}` : ""}${x.stattrak != null ? ` · StatTrak ${x.stattrak}` : ""}${x.stickers.length ? ` · ${x.stickers.length} ${x.stickers.length === 1 ? t("pegatina", "sticker") : t("pegatinas", "stickers")}` : ""}${x.keychains.length ? ` · ${t("llavero", "charm")}` : ""}</small></span>
+      <em>${x.eur != null ? fmtEur(x.eur) : ""}</em></button>`).join("") || `<div class="muted">${t("Nada", "Nothing")}</div>`;
+  };
+  $("#v3InvQ").oninput = draw; draw();
+  $("#v3InvL").onclick = e => { const b = e.target.closest("[data-i]"); if (b) invLoad(invData[+b.dataset.i]); };
+}
+async function invLoad(x) {
+  if (!extras) extras = await fetch("/api/visor3d/extras" + (EN ? "?lang=en" : "")).then(r => r.json()).catch(() => null);
+  const sk = new Map((extras && extras.stickers || []).map(s => [s.id, s])), kcs = new Map((extras && extras.keychains || []).map(s => [s.id, s]));
+  const imgs = x.stickers.length ? await stickerImgs("sticker", x.stickers.map(s => s.id)) : {};
+  const kimg = x.keychains.length ? await stickerImgs("keychain", [x.keychains[0].id]) : {};
+  if (fp) fpExit();
+  st.weapon = x.weapon;
+  if (x.kit) st.kit = x.kit;
+  if (x.wear != null) st.float = +x.wear.toFixed(4);
+  st.seed = x.seed | 0;
+  st.statt = st.statt || {};
+  if (x.stattrak != null) st.statt[x.weapon] = x.stattrak; else delete st.statt[x.weapon];
+  st.deco = st.deco || {};
+  st.deco[x.weapon] = {
+    stickers: x.stickers.map(s => {
+      const d = sk.get(s.id) || {};
+      return { id: s.id, name: d.name || "?", mat: d.mat, color: d.color, img: imgs[s.id] || "", p: null, n: null,
+               rot: s.rot || 0, wear: s.wear || 0, slot: s.slot, ox: s.ox || 0, oy: s.oy || 0 };
+    }),
+    kc: x.keychains.length ? (() => { const k = x.keychains[0], d = kcs.get(k.id) || {};
+      return { id: k.id, name: d.name || "?", color: d.color, img: kimg[k.id] || "", p: null, at: [k.ox, k.oy, k.oz] }; })() : null };
+  save();
+  $("#v3InvBox").hidden = true;
+  $("#v3W").value = st.weapon; $("#v3S").value = $("#v3SR").value = st.seed;
+  edSel = -1; placing = false;
+  listSkins(true);
+}
+// Pegatina del inventario: su ranura (StickerMarkup del arma) más el desplazamiento del objeto, en la proyección
+// lateral del arma (2º juego de UV; las ranuras cuentan desde el centro: UV − 0,5). Se busca el triángulo con esa UV.
+function placeFromSlot(it) {
+  const src = decoSource(), legacy = src.some(s => s.uv && /legacy/i.test(s.name));
+  const sl = (S.slots || []).filter(x => x.legacy === legacy);
+  const slot = sl.find(x => x.index === it.slot) || sl[it.slot];
+  if (!slot) return false;
+  const tu = slot.offset[0] + (it.ox || 0) + .5, tv = slot.offset[1] + (it.oy || 0) + .5;
+  const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), box = new THREE.Box3();
+  for (const s of src) for (let i = 0; i < s.pos.length; i += 3) box.expandByPoint(A.set(s.pos[i], s.pos[i + 1], s.pos[i + 2]));
+  const ctr = box.getCenter(new THREE.Vector3());
+  for (const s of src) {
+    if (!s.uv) continue;
+    const U = s.uv, P = s.pos, I = s.index;
+    for (let k = 0; k < s.count; k += 3) {
+      const ia = I ? I[k] : k, ib = I ? I[k + 1] : k + 1, ic = I ? I[k + 2] : k + 2;
+      const ax = U[ia * 2], ay = U[ia * 2 + 1], bx = U[ib * 2], by = U[ib * 2 + 1], cx = U[ic * 2], cy = U[ic * 2 + 1];
+      const d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      if (Math.abs(d) < 1e-12) continue;
+      const l1 = ((by - cy) * (tu - cx) + (cx - bx) * (tv - cy)) / d, l2 = ((cy - ay) * (tu - cx) + (ax - cx) * (tv - cy)) / d, l3 = 1 - l1 - l2;
+      if (l1 < 0 || l2 < 0 || l3 < 0) continue;
+      A.fromArray(P, ia * 3); B.fromArray(P, ib * 3); C.fromArray(P, ic * 3);
+      const p = A.clone().multiplyScalar(l1).addScaledVector(B, l2).addScaledVector(C, l3);
+      const n = B.clone().sub(A).cross(C.clone().sub(A)).normalize();
+      if (n.dot(p.clone().sub(ctr)) < 0) n.negate();
+      it.p = p.toArray(); it.n = n.toArray(); it.rot = (slot.rot || 0) + (it.rot || 0);
+      delete it.slot;
+      return true;
+    }
+  }
+  return false;
+}
+// Llavero del inventario: su posición viene en pulgadas en el espacio del modelo (el de las zonas KeychainMarkup),
+// con los ejes del juego: X adelante, Y a un lado, Z arriba → en el visor z, x, y
+function placeKc(kc) {
+  const [x, y, z] = kc.at;
+  kc.p = [y * .0254, z * .0254, x * .0254]; delete kc.at;
+  return true;
+}
+
+// ---------------------------------------------------------------- precio orientativo
+let priceT = 0;
+function priceRender() { clearTimeout(priceT); priceT = setTimeout(priceNow, 400); }
+async function priceNow() {
+  const box = $("#v3Price"); if (!box) return;
+  const w = cat && cat.weapons.find(x => x.id === st.weapon);
+  if (!w || extraMode()) { box.innerHTML = ""; box.dataset.key = ""; return; }
+  const d = decoAllowed() ? decoOf() : { stickers: [], kc: null };
+  const q = new URLSearchParams({ weapon: st.weapon, kit: st.kit || "", wear: st.float, st: sttVal() != null ? "1" : "0",
+                                  stickers: d.stickers.map(s => s.id).join(",") });
+  if (d.kc) q.set("kc", d.kc.id);
+  const key = q.toString(); if (box.dataset.key === key) return; box.dataset.key = key;
+  const head = `${t("Precio orientativo", "Estimated price")}`;
+  box.innerHTML = `<div class="v3-l">${head}<small>${t("Buscando…", "Looking up…")}</small></div>`;
+  const r = await fetch("/api/visor3d/precio?" + key).then(r => r.json()).catch(() => ({}));
+  if (box.dataset.key !== key) return;
+  if (!r.ok) { box.innerHTML = `<div class="v3-l">${head}<small>${esc(r.error || t("Sin conexión con CSFloat", "No connection to CSFloat"))}</small></div>`; return; }
+  const row = (n, v) => `<div class="v3-pr"><span>${esc(n)}</span><b>${v != null ? fmtEur(v) : "—"}</b></div>`;
+  box.innerHTML = `<div class="v3-l">${head} <b class="v3-prt">${fmtEur(r.total)}</b>
+    <small>${t("Lo más barato publicado en CSFloat. Las pegatinas y el llavero puestos casi nunca suman su precio entero.", "Cheapest CSFloat listing. Applied stickers and charms rarely add their full price.")}</small></div>
+    ${row(r.item.name, r.item.eur)}${r.stickers.map(s => row(s.name, s.eur)).join("")}${r.keychain ? row(r.keychain.name, r.keychain.eur) : ""}`;
+}
+
+// ---------------------------------------------------------------- primera persona con la animación de inspeccionar
+// El juego anima la inspección con un clip (grafo «viewmodel_inspects») que mueve dos esqueletos: el de los brazos
+// (viewmodel) y el del arma, con los mismos nombres de hueso que sus modelos. Aquí se cargan el clip, unos brazos con
+// guantes y se copia cada fotograma la posición de cada hueso del clip a los huesos del arma y de los brazos.
+let fp = null;
+const _fm = new THREE.Matrix4();
+async function fpEnter() {
+  const root = modelRoot(), w = cat && cat.weapons.find(x => x.id === st.weapon);
+  if (!root || !w || w.glove || extraMode()) { { msg(t("La primera persona es para armas y cuchillos.", "First person is for weapons and knives."), true); setTimeout(() => msg(""), 3000); }; return; }
+  msg(t("Preparando la primera persona…", "Preparing first person…"));
+  const r = await fetch(`/api/visor3d/inspeccion?weapon=${encodeURIComponent(st.weapon)}`).then(r => r.json()).catch(() => ({}));
+  if (!r.ok) { msg(t("No se pudo: ", "Could not: ") + (r.error || ""), true); setTimeout(() => msg(""), 3500); return; }
+  const L = new GLTFLoader();
+  const [cg, ag] = await Promise.all([L.loadAsync(FILE(r.clip)), L.loadAsync(FILE(r.arms))]);
+  if (modelRoot() !== root || fp) { msg(""); return; }
+  msg("");
+  const rig = cg.scene, arms = ag.scene, by = {};
+  rig.traverse(o => { by[o.name] = o; if (o.isMesh) o.visible = false; });
+  // de los guantes solo la malla de primera persona («viewmodel»)
+  arms.traverse(o => { if (o.isMesh) { o.visible = /viewmodel/i.test(o.name + " " + (o.parent ? o.parent.name : "")); o.frustumCulled = false; if (o.material) o.material.envMapIntensity = 1.1; } });
+  const holder = new THREE.Group(); holder.add(rig, arms); S.scene.add(holder);
+  const saved = new Map(); root.traverse(o => { if (o.isBone) saved.set(o, [o.position.clone(), o.quaternion.clone(), o.scale.clone()]); });
+  const rot = S.group.rotation.y;
+  S.group.rotation.y = 0; S.group.updateMatrixWorld(true);
+  // lo que va suelto sobre el arma (pegatinas, llavero) pasa a ir pegado a su hueso para seguir la animación
+  let wo = null; root.traverse(o => { if (!wo && o.isBone && o.name === "weapon_offset") wo = o; });
+  const loose = root.children.filter(o => o.userData.deco || o === S.kc);
+  if (wo) loose.forEach(o => wo.attach(o));
+  const drive = [];
+  const add = o => { if (o.isBone && by[o.name] && by[o.name] !== o) drive.push([o, by[o.name]]); };
+  arms.traverse(add); root.traverse(add);
+  const mixer = new THREE.AnimationMixer(rig), action = mixer.clipAction(cg.animations[0]);
+  action.setLoop(THREE.LoopOnce, 1); action.clampWhenFinished = true; action.play(); action.paused = true;
+  const rm = by.root_motion ? by.root_motion.quaternion.clone() : new THREE.Quaternion();
+  const cam = S.camera;
+  fp = { holder, root, saved, loose, drive, mixer, wpn: by.wpn, wroot: by.weapon, action, last: performance.now(), rot, auto: autoRot, bg: st.bg,
+         cam: { fov: cam.fov, near: cam.near, far: cam.far, up: cam.up.clone(), pos: cam.position.clone(), tgt: S.controls.target.clone() } };
+  autoRot = false; syncAuto();
+  S.controls.enabled = false;
+  // Cámara como la del juego: en el origen del viewmodel mirando hacia delante (+X en los ejes del juego), con el FOV
+  // del arma (viewmodel_fov 68, horizontal en 4:3) y su desplazamiento por defecto (viewmodel_offset 1, 1, −1)
+  const fwd = new THREE.Vector3(1, 0, 0).applyQuaternion(rm), up = new THREE.Vector3(0, 0, 1).applyQuaternion(rm), left = new THREE.Vector3(0, 1, 0).applyQuaternion(rm);
+  const off = new THREE.Vector3().addScaledVector(left, 1).addScaledVector(fwd, -1).addScaledVector(up, 1).multiplyScalar(.0254);
+  cam.fov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(34)) * .75) * 180 / Math.PI;
+  cam.near = .005; cam.far = 200; cam.up.copy(up);
+  cam.position.copy(off); cam.lookAt(off.clone().add(fwd)); cam.updateProjectionMatrix();
+  st.bg = true; applyEnv();          // con el cielo del mapa de fondo, como en partida
+  fpTick();
+  $("#v3Fp").textContent = t("Salir de primera persona", "Exit first person");
+  $("#v3Insp").hidden = false;
+}
+function fpTick() {
+  if (!fp) return;
+  const now = performance.now();
+  fp.mixer.update(Math.min(.1, (now - fp.last) / 1000)); fp.last = now;
+  fp.holder.updateMatrixWorld(true);
+  // el arma va pegada al hueso «wpn» de los brazos (como el bonemerge del juego)
+  if (fp.wpn && fp.wroot) {
+    _fm.copy(fp.wroot.parent.matrixWorld).invert().multiply(fp.wpn.matrixWorld);
+    _fm.decompose(fp.wroot.position, fp.wroot.quaternion, fp.wroot.scale);
+    fp.wroot.updateMatrixWorld(true);
+  }
+  S.group.updateMatrixWorld(true);
+  for (const [b, s] of fp.drive) {
+    _fm.copy(b.parent.matrixWorld).invert().multiply(s.matrixWorld);
+    _fm.decompose(b.position, b.quaternion, b.scale);
+    b.updateMatrixWorld(true);
+  }
+}
+function fpInspect() { if (!fp) return; fp.action.reset(); fp.action.paused = false; fp.action.play(); }
+function fpExit() {
+  if (!fp) return;
+  const f = fp; fp = null;
+  f.saved.forEach(([p, q, s], b) => { b.position.copy(p); b.quaternion.copy(q); b.scale.copy(s); });
+  f.root.updateMatrixWorld(true);
+  f.loose.forEach(o => f.root.attach(o));
+  f.mixer.stopAllAction();
+  S.scene.remove(f.holder);
+  const cam = S.camera;
+  cam.fov = f.cam.fov; cam.near = f.cam.near; cam.far = f.cam.far; cam.up.copy(f.cam.up);
+  cam.position.copy(f.cam.pos); S.controls.target.copy(f.cam.tgt); cam.updateProjectionMatrix();
+  S.controls.enabled = true; S.controls.update();
+  S.group.rotation.y = f.rot; autoRot = f.auto; syncAuto();
+  st.bg = f.bg; applyEnv();
+  const b = $("#v3Fp"); if (b) b.textContent = t("Primera persona", "First person");
+  const i = $("#v3Insp"); if (i) i.hidden = true;
+}
+
 // ---------------------------------------------------------------- contador StatTrak
 // El juego cuelga el módulo del anclaje «stattrak» del arma («stattrak_legacy» en el modelo antiguo; los cuchillos
 // tienen el suyo). La pantalla tiene 6 dígitos: el shader del juego desplaza la UV de cada uno en un atlas de 16
@@ -1240,7 +1456,7 @@ function sttRender() {
   $("#v3StOn").onchange = e => {
     st.statt = st.statt || {};
     if (e.target.checked) st.statt[st.weapon] = 0; else delete st.statt[st.weapon];
-    save(); sttRender(); buildStatTrak();
+    save(); sttRender(); buildStatTrak(); priceRender();
   };
   const n = $("#v3StN");
   if (n) {
@@ -1257,11 +1473,16 @@ async function applyDeco() {
   if (modelRoot() !== root) return;
   S.slots = r.ok ? r.slots : [];
   const d = decoOf();
+  // lo que viene del inventario se coloca en su ranura / su punto del juego
+  let placed = false;
+  d.stickers.forEach(it => { if (it.slot != null && !it.p) placed = placeFromSlot(it) || placed; });
+  if (d.kc && d.kc.at && !d.kc.p) placed = placeKc(d.kc) || placed;
+  if (placed) save();
   d.stickers.forEach(buildSticker);
   buildKeychain(d.kc);
   edRender();
 }
-const decoSave = () => save();   // «obj» (la malla) no es enumerable: no entra en el JSON
+const decoSave = () => { save(); priceRender(); };   // «obj» (la malla) no es enumerable: no entra en el JSON
 
 function edInit() {
   const c = S.canvas;

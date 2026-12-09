@@ -26,7 +26,7 @@ from pathlib import Path
 from .config import DATA_DIR, cs2_game_dir
 
 CACHE = DATA_DIR / "visor3d"
-CAT_VERSION = 2                  # solo el catalogo (nombres y lista de skins): va en el nombre de su cache
+CAT_VERSION = 3                  # solo el catalogo (nombres y lista de skins): va en el nombre de su cache
 VERSION = 9                      # súbelo si cambia el formato de lo preparado (se rehace todo)
 CLI_VERSION = "21.2"
 CLI_URL = (f"https://github.com/ValveResourceFormat/ValveResourceFormat/releases/download/{CLI_VERSION}/"
@@ -379,10 +379,10 @@ def catalog(lang="es"):
         model = r.get("model_player") or ""
         if cls.startswith("weapon_") and "weapons/models/" in model:
             weapons[cls[7:]] = {"id": cls[7:], "name": game_name(r.get("item_name"), cls[7:]), "model": model,
-                                "knife": "knife" in cls or "bayonet" in cls, "icon": cls}
+                                "knife": "knife" in cls or "bayonet" in cls, "icon": cls, "def": int(idx)}
         elif "hands_paintable" in (it.get("prefab") or "") and "/arms/glove_" in model:
             weapons[cls] = {"id": cls, "name": game_name(r.get("item_name"), cls), "model": model,
-                            "knife": False, "glove": True, "icon": cls}
+                            "knife": False, "glove": True, "icon": cls, "def": int(idx)}
     kits = {}
     for idx, k in (ig.get("paint_kits") or {}).items():
         if isinstance(k, dict) and k.get("name") and k["name"] != "default":
@@ -1265,6 +1265,177 @@ def weapon_attachments(weapon, lang="es"):
     return c
 
 
+# ------------------------------------------------------------------ inventario, precios y primera persona
+
+def decode_certificate(hexstr):
+    """«Item Certificate» del inventario de Steam (el mismo bloque que usa «Inspeccionar en el juego»): bytes XOR con
+    el primero, protobuf CEconItemPreviewDataBlock en medio y 4 bytes de comprobación al final."""
+    import struct
+    from . import proto
+    b = bytes.fromhex(hexstr)
+    x = bytes(c ^ b[0] for c in b)
+    m = proto.decode(x[1:-4])
+    f32 = lambda u: struct.unpack("<f", struct.pack("<I", u & 0xFFFFFFFF))[0]
+    one = lambda d, k, dflt=None: d.get(k, [dflt])[0]
+
+    def sticker(raw):
+        d = proto.decode(raw)
+        flt = lambda k, dflt=0.0: f32(one(d, k)) if k in d else dflt
+        return {"slot": one(d, 1, 0), "id": one(d, 2, 0), "wear": flt(3), "scale": flt(4, 1.0), "rot": flt(5),
+                "ox": flt(7), "oy": flt(8), "oz": flt(9), "pattern": one(d, 12, 0) or one(d, 10, 0)}
+    name = one(m, 11)
+    return {"def": one(m, 3, 0), "paint": one(m, 4, 0), "quality": one(m, 6, 0), "rarity": one(m, 5, 0),
+            "wear": f32(one(m, 7)) if 7 in m else None, "seed": one(m, 8, 0),
+            "stattrak": one(m, 10) if 9 in m or 10 in m else None,
+            "name": name.decode("utf-8", "replace") if isinstance(name, bytes) else None,
+            "stickers": [sticker(s) for s in m.get(12, [])], "keychains": [sticker(s) for s in m.get(20, [])]}
+
+
+_inv_cache = {}
+
+
+def visor_inventory(lang="es"):
+    """Armas, cuchillos y guantes de tu inventario público de Steam con sus datos exactos (float, patrón,
+    pegatinas con su posición, llavero, StatTrak y nombre), listos para el visor, y su precio orientativo."""
+    from . import inventory
+    sid = inventory.my_steamid()
+    if not sid:
+        raise ValueError("No sé cuál es tu cuenta de Steam todavía")
+    hit = _inv_cache.get((sid, lang))
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    props = {}
+    assets, descs = inventory.fetch_inventory(sid, props)
+    cat = catalog(lang)
+    by_def = {w["def"]: w for w in cat["weapons"] if w.get("def")}
+    by_paint = {k["id"]: name for name, k in cat["kits"].items()}
+    try:
+        pr, rate = inventory.prices(), inventory.eur_rate()
+    except Exception:
+        pr, rate = {}, None
+    out = []
+    for a in assets:
+        cert = next((p.get("string_value") for p in props.get(a["assetid"], []) if p.get("propertyid") == 6), None)
+        if not cert:
+            continue
+        try:
+            d = decode_certificate(cert)
+        except Exception:
+            continue
+        w = by_def.get(d["def"])
+        if not w:
+            continue
+        kit = by_paint.get(d["paint"]) if d["paint"] else None
+        skins = {s["kit"] for s in w["skins"]}
+        if kit and kit not in skins:   # versión de cuchillo del mismo acabado (aq_oiled / aq_oiled_knife)
+            kit = next((k for k in (kit + "_knife", kit[:-6] if kit.endswith("_knife") else "") if k in skins), None)
+        if d["paint"] and not kit:
+            continue
+        dsc = descs.get((a["classid"], a["instanceid"])) or {}
+        mh = dsc.get("market_hash_name")
+        p = pr.get(mh) if mh else None
+        out.append({"asset": a["assetid"], "weapon": w["id"], "kit": kit, "label": dsc.get("market_name") or dsc.get("name") or w["name"],
+                    "icon": dsc.get("icon_url"), "color": "#" + dsc["name_color"] if dsc.get("name_color") else None,
+                    "eur": round(p[0] / 100 * rate, 2) if p and rate else None, **d})
+    out.sort(key=lambda x: -(x["eur"] or 0))
+    res = {"items": out, "count": len(out)}
+    _inv_cache[(sid, lang)] = (time.time(), res)
+    return res
+
+
+_EXTERIOR = ((.07, "Factory New"), (.15, "Minimal Wear"), (.38, "Field-Tested"), (.45, "Well-Worn"), (1.01, "Battle-Scarred"))
+
+
+def market_price(weapon, kit=None, wear=None, stattrak=False, stickers=(), keychain=None):
+    """Precio orientativo (lo más barato publicado en CSFloat, en euros) del arma con esa skin y desgaste y de cada
+    pegatina y llavero. Los nombres son los del Mercado de Steam (en inglés)."""
+    from . import inventory
+    cat = catalog("en")
+    w = next((x for x in cat["weapons"] if x["id"] == weapon), None)
+    if not w:
+        raise ValueError("arma desconocida")
+    star = "★ " if w["knife"] or w.get("glove") else ""
+    st_ = "StatTrak™ " if stattrak and not w.get("glove") else ""
+    if kit:
+        k = cat["kits"].get(kit)
+        ext = next(n for lim, n in _EXTERIOR if (wear if wear is not None else .15) < lim)
+        name = f"{star}{st_}{w['name']} | {k['tag'] if k else kit} ({ext})"
+    else:
+        name = f"{star}{st_}{w['name']}"
+    pr, rate = inventory.prices(), inventory.eur_rate()
+    eur = lambda n: round(pr[n][0] / 100 * rate, 2) if n in pr else None
+    # en el mercado casi todos los cuchillos llevan «Knife» en el nombre («Falchion Knife»), aunque el juego no
+    if w["knife"] and name not in pr and " Knife" not in name:
+        alt = name.replace(f"{w['name']}", f"{w['name']} Knife", 1)
+        if alt in pr:
+            name = alt
+    ex = extras_catalog("en")
+    sk = {s["id"]: s["name"] for s in ex["stickers"]}
+    kc = {s["id"]: s["name"] for s in ex["keychains"]}
+    sts = [{"id": i, "name": f"Sticker | {sk.get(i, '?')}", "eur": eur(f"Sticker | {sk.get(i, '')}")} for i in stickers]
+    kcs = {"id": keychain, "name": f"Charm | {kc.get(keychain, '?')}", "eur": eur(f"Charm | {kc.get(keychain, '')}")} if keychain else None
+    out = {"item": {"name": name, "eur": eur(name)}, "stickers": sts, "keychain": kcs}
+    out["total"] = round(sum(x["eur"] or 0 for x in [out["item"], *sts, *([kcs] if kcs else [])]), 2)
+    return out
+
+
+_INSPECT_ALIAS = {"fiveseven": "five_seven", "galilar": "galil", "m4a1_silencer": "m4a1s", "m4a1": "m4a4",
+                  "usp_silencer": "usp", "bayonet": "knife_bayonet", "knife_survival_bowie": "knife_bowie",
+                  "knife_m9_bayonet": "knife_m9", "knife_gypsy_jackknife": "knife_navajo", "knife_widowmaker": "knife_talon"}
+
+
+def inspect_clip(weapon):
+    """Animación de inspeccionar del arma en primera persona (clip del grafo «viewmodel_inspects» del juego) en glTF:
+    lleva el esqueleto de los brazos (viewmodel) y el del arma, con los mismos nombres de hueso que sus modelos."""
+    import vpk
+    pak = vpk.open(str(_vpk_path()))
+    names = [_INSPECT_ALIAS.get(weapon, weapon), weapon, "knife_" + weapon]
+    graph = next((f"animation/graphs/viewmodel/viewmodel_inspects.vnmgraph+{n}.vnmgraph_c" for n in names
+                   if f"animation/graphs/viewmodel/viewmodel_inspects.vnmgraph+{n}.vnmgraph_c" in pak), None)
+    if not graph:
+        raise ValueError("el juego no tiene animación de inspeccionar para esta arma")
+    f = CACHE / "inspeccion" / f"{_safe(weapon)}.json"
+    stamp = _vpk_stamp()
+    if f.is_file():
+        try:
+            c = json.loads(f.read_text(encoding="utf-8"))
+            if c.get("stamp") == stamp and (CACHE / c["file"]).is_file():
+                return c
+        except (ValueError, KeyError):
+            pass
+    with _extras_lock:
+        txt = _cli(["-i", str(_vpk_path()), "-f", graph, "-b", "DATA"], timeout=300)
+    clips = re.findall(r"(animation/anims/viewmodel/\S+?\.vnmclip)", txt)
+    clip = next((c for c in clips if re.search(r"/lookat\d*_[^/]*$", c) and not re.search(r"_(draw|transfix)", c)), None) \
+        or next((c for c in clips if not re.search(r"_(draw|transfix)", c)), None)
+    if not clip:
+        raise RuntimeError("no encuentro el clip de inspeccionar")
+    d = CACHE / "inspeccion" / _safe(weapon)
+    with _extras_lock:
+        _cli(["-i", str(_vpk_path()), "-f", clip + "_c", "-o", str(d), "--gltf_export_format", "gltf", "-q"], timeout=300)
+    gl = [g for g in d.rglob("*.gltf")]
+    if not gl:
+        raise RuntimeError("no se pudo extraer la animación")
+    c = {"stamp": stamp, "file": gl[0].relative_to(CACHE).as_posix(), "clip": clip}
+    f.write_text(json.dumps(c), encoding="utf-8")
+    return c
+
+
+def arms_model(glove="glove_fullfinger"):
+    """Brazos con guantes para la primera persona (malla «viewmodel» de los guantes del juego)."""
+    glove = re.sub(r"[^a-z_]", "", glove) or "glove_fullfinger"
+    d = CACHE / "brazos" / glove
+    gl = [g for g in d.rglob(glove + ".gltf")] if d.exists() else []
+    if not gl:
+        with _extras_lock:
+            _cli(["-i", str(_vpk_path()), "-f", f"agents/models/shared/arms/{glove}/{glove}.vmdl_c", "-o", str(d),
+                  "--gltf_export_format", "gltf", "--gltf_export_materials", "-q"], timeout=300)
+        gl = [g for g in d.rglob(glove + ".gltf")]
+    if not gl:
+        raise RuntimeError("No se pudieron extraer los brazos")
+    return gl[0].relative_to(CACHE).as_posix()
+
+
 def stattrak_model(knife=False):
     """glTF del módulo StatTrak del juego (el de los cuchillos es otro): la pantalla tiene 6 dígitos cuya UV elige
     el shader según el número (atlas de 16 casillas: 0 = vacío, 1–10 = dígitos)."""
@@ -1330,7 +1501,7 @@ def sticker_markup(weapon, lang="es"):
     w = next((x for x in catalog(lang)["weapons"] if x["id"] == weapon), None)
     if not w:
         raise ValueError("arma desconocida")
-    f = CACHE / "marcas" / f"{_safe(weapon)}.json"
+    f = CACHE / "marcas" / f"v3-{_safe(weapon)}.json"
     stamp = _vpk_stamp()
     if f.is_file():
         try:
@@ -1352,6 +1523,7 @@ def sticker_markup(weapon, lang="es"):
             continue
         off = re.findall(r"-?[\d.]+(?:e-?\d+)?", g("Offset") or "")
         slots.append({"mesh": (g("Mesh") or "").strip('" '), "legacy": (g("LegacyModel") or "").strip() == "true",
+                      "index": int(g("Index") or len(slots)),
                       "scale": float(sc), "rot": float(g("Rotation") or 0), "offset": [float(x) for x in off[:2]],
                       "id": (g("SpecialIdentifier") or "").strip('" ')})
     c = {"stamp": stamp, "weapon": weapon, "slots": slots}
