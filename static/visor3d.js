@@ -1302,8 +1302,11 @@ async function priceNow() {
   if (box.dataset.key !== key) return;
   if (!r.ok) { box.innerHTML = `<div class="v3-l">${head}<small>${esc(r.error || t("Sin conexión con CSFloat", "No connection to CSFloat"))}</small></div>`; return; }
   const row = (n, v) => `<div class="v3-pr"><span>${esc(n)}</span><b>${v != null ? fmtEur(v) : "—"}</b></div>`;
-  box.innerHTML = `<div class="v3-l">${head} <b class="v3-prt">${fmtEur(r.total)}</b>
-    <small>${t("Lo más barato publicado en CSFloat. Las pegatinas y el llavero puestos casi nunca suman su precio entero.", "Cheapest CSFloat listing. Applied stickers and charms rarely add their full price.")}</small></div>
+  const tot = r.total != null ? fmtEur(r.total) : t("sin precio", "no price");
+  const why = r.no_st ? t("Esta skin no existe en StatTrak™: es el precio de la normal. ", "This skin has no StatTrak™ version: normal price shown. ")
+    : r.item.eur == null ? t("Nadie la vende ahora en CSFloat con ese desgaste. ", "Nobody sells it on CSFloat with that wear right now. ") : "";
+  box.innerHTML = `<div class="v3-l">${head} <b class="v3-prt">${tot}</b>
+    <small>${why}${t("Lo más barato publicado en CSFloat. Las pegatinas y el llavero puestos casi nunca suman su precio entero.", "Cheapest CSFloat listing. Applied stickers and charms rarely add their full price.")}</small></div>
     ${row(r.item.name, r.item.eur)}${r.stickers.map(s => row(s.name, s.eur)).join("")}${r.keychain ? row(r.keychain.name, r.keychain.eur) : ""}`;
 }
 

@@ -1579,13 +1579,19 @@ def market_price(weapon, kit=None, wear=None, stattrak=False, stickers=(), keych
         alt = name.replace(f"{w['name']}", f"{w['name']} Knife", 1)
         if alt in pr:
             name = alt
+    # Skins de colección (el Desteñido del AWP…) no salen nunca en StatTrak: se da el precio de la normal y se avisa
+    no_st = bool(st_) and name not in pr and name.replace(st_, "", 1) in pr
+    if no_st:
+        name = name.replace(st_, "", 1)
     ex = extras_catalog("en")
     sk = {s["id"]: s["name"] for s in ex["stickers"]}
     kc = {s["id"]: s["name"] for s in ex["keychains"]}
     sts = [{"id": i, "name": f"Sticker | {sk.get(i, '?')}", "eur": eur(f"Sticker | {sk.get(i, '')}")} for i in stickers]
     kcs = {"id": keychain, "name": f"Charm | {kc.get(keychain, '?')}", "eur": eur(f"Charm | {kc.get(keychain, '')}")} if keychain else None
-    out = {"item": {"name": name, "eur": eur(name)}, "stickers": sts, "keychain": kcs}
-    out["total"] = round(sum(x["eur"] or 0 for x in [out["item"], *sts, *([kcs] if kcs else [])]), 2)
+    out = {"item": {"name": name, "eur": eur(name)}, "stickers": sts, "keychain": kcs, "no_st": no_st}
+    known = [x["eur"] for x in [out["item"], *sts, *([kcs] if kcs else [])] if x["eur"] is not None]
+    # Sin precio de la skin no hay total: antes salía «0,00 €»
+    out["total"] = round(sum(known), 2) if out["item"]["eur"] is not None or not kit else None
     return out
 
 
