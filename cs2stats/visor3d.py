@@ -1589,6 +1589,40 @@ def market_price(weapon, kit=None, wear=None, stattrak=False, stickers=(), keych
     return out
 
 
+def skin_prices(keys):
+    """Precio orientativo «desde» (lo más barato publicado en CSFloat, en euros, con cualquier desgaste y sin
+    StatTrak) de varias skins «arma:skin» y pegatinas o llaveros «sticker:id» / «keychain:id». → {clave: eur o None}"""
+    from . import inventory
+    pr, rate = inventory.prices(), inventory.eur_rate()
+    cat = catalog("en")
+    ws = {w["id"]: w for w in cat["weapons"]}
+    ex = None
+    out = {}
+    for key in keys[:400]:
+        kind, _, rest = key.partition(":")
+        if kind in ("sticker", "keychain"):
+            if ex is None:
+                e = extras_catalog("en")
+                ex = {"sticker": {str(x["id"]): "Sticker | " + x["name"] for x in e["stickers"]},
+                      "keychain": {str(x["id"]): "Charm | " + x["name"] for x in e["keychains"]}}
+            n = ex[kind].get(rest)
+            out[key] = round(pr[n][0] / 100 * rate, 2) if n in pr else None
+            continue
+        w, k = ws.get(kind), cat["kits"].get(rest)
+        if not w or not k:
+            continue
+        if re.search(r"ruby|sapphire|blackpearl|emerald", rest):
+            out[key] = None         # el mercado no separa las gemas del resto de fases: su precio engañaría
+            continue
+        star = "★ " if w["knife"] or w.get("glove") else ""
+        bases = [f"{star}{w['name']} | {k['tag']}"]
+        if w["knife"] and " Knife" not in w["name"]:     # en el mercado: «Falchion Knife»
+            bases.append(f"{star}{w['name']} Knife | {k['tag']}")
+        found = [pr[f"{b} ({ext})"][0] for b in bases for _, ext in _EXTERIOR if f"{b} ({ext})" in pr]
+        out[key] = round(min(found) / 100 * rate, 2) if found else None
+    return out
+
+
 _INSPECT_ALIAS = {"fiveseven": "five_seven", "galilar": "galil", "m4a1_silencer": "m4a1s", "m4a1": "m4a4",
                   "usp_silencer": "usp", "bayonet": "knife_bayonet", "knife_survival_bowie": "knife_bowie",
                   "knife_m9_bayonet": "knife_m9", "knife_gypsy_jackknife": "knife_navajo", "knife_widowmaker": "knife_talon"}

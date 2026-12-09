@@ -212,6 +212,17 @@ def visor3d_price():
         return jsonify({"ok": False, "error": str(e)}), 400
 
 
+@app.post("/api/visor3d/precios")
+def visor3d_prices():
+    """Precios «desde» de las tarjetas del buscador de skins."""
+    from cs2stats import visor3d
+    keys = [str(k) for k in ((request.get_json(silent=True) or {}).get("keys") or []) if ":" in str(k)]
+    try:
+        return jsonify({"ok": True, "prices": visor3d.skin_prices(keys)})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+
 @app.get("/api/visor3d/inspeccion")
 def visor3d_inspect():
     """Primera persona: animación de inspeccionar del arma y los brazos."""

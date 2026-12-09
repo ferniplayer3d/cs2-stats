@@ -1930,6 +1930,8 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .v3-card-t small { color: var(--muted); font-size: 11px; }
 .v3-card-t b { font-size: 13px; }
 .v3-card-t i { font-style: normal; font-size: 11px; color: var(--text-2); }
+.v3-card-p { font-style: normal; font-size: 12px; font-weight: 700; color: var(--neon); margin-top: 3px; min-height: 1.2em; font-variant-numeric: tabular-nums; }
+.v3-card-p .muted { font-weight: 500; color: var(--muted); }
 .v3-chip { flex: 1; padding: 4px 0; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
 .v3-chip:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
 .v3-chip:disabled { opacity: .35; cursor: default; }

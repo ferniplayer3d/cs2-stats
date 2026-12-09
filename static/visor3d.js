@@ -855,6 +855,7 @@ async function choose(kit) {
     if (cur !== key) return;
     st.float = Math.min(m.wmax, Math.max(m.wmin, +st.float));
     syncF();
+    priceRender();          // con el desgaste ya dentro del rango de esta skin
     paint();
     const err = S.renderer.getContext().getError();
     msg("");
@@ -1842,16 +1843,48 @@ function dlgMore() {
   const grid = $("#v3DG");
   grid.insertAdjacentHTML("beforeend", add.map(x => `<button class="v3-card${x.key === curKey ? " on" : ""}" data-key="${esc(x.key)}" style="--rc:${x.color || "#888"}">
     <span class="v3-card-img" data-img="${esc(x.key)}"></span>
-    <span class="v3-card-t"><small>${esc(x.wname)}</small><b>${esc(x.name)}</b>${x.variant ? `<i>${esc(x.variant)}</i>` : ""}</span></button>`).join(""));
+    <span class="v3-card-t"><small>${esc(x.wname)}</small><b>${esc(x.name)}</b>${x.variant ? `<i>${esc(x.variant)}</i>` : ""}<em class="v3-card-p" data-p="${esc(x.key)}">${priceTxt(x.key)}</em></span></button>`).join(""));
+  wantPrices(add.map(x => x.key));
   [...grid.querySelectorAll(".v3-card-img:not([data-seen])")].forEach(el => {
     el.dataset.seen = "1";
     if (skinImg.has(el.dataset.img)) paintImg(el.dataset.img); else dlgObs.observe(el);
   });
 }
+// Precio orientativo «desde» de cada tarjeta (lo más barato en CSFloat con cualquier desgaste)
+const priceOf = new Map();            // clave -> euros, null (sin precio) o undefined (aún no se sabe)
+function priceTxt(key) {
+  if (!priceOf.has(key)) return "";
+  const v = priceOf.get(key);
+  return v == null ? `<span class="muted">${t("sin precio", "no price")}</span>` : (imgKind(key) === "skin" ? t("desde ", "from ") : "") + fmtEur(v);
+}
+async function wantPrices(keys) {
+  keys = keys.filter(k => !priceOf.has(k));
+  if (!keys.length) return;
+  keys.forEach(k => priceOf.set(k, undefined));
+  const r = await post("/api/visor3d/precios", { keys }).catch(() => null);
+  if (!r || !r.ok) { keys.forEach(k => priceOf.delete(k)); return; }     // sin conexión: se vuelve a intentar luego
+  for (const k of keys) priceOf.set(k, r.prices[k] ?? null);
+  for (const k of keys) document.querySelectorAll(`[data-p="${CSS.escape(k)}"]`).forEach(el => { el.innerHTML = priceTxt(k); });
+}
+
+// Pegatinas y llavero son de cada arma: al cambiar a otra skin (p. ej. tras cargar una de tu inventario) se quitan
+function decoClear(weapon) {
+  const d = st.deco && st.deco[weapon];
+  if (!d || (!d.stickers.length && !d.kc)) return;
+  if (weapon === st.weapon) {
+    d.stickers.forEach(it => { if (it.obj) { it.obj.geometry.dispose(); it.obj.parent && it.obj.parent.remove(it.obj); it.obj = null; } });
+    if (S.kc) { S.kc.parent && S.kc.parent.remove(S.kc); S.kc = null; }
+  }
+  st.deco[weapon] = { stickers: [], kc: null };
+  edSel = -1; placing = false;
+  save();
+}
+
 function dlgPick(x) {
   if (!x) return;
   dlg.close();
   if (fp) fpExit();
+  if (x.kit && (x.weapon !== st.weapon || x.kit !== st.kit)) { decoClear(x.weapon); if (x.weapon === st.weapon) { edRender(); priceRender(); } }
   if (x.type === "sticker" || x.type === "keychain") {
     st.weapon = x.type === "sticker" ? "__stickers" : "__keychains"; save(); syncMode();
     showExtra(x.type, x.src);
