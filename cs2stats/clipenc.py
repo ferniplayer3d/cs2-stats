@@ -23,7 +23,6 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlparse
 
-import numpy as np
 
 from . import db
 from .config import DATA_DIR, ROOT
@@ -427,12 +426,11 @@ def _recv_exact(s, n, buf):
 
 
 def _unmask(view, mask):
-    a = np.frombuffer(view, dtype=np.uint8)
-    n4 = len(a) - len(a) % 4
-    if n4:
-        a[:n4].view(np.uint32).__ixor__(np.frombuffer(mask, dtype=np.uint32)[0])
-    for i in range(n4, len(a)):
-        a[i] ^= mask[i % 4]
+    # XOR de todo el bloque de una vez como un entero grande (sin numpy y casi igual de rápido)
+    n = len(view)
+    if n:
+        key = (bytes(mask) * (n // 4 + 1))[:n]
+        view[:] = (int.from_bytes(view, "little") ^ int.from_bytes(key, "little")).to_bytes(n, "little")
 
 
 def _ws_conn(s):

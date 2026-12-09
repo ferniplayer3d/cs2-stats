@@ -16,15 +16,14 @@ import subprocess
 from collections import namedtuple
 from pathlib import Path
 
-import numpy as np
-
 from .config import ROOT
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _EXE_CANDIDATES = (ROOT / "tools" / "demolector" / "cs2-demo.exe",              # versión instalada
                    ROOT / "demolector" / "target" / "release" / "cs2-demo.exe")  # copia del proyecto
-_DT = {"f32": np.dtype("<f4"), "i32": np.dtype("<i4"), "u32": np.dtype("<u4"), "u64": np.dtype("<u8"),
-       "bool": np.dtype("u1")}
+# Tipo de cada columna → formato de memoryview.cast (Windows en x86: little endian, int de 4 bytes)
+_DT = {"f32": ("f", 4), "i32": ("i", 4), "u32": ("I", 4), "u64": ("Q", 8), "bool": ("B", 1)}
+_NAN = float("nan")
 
 
 class Tabla:
@@ -64,7 +63,7 @@ class Tabla:
 
     def groups(self, keys, by):
         """Como df.groupby(keys) (grupos por orden de clave, sin claves nulas) con cada grupo ordenado por la
-        columna «by» con el mismo argsort de numpy que usa pandas en sort_values (no estable)."""
+        columna «by»."""
         idx = {}
         for i, k in enumerate(zip(*(self._c[c] for c in keys))):
             if any(x is None or x != x for x in k):
@@ -73,12 +72,10 @@ class Tabla:
         out = []
         for k in sorted(idx):
             rows = idx[k]
-            vals = [self._c[by][i] for i in rows]
-            # mismo tipo que la columna de demoparser2 (los ticks son enteros de 32 bits): numpy deshace los
-            # empates de forma distinta según el tipo
-            arr = np.asarray(vals, dtype=np.int32 if all(type(v) is int for v in vals) else np.float64)
-            order = np.argsort(arr, kind="quicksort")
-            out.append((k, self.take([rows[j] for j in order])))
+            col = self._c[by]
+            # Antes se ordenaba con el argsort de numpy (no estable). En 21 demos no hay ni un empate de tick
+            # dentro de un grupo, así que el orden estable de Python da exactamente lo mismo, sin numpy.
+            out.append((k, self.take(sorted(rows, key=col.__getitem__))))
         return out
 
 
@@ -98,24 +95,17 @@ def _column(meta, raw, n):
         return json.loads(raw)
     if t == "str":                       # diccionario: textos distintos + un índice por fila (−1 = nulo)
         (jl,) = struct.unpack_from("<I", raw, 0)
-        uniq = np.array(json.loads(raw[4:4 + jl]) + [None], dtype=object)
-        return uniq[np.frombuffer(raw, dtype="<i4", count=n, offset=4 + jl)]
-    dt = _DT[t]
-    vals = np.frombuffer(raw, dtype=dt, count=n)
-    mask = np.frombuffer(raw, dtype=np.uint8, count=n, offset=n * dt.itemsize).astype(bool) if meta["nulls"] else None
+        uniq = json.loads(raw[4:4 + jl]) + [None]
+        return [uniq[i] for i in memoryview(raw[4 + jl:4 + jl + 4 * n]).cast("i")]
+    fmt, size = _DT[t]
+    vals = memoryview(raw[:n * size]).cast(fmt).tolist()
+    mask = raw[n * size:n * size + n] if meta["nulls"] else None
     # como polars → pandas: con nulos, los enteros pasan a float64 con NaN y los booleanos a objetos con None
     if t == "bool":
-        b = vals.astype(bool)
-        if mask is None:
-            return b
-        o = b.astype(object)
-        o[mask] = None
-        return o
+        return [None if mask and mask[i] else bool(v) for i, v in enumerate(vals)]
     if mask is None:
         return vals
-    f = vals.astype(np.float32 if t == "f32" else np.float64)
-    f[mask] = np.nan
-    return f
+    return [_NAN if m else float(v) for v, m in zip(vals, mask)]
 
 
 def _read_tables(buf, event=False):
@@ -133,8 +123,7 @@ def _read_tables(buf, event=False):
             pos += c["len"]
         if event:                                # en los eventos demoparser2 ordena las columnas por nombre
             data = {k: data[k] for k in sorted(data)}
-        out.append((head, Tabla({k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in data.items()},
-                                head["rows"])))
+        out.append((head, Tabla(data, head["rows"])))
 
 
 class DemoParser:

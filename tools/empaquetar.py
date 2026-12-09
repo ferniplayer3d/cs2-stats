@@ -72,7 +72,10 @@ def copy_python():
                                                   "pyarrow.libs", "tqdm", "tqdm-*",
                                                   # ni pandas (el lector devuelve listas, cs2stats/demoparse.py)
                                                   "pandas", "pandas-*", "pandas.libs", "dateutil",
-                                                  "python_dateutil-*", "tzdata", "tzdata-*"))
+                                                  "python_dateutil-*", "tzdata", "tzdata-*",
+                                                  # ni numpy (demoparse y clipenc ya no lo usan; el traductor
+                                                  # tampoco lo necesita para traducir)
+                                                  "numpy", "numpy-*", "numpy.libs"))
     copy_demolector()
 
 

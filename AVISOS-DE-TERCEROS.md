@@ -72,7 +72,6 @@ SOFTWARE.
 |---|---|
 | Flask, Werkzeug, Jinja2, MarkupSafe, itsdangerous, click | BSD-3-Clause |
 | blinker | MIT |
-| numpy | BSD-3-Clause (y licencias compatibles de sus partes) |
 | vpk, PyYAML | MIT |
 | Pillow | MIT-CMU (HPND) |
 | lz4, colorama | BSD |
