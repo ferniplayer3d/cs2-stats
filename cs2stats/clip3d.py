@@ -835,6 +835,9 @@ def _run(items, opts):
     window = size   # CS2 siempre en 16:9 (1920×1080…), como se juega
     if vertical:    # el vídeo, de pie (1080×1920…): OBS recorta el centro de la imagen de CS2
         size = (size[1], size[0])
+        # la franja central es solo un 32 % del ancho: CS2 se abre lo más grande posible (pide 4K y Windows
+        # lo deja al tamaño del monitor) para que el recorte salga nítido también a 1080p o 720p
+        window = RESOLUTIONS["2160"]
     fps = 30 if str(opts.get("fps")) == "30" else 60
     t_start = time.time()
     try:
