@@ -729,7 +729,7 @@ function render() {
         <input id="v3SR" type="range" min="0" max="1000" step="1"></div>
       <div class="v3-row v3-tools">
         <button class="btn ghost" id="v3Rot"></button>
-        <button class="btn ghost" id="v3Reset">${t("Centrar", "Reset view")}</button>
+        <button class="btn ghost" id="v3Reset">${t("Vista por defecto", "Default view")}</button>
         <button class="btn ghost" id="v3Png">${t("Captura", "Screenshot")}</button>
       </div>
       <label class="v3-l v3-res">${t("Luz y reflejos", "Lighting")}<select id="v3Env">${[["mirage", "Mirage"], ["dust2", "Dust II"], ["anubis", "Anubis"], ["inferno", "Inferno"], ["nuke", "Nuke"], ["overpass", "Overpass"], ["vertigo", "Vertigo"], ["train", "Train"], ["italy", "Italy"], ["office", "Office"]].map(([i, n]) => `<option value="map:${i}">${t("Cielo de", "Sky of")} ${n}</option>`).join("")}<option value="sky">${t("Cielo despejado con sol", "Clear sky with sun")}</option><option value="studio">${t("Estudio", "Studio")}</option></select></label>
@@ -737,6 +737,7 @@ function render() {
       <label class="v3-l v3-res">${t("Calidad de la textura", "Texture quality")}<select id="v3Res"><option value="1024">1024</option><option value="2048">2048</option><option value="4096">4096</option></select></label>
     </aside>
     <section class="card v3-stage"><canvas id="v3C"></canvas><div class="v3-msg" id="v3Msg"></div><div class="v3-name" id="v3Name"></div>
+      <button class="v3-home" id="v3Home" title="${t("Volver a la vista por defecto (tecla Inicio)", "Back to the default view (Home key)")}">⟲ ${t("Vista por defecto", "Default view")}</button>
       <div class="v3-help">${t("Izquierdo: girar · Central: mover · Rueda: acercar · Doble clic: girar sobre ese punto", "Left: rotate · Middle: move · Wheel: zoom · Double-click: orbit that point")}</div></section>
   </div>
   <p class="aim-note">${t("Modelo, texturas y shader salen de tu propia instalación de CS2 (solo se leen) y se guardan en este PC. La skin se pinta con el shader original de CS2 («csgo_customweapon» y, en los guantes, «csgo_customglove»), descompilado y traducido a WebGL; el patrón se reparte con el seed igual que en el juego. La luz y el fondo no son los del inventario del juego.",
@@ -760,7 +761,11 @@ function render() {
   $("#v3SR").oninput = e => setS(e.target.value);
   $("#v3Rand").onclick = () => setS(Math.floor(Math.random() * 1001));
   $("#v3Rot").onclick = () => { autoRot = !autoRot; syncAuto(); };
-  $("#v3Reset").onclick = () => { if (S.group.children[0]) { S.group.rotation.set(0, 0, 0); frameModel(S.group.children[0]); } };
+  const home = () => { if (S.group.children[0]) { S.group.rotation.set(0, 0, 0); frameModel(S.group.children[0]); } };
+  $("#v3Reset").onclick = home;
+  $("#v3Home").onclick = home;
+  S.canvas.tabIndex = 0;      // la tecla Inicio funciona con el visor enfocado (tras hacer clic en él)
+  S.canvas.addEventListener("keydown", e => { if (e.key === "Home") { e.preventDefault(); home(); } });
   $("#v3Png").onclick = () => {
     const a = document.createElement("a");
     a.href = S.renderer.domElement.toDataURL("image/png");
