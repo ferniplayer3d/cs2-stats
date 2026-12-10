@@ -1476,8 +1476,10 @@ def clip3d_start():
     from cs2stats import clip3d
     b = request.get_json(silent=True) or {}
     try:
+        # «cuts»: los tramos importantes de la jugada (opción «Con cortes»); sin ellos, se graba entera
         items = [{"match_id": int(x["match_id"]), "round": int(x.get("round") or 0),
                   "t0": int(x["t0"]), "t1": int(x["t1"]),
+                  "cuts": [[int(c0), int(c1)] for c0, c1 in (x.get("cuts") or [])[:20] if int(c1) > int(c0)] or None,
                   "title": str(x.get("title") or "")[:24], "sub": str(x.get("sub") or "")[:90]} for x in b.get("items") or []]
         return jsonify(clip3d.start(items, b.get("name") or "cs2-3d", {"hud": b.get("hud"), "q": str(b.get("q") or "1080"),
                                                                      "fps": str(b.get("fps") or "60"), "pre": 1,
