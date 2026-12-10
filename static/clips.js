@@ -78,9 +78,29 @@ async function clipSegment(h, onWait) {
   // Clutch o ACE: se ve el cartel de ronda ganada si llega poco después de tu última baja
   if ((h.kinds.includes("clutch") || h.kinds.includes("ace")) && rd.end_tick - t1 < 6 * TR) t1 = Math.max(t1, rd.end_tick + 1.2 * TR);
   if (h.death_tick) t1 = Math.max(t1, h.death_tick + 3 * TR);   // errores: hasta poco después de tu muerte
+  const t1full = Math.min(rd.end, t1);   // sin el tope de 60 s (los clips 3D con cortes llegan hasta el final)
   t1 = Math.min(rd.end, t1, t0 + 60 * TR);
   const W = await Promise.all([...new Set(rd.kills.map(k => k.w))].map(async w => [w, await weaponImg(w)]));
-  return { h, src, rd, me, mine, t0, t1, icons: Object.fromEntries(W) };
+  return { h, src, rd, me, mine, t0, t1, t1full, icons: Object.fromEntries(W) };
+}
+
+// Clips 3D «con cortes»: solo lo importante de la jugada. Cada baja tuya, con 3 s antes y 2 s después (tu muerte
+// y el final de un clutch o ACE, igual); si entre dos tramos hay menos de CUT_GAP s, se quedan juntos para no
+// meter cortes de un instante. Si cortar ahorra poco (menos de CUT_MIN s), la jugada va entera.
+const CUT_GAP = 4, CUT_MIN = 5;
+function clipCuts(s) {
+  const TR = Replay.engine.TR, h = s.h, lo = s.t0, hi = s.t1full;
+  const w = s.mine.map(k => [k.t - 3 * TR, k.t + 2 * TR]);
+  if (h.death_tick) w.push([h.death_tick - 2 * TR, h.death_tick + 3 * TR]);
+  if ((h.kinds.includes("clutch") || h.kinds.includes("ace")) && s.rd.end_tick && s.rd.end_tick <= hi) w.push([s.rd.end_tick - TR, s.rd.end_tick + 1.2 * TR]);
+  const cuts = [];
+  for (const [a, b] of w.map(([a, b]) => [Math.max(lo, a), Math.min(hi, b)]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0])) {
+    const last = cuts[cuts.length - 1];
+    if (last && a - last[1] < CUT_GAP * TR) last[1] = Math.max(last[1], b); else cuts.push([a, b]);
+  }
+  const keep = cuts.reduce((n, [a, b]) => n + b - a, 0);
+  if (!cuts.length || (s.t1full - s.t0) - keep < CUT_MIN * TR) return null;   // poco que cortar: entera
+  return cuts.map(([a, b]) => [Math.round(a), Math.round(b)]);
 }
 
 // ---------------------------------------------------------------- composición de cada fotograma
@@ -981,7 +1001,7 @@ async function startClipJob(moments) {
 // =====================================================================
 const C3_KEY = "cs2fp.clip3d";
 let c3Recheck = null;
-const c3Opts = Object.assign({ hud: "full", fps: "60" }, (() => { try { return JSON.parse(localStorage.getItem(C3_KEY) || "{}"); } catch { return {}; } })());
+const c3Opts = Object.assign({ hud: "full", fps: "60", cuts: "auto" }, (() => { try { return JSON.parse(localStorage.getItem(C3_KEY) || "{}"); } catch { return {}; } })());
 let c3Check = null, c3Poll = null;
 
 async function loadClips3D() {
@@ -1010,9 +1030,14 @@ function renderClips3D() {
         : cs.running ? `${ok(false)} CS2 está abierto en modo normal: ciérralo tú y la app lo abrirá en modo herramientas al grabar`
           : `${ok(true)} CS2 cerrado (la app lo abrirá por Steam al grabar)`;
   const ready = o.installed && o.ws_enabled && cs.installed && !cs.in_match && !(cs.running && !cs.console) && c.steam;
-  const items = (d?.items || []).filter(h => c.demos.includes(h.match_id));
-  const sel = clipOrdered(items).filter(h => clipSel.has(clipKey(h)));
-  $("#c3Tag").textContent = `con CS2 y OBS · ${items.length} jugadas con demo`;
+  // La misma lista que Clips 2D. Si la demo ya no está en el disco, se descarga de Valve al grabar; las que
+  // no tienen demo (partidas solo de la GSI o que Valve ya borró) salen, pero no se pueden grabar.
+  const valve = new Set(c.valve || []), local = new Set(c.demos || []);
+  const can = h => local.has(h.match_id) || valve.has(h.match_id);
+  const items = d?.items || [];
+  const sel = clipOrdered(items).filter(h => clipSel.has(clipKey(h)) && can(h));
+  const nDl = new Set(sel.filter(h => !local.has(h.match_id)).map(h => h.match_id)).size;
+  $("#c3Tag").textContent = `con CS2 y OBS · ${items.filter(can).length} de ${items.length} jugadas con demo`;
   clearTimeout(c3Recheck);   // OBS a medio abrir o cerrar: se vuelve a mirar sola
   if (c.obs.busy) c3Recheck = setTimeout(() => { if ($("#clips3d")) loadClips3D(); }, 3000);
   box.innerHTML = `
@@ -1031,6 +1056,9 @@ function renderClips3D() {
         ${[["16:9", "Horizontal 16:9"], ["9:16", "Vertical 9:16"]].map(([v, l]) => `<button data-v="${v}"${clipOpts.fmt === v ? ' class="on"' : ""}>${l}</button>`).join("")}</div></label>
       <label class="clip-o"><span>Calidad <small class="muted">(la misma que en Clips 2D)</small></span><div class="seg" id="c3Q">
         ${[["2160", "4K"], ["1080", "1080p"], ["720", "720p"]].map(([v, l]) => `<button data-v="${v}"${clipOpts.q === v ? ' class="on"' : ""}>${l}</button>`).join("")}</div></label>
+      <label class="clip-o"><span>Duración</span><div class="seg" id="c3Cuts">
+        <button data-v="auto"${c3Opts.cuts !== "full" ? ' class="on"' : ""} title="Salta los ratos sin nada entre baja y baja">Con cortes (solo lo importante)</button>
+        <button data-v="full"${c3Opts.cuts === "full" ? ' class="on"' : ""} title="La jugada seguida, sin saltos">Completo</button></div></label>
       <label class="clip-o"><span>Fotogramas</span><div class="seg" id="c3Fps">
         ${[["60", "60 fps"], ["30", "30 fps"]].map(([v, l]) => `<button data-v="${v}"${c3Opts.fps === v ? ' class="on"' : ""}>${l}</button>`).join("")}</div></label>
       ${clipOpts.fmt === "9:16" ? `<p class="muted" style="margin:0;font-size:.85em">En vertical, CS2 se graba igual que en horizontal (16:9) y OBS recorta la franja central 9:16, el formato de TikTok, Reels y Shorts: lo de los lados (radar, killfeed, munición) queda fuera. Para que el recorte salga nítido, CS2 se abre siempre a la máxima resolución que admite tu monitor. El vídeo sale a ${({ 2160: "2160×3840", 1080: "1080×1920", 720: "720×1280" })[clipOpts.q] || "1080×1920"}.</p>` : ""}
@@ -1038,14 +1066,15 @@ function renderClips3D() {
     </div>
     ${items.length ? `
     <div class="clip-bar">
-      <div class="clip-bar-l">${clipOrderSeg().replace('id="coOrder"', 'id="c3Order"')}<span><b>${sel.length}</b> ${sel.length === 1 ? "jugada elegida" : "jugadas elegidas"} con demo <span class="muted">· se eligen en la lista de Clips 2D</span></span></div>
+      <div class="clip-bar-l">${clipOrderSeg().replace('id="coOrder"', 'id="c3Order"')}<span><b>${sel.length}</b> ${sel.length === 1 ? "jugada elegida" : "jugadas elegidas"} con demo <span class="muted">· se eligen en la lista de Clips 2D</span>${nDl ? ` <span class="muted">${nDl === 1 ? "· 1 demo se descargará de Valve al empezar" : `· ${nDl} demos se descargarán de Valve al empezar`}</span>` : ""}</span></div>
       <div class="clip-actions"><button class="btn primary" id="c3Montage"${sel.length && ready ? "" : " disabled"}>${sel.length > 1 ? `Grabar montaje 3D (${sel.length})` : "Grabar clip 3D"}</button></div>
     </div>
     <div class="clip-list">${clipGroups(items).map(g => (g.m ? clipMatchHead(g) : "") + g.items.map(h => `<div class="clip-it c3-it">
         <span class="clip-big ${h.type}">${esc(MOM_LABEL(h).replace(" DAÑO", ""))}</span>
-        <span class="clip-txt"><b>${esc(MAPS(h.map))} · ronda ${h.round}</b><small>${h.tags.map(esc).join(" · ")} · ${shortDate(h.played_at)}</small></span>
-        <button class="btn c3-one" data-k="${clipKey(h)}"${ready ? "" : " disabled"}>🎥 Grabar 3D</button></div>`).join("")).join("")}</div>`
-      : `<div class="empty">Ninguno de tus momentos tiene la demo en el disco (se guardan las 10 últimas).</div>`}
+        <span class="clip-txt"><b>${esc(MAPS(h.map))} · ronda ${h.round}</b><small>${h.tags.map(esc).join(" · ")} · ${shortDate(h.played_at)}${
+          local.has(h.match_id) ? "" : valve.has(h.match_id) ? ` <span title="Ya no está en el disco: se descarga de los servidores de Valve al grabar">· demo en Valve</span>` : ` <span>· sin demo</span>`}</small></span>
+        <button class="btn c3-one" data-k="${clipKey(h)}"${ready && can(h) ? "" : " disabled"}${can(h) ? "" : ' title="Esta partida no tiene demo: solo se puede hacer en 2D"'}>🎥 Grabar 3D</button></div>`).join("")).join("")}</div>`
+      : `<div class="empty">Aún no hay momentos destacados con estos filtros.</div>`}
     <p class="aim-note">La app abre CS2 por Steam en su modo oficial de herramientas (<code>-tools</code>, necesita el DLC gratuito «Counter-Strike 2 Workshop Tools»), con la ventana del juego a la calidad elegida y sin el Asset Browser, le manda los comandos por VConsole, carga la demo en el instante de la jugada, pone la cámara en ti y OBS graba en tiempo real con la escena «CS2 STATS» (se crea sola; tus escenas no se tocan).
       Mientras graba, OBS se pone a esa resolución y a los fotogramas elegidos, tu micrófono y el audio del escritorio se silencian (el clip lleva solo el sonido de CS2) y CS2 suena aunque esté en segundo plano; al acabar todo vuelve a como estaba. El sonido se normaliza al guardar.
       No inyecta nada ni toca la memoria o los archivos de CS2. En modo herramientas no se pueden jugar partidas oficiales, así que al acabar la app cierra CS2 con normalidad. Mientras graba, no uses el ratón ni el teclado en CS2. El vídeo final va a tu carpeta de clips.</p>`;
@@ -1053,6 +1082,7 @@ function renderClips3D() {
   $("#c3Fmt").onclick = e => { const b = e.target.closest("button"); if (!b) return; clipOpts.fmt = b.dataset.v; saveClipOpts(); renderClipsUI(); };
   $("#c3Q").onclick = e => { const b = e.target.closest("button"); if (!b) return; clipOpts.q = b.dataset.v; saveClipOpts(); renderClips3D(); };
   $("#c3Fps").onclick = e => { const b = e.target.closest("button"); if (!b) return; c3Opts.fps = b.dataset.v; try { localStorage.setItem(C3_KEY, JSON.stringify(c3Opts)); } catch { } renderClips3D(); };
+  $("#c3Cuts").onclick = e => { const b = e.target.closest("button"); if (!b) return; c3Opts.cuts = b.dataset.v; try { localStorage.setItem(C3_KEY, JSON.stringify(c3Opts)); } catch { } renderClips3D(); };
   $("#c3Hud").onclick = e => { const b = e.target.closest("button"); if (!b) return; c3Opts.hud = b.dataset.v; try { localStorage.setItem(C3_KEY, JSON.stringify(c3Opts)); } catch { } renderClips3D(); };
   box.querySelectorAll(".c3-one").forEach(b => b.onclick = () => startClip3D([items.find(h => clipKey(h) === b.dataset.k)]));
   fitClipList(box.querySelector(".clip-list"), "c3");
@@ -1074,7 +1104,9 @@ async function startClip3D(moments) {
     items = [];
     for (const h of moments) {
       const s = await clipSegment(h, () => { $("#c3Status").textContent = "Preparando la repetición de la partida…"; });
-      items.push({ match_id: h.match_id, round: h.round, t0: Math.round(s.t0), t1: Math.round(s.t1),
+      // «Completo» llega hasta tu última baja aunque pase de 60 s (el tope del 2D dejaba fuera bajas tardías)
+      items.push({ match_id: h.match_id, round: h.round, t0: Math.round(s.t0), t1: Math.round(c3Opts.cuts === "full" ? s.t1full : s.t1),
+                   cuts: c3Opts.cuts === "full" ? null : clipCuts(s),   // tramos importantes (o la jugada entera)
                    title: MOM_LABEL(h), sub: (h.tags || []).join(" · ") });   // textos (Configuración → Clips)
     }
   } catch (e) { $("#c3Status").textContent = "No se pudo preparar: " + (e.message || e); return; }

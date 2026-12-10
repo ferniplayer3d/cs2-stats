@@ -13,15 +13,19 @@ Cómo funciona (y por qué es seguro para VAC):
   La contraseña se lee del archivo de configuración de OBS de este PC y no sale de él.
 """
 import base64
+import bz2
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import struct
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from pathlib import Path
 
@@ -411,6 +415,99 @@ def in_match():
         and not (_job and _job.get("state") == "running")
 
 
+# ================================================================ demos que ya no están en el disco
+# Los Clips 2D salen de la repetición ya analizada (guardada en la base de datos); los 3D necesitan el .dem,
+# que se borra con el tiempo. Su nombre (match730_<reserva>_<puerto>_<servidor>.dem) dice dónde lo guarda
+# Valve, así que se vuelve a descargar (unas semanas después de la partida Valve lo borra). Se guardan aparte,
+# fuera de las carpetas que escanea el importador, para que no se importen otra vez como partidas nuevas.
+DEMO_CACHE = config.DATA_DIR / "demos3d"
+DEMO_CACHE_MAX = 4
+_VALVE_NAME = re.compile(r"match730_(\d{21})_(\d{10})_(\d+)\.dem$", re.I)
+
+
+def valve_url(demo_file):
+    m = _VALVE_NAME.match(Path(demo_file or "").name)
+    return m and f"http://replay{m[3]}.valve.net/730/{m[1]}_{m[2]}.dem.bz2"
+
+
+def demo_path(demo_file):
+    """El .dem de la partida: donde se importó o, si ya no está, el descargado para los clips 3D."""
+    if not demo_file:
+        return None
+    for p in (Path(demo_file), DEMO_CACHE / Path(demo_file).name):
+        if p.is_file():
+            return p
+    return None
+
+
+def _fetch_demo(demo_file, step):
+    """Descarga de Valve la demo que ya no está en el disco (con el progreso en la página)."""
+    url = valve_url(demo_file)
+    if not url:
+        raise RuntimeError(f"La demo {Path(demo_file).name} ya no está en el disco y no se puede volver a descargar")
+    DEMO_CACHE.mkdir(parents=True, exist_ok=True)
+    dest = DEMO_CACHE / Path(demo_file).name
+    part = dest.with_suffix(".part")
+    _log("descargando", url)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "cs2stats-local"})
+        with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as out:
+            total = int(r.headers.get("Content-Length") or 0)
+            dec = bz2.BZ2Decompressor()
+            done = 0
+            while True:
+                _check_cancel()
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                done += len(chunk)
+                out.write(dec.decompress(chunk))
+                _set(step=f"{step} · {round(100 * done / total)}%" if total else step)
+        part.replace(dest)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError("Valve ya borró la demo de esa partida: no se puede grabar en 3D" if e.code == 404
+                           else f"No se pudo descargar la demo de Valve (HTTP {e.code})") from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"No se pudo descargar la demo de Valve: {e.reason}") from None
+    finally:
+        part.unlink(missing_ok=True)
+    return dest
+
+
+def _prune_demo_cache(keep):
+    """Deja solo las demos descargadas más recientes (y siempre las de esta grabación)."""
+    try:
+        files = sorted(DEMO_CACHE.glob("*.dem"), key=lambda f: f.stat().st_mtime, reverse=True)
+    except OSError:
+        return
+    for f in files[DEMO_CACHE_MAX:]:
+        if f not in keep:
+            try:
+                f.unlink()
+            except OSError:
+                pass
+
+
+def _ensure_demos(items):
+    """Antes de abrir OBS y CS2: descarga las demos de las jugadas que ya no están en el disco."""
+    ids = list(dict.fromkeys(it["match_id"] for it in items))
+    rows = {r["id"]: r["demo_file"] for r in db.q(
+        f"SELECT id, demo_file FROM matches WHERE id IN ({','.join('?' * len(ids))})", ids)}
+    paths = {}
+    missing = [i for i in ids if not demo_path(rows.get(i))]
+    for n, i in enumerate(missing):
+        if not rows.get(i):
+            raise RuntimeError(f"La partida {i} no tiene demo: no se puede grabar en 3D")
+        step = f"Descargando la demo {n + 1} de {len(missing)} de Valve" if len(missing) > 1 else "Descargando la demo de Valve"
+        _fetch_demo(rows[i], step)
+    for i in ids:
+        paths[i] = demo_path(rows.get(i))
+        if paths[i] and paths[i].parent == DEMO_CACHE:
+            os.utime(paths[i])   # recién usada: la última en borrarse
+    _prune_demo_cache(set(paths.values()))
+    return paths
+
+
 def check():
     """Estado de lo necesario para grabar (para la página)."""
     od = obs_dir()
@@ -424,9 +521,15 @@ def check():
                    "console": "cs2.exe" in names and _port_open(VCON_PORT), "in_match": in_match()},
            "steam": "steam.exe" in names,
            "ffmpeg": bool(clipenc.ffmpeg_path()),
-           "demos": [r["id"] for r in db.q("SELECT id, demo_file FROM matches WHERE demo_file IS NOT NULL")
-                     if Path(r["demo_file"]).exists()],
            "job": status()}
+    # Partidas con la demo en el disco, y las que ya no la tienen (la app solo guarda las 10 últimas y CS2
+    # vacía su carpeta replays) pero Valve aún la sirve: esas se descargan al grabar
+    out["demos"], out["valve"] = [], []
+    for r in db.q("SELECT id, demo_file FROM matches WHERE demo_file IS NOT NULL"):
+        if demo_path(r["demo_file"]):
+            out["demos"].append(r["id"])
+        elif valve_url(r["demo_file"]):
+            out["valve"].append(r["id"])
     if obs_running and out["obs"]["ws_enabled"] and not procs.tcp_listening(out["obs"]["port"]):
         out["obs"]["error"] = ("sin ventana ni WebSocket, seguramente colgado al cerrarlo: ciérralo en el "
                                "Administrador de tareas (obs64.exe) y la app lo abrirá sola")
@@ -904,6 +1007,8 @@ def _run(items, opts):
     fps = 30 if str(opts.get("fps")) == "30" else 60
     t_start = time.time()
     try:
+        demos = _ensure_demos(items)   # antes de abrir nada: una descarga puede tardar un par de minutos
+        _check_cancel()
         gsi.ignore_until(time.time() + 60)
         obs = _open_obs()
         if obs.call("GetRecordStatus").get("outputActive"):
@@ -931,9 +1036,10 @@ def _run(items, opts):
         for i, it in enumerate(items):
             _set(i=i, pct=i / len(items))
             m = db.q1("SELECT demo_file, my_steamid, my_name, map FROM matches WHERE id=?", (it["match_id"],))
-            if not m or not m["demo_file"] or not Path(m["demo_file"]).exists():
+            demo = demos.get(it["match_id"])
+            if not m or not demo or not demo.is_file():
                 raise RuntimeError(f"La demo de la partida {it['match_id']} ya no está en el disco")
-            if loaded != m["demo_file"]:
+            if loaded != demo:
                 # antes de playdemo: CS2 lee demo_ui_mode al empezar la demo (puesto después, la barra de
                 # control salía en el vídeo con el ratón encima de la ventana, 3 dic 2026). Además, que
                 # CS2 dibuje y suene aunque su ventana no tenga el foco (si no, la captura podía quedarse
@@ -960,62 +1066,70 @@ def _run(items, opts):
                         nc.send(f"{cv} {val}")
                 _set(step=f"Jugada {i + 1} de {len(items)}: abriendo la demo en CS2…")
                 i0 = nc.mark()
-                nc.send(f'playdemo "{Path(m["demo_file"])}"')
+                nc.send(f'playdemo "{demo}"')
                 _wait_demo_loaded(nc, i0)
-                loaded = m["demo_file"]
+                loaded = demo
                 if opts.get("hud") == "killfeed":
                     nc.send("cl_draw_only_deathnotices 1")
                     hud_set = True
-            t0, t1 = int(it["t0"]), int(it["t1"])
-            pre = int(opts.get("pre", 1) * TICKRATE)
-            _set(step=f"Jugada {i + 1} de {len(items)}: buscando la ronda {it.get('round', '')}…")
-            i0 = nc.mark()
-            nc.send("demo_pause", f"demo_gototick {max(0, t0 - pre)}")
-            nc.sync(15)
-            _sleep(2.5)
-            bad = _demo_error(nc.since(i0))
-            if bad or not nc.alive:
-                raise RuntimeError("CS2 falló al saltar a la jugada: " + (bad or "se cerró"))
-            if m["my_name"]:   # spec_lock_to_accountid ya no existe en CS2: se sigue por nombre
-                nc.send(f'spec_player "{m["my_name"]}"')
-            nc.sync(5)
-            _sleep(0.8)
-            _set(step=f"Jugada {i + 1} de {len(items)}: grabando…")
-            if texts is not None:
-                try:
-                    lower = " · ".join(x for x in (m["my_name"], _map_name(m["map"]), f"Ronda {it.get('round')}" if it.get("round") else "",
-                                                   it.get("sub")) if x)
-                    texts_set(obs, texts, title=it.get("title") or None, lower=lower)
-                except ObsError as e:
-                    _log("textos:", e)
-            obs.call("StartRecord")
-            t = time.time()
-            while not obs.call("GetRecordStatus").get("outputActive"):
-                if time.time() - t > 10:
-                    raise RuntimeError("OBS no empezó a grabar")
-                _sleep(0.1)
-            _sleep(0.3)
-            nc.send("demo_resume")
-            dur = (t1 - t0 + pre) / TICKRATE
-            t = time.time()
-            title_on = texts is not None and bool(it.get("title"))
-            while time.time() - t < dur:
-                _set(pct=(i + (time.time() - t) / dur) / len(items))
-                if title_on and time.time() - t > 2.5:   # el título grande, solo al empezar la jugada
-                    title_on = False
+            # Tramos de la jugada: entera, o solo lo importante (cada baja con unos segundos antes y después;
+            # los ratos sin nada entre medias se saltan y las grabaciones se unen al final)
+            parts = [(int(a), int(b)) for a, b in (it.get("cuts") or [])] or [(int(it["t0"]), int(it["t1"]))]
+            # 1 s antes del primer tramo, para que CS2 ya esté en marcha; los demás ya empiezan antes de la baja
+            pres = [int(opts.get("pre", 1) * TICKRATE)] + [0] * (len(parts) - 1)
+            total = sum(b - a + pr for (a, b), pr in zip(parts, pres)) / TICKRATE or 1
+            done = 0.0
+            for j, ((t0, t1), pre) in enumerate(zip(parts, pres)):
+                tag = f"Jugada {i + 1} de {len(items)}" + (f" (tramo {j + 1} de {len(parts)})" if len(parts) > 1 else "")
+                _set(step=f"{tag}: buscando la ronda {it.get('round', '')}…" if j == 0 else f"{tag}: saltando al momento siguiente…")
+                i0 = nc.mark()
+                nc.send("demo_pause", f"demo_gototick {max(0, t0 - pre)}")
+                nc.sync(15)
+                _sleep(2.5 if j == 0 else 1.5)
+                bad = _demo_error(nc.since(i0))
+                if bad or not nc.alive:
+                    raise RuntimeError("CS2 falló al saltar a la jugada: " + (bad or "se cerró"))
+                if m["my_name"]:   # spec_lock_to_accountid ya no existe en CS2: se sigue por nombre
+                    nc.send(f'spec_player "{m["my_name"]}"')
+                nc.sync(5)
+                _sleep(0.8)
+                _set(step=f"{tag}: grabando…")
+                title_on = texts is not None and bool(it.get("title")) and j == 0   # el título, solo al empezar
+                if texts is not None:
                     try:
-                        texts_set(obs, {TITLE_SRC: texts[TITLE_SRC]}, title=None)
-                    except ObsError:
-                        pass
-                _sleep(0.25)
-            nc.send("demo_pause")
-            r = obs.call("StopRecord")
-            path = r.get("outputPath")
-            if not path:
-                raise RuntimeError("OBS no dijo dónde guardó la grabación")
-            pieces.append(path)
-            _wait_obs_file(obs, path)
-            _log("pieza", path, os.path.getsize(path))
+                        lower = " · ".join(x for x in (m["my_name"], _map_name(m["map"]), f"Ronda {it.get('round')}" if it.get("round") else "",
+                                                       it.get("sub")) if x)
+                        texts_set(obs, texts, title=(it.get("title") or None) if title_on else None, lower=lower)
+                    except ObsError as e:
+                        _log("textos:", e)
+                obs.call("StartRecord")
+                t = time.time()
+                while not obs.call("GetRecordStatus").get("outputActive"):
+                    if time.time() - t > 10:
+                        raise RuntimeError("OBS no empezó a grabar")
+                    _sleep(0.1)
+                _sleep(0.3)
+                nc.send("demo_resume")
+                dur = (t1 - t0 + pre) / TICKRATE
+                t = time.time()
+                while time.time() - t < dur:
+                    _set(pct=(i + (done + time.time() - t) / total) / len(items))
+                    if title_on and time.time() - t > 2.5:   # el título grande, solo al empezar la jugada
+                        title_on = False
+                        try:
+                            texts_set(obs, {TITLE_SRC: texts[TITLE_SRC]}, title=None)
+                        except ObsError:
+                            pass
+                    _sleep(0.25)
+                nc.send("demo_pause")
+                done += dur
+                r = obs.call("StopRecord")
+                path = r.get("outputPath")
+                if not path:
+                    raise RuntimeError("OBS no dijo dónde guardó la grabación")
+                pieces.append(path)
+                _wait_obs_file(obs, path)
+                _log("pieza", path, os.path.getsize(path))
         _set(step="Guardando el vídeo en tu carpeta…", pct=0.99)
         dest = _finalize(pieces, _job["name"], opts.get("dest"))
         try:   # música de fondo (Configuración → Clips), si la elegiste
