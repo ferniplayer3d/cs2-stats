@@ -38,6 +38,9 @@ async function renderClipsOptsPage(d) {
     <div class="item"><b>Textos en los clips 3D</b>
       <label class="switch"><input type="checkbox" id="coTextos" ${d.textos ? "checked" : ""}> Poner encima del vídeo el título de la jugada (p. ej. «4K») y una línea con tu nombre, el mapa y la ronda</label>
       <p class="aim-note">Los pone OBS mientras graba, con dos fuentes de texto de la escena «CS2 STATS» (tus escenas no se tocan). Los clips 2D ya llevan su propio rótulo.</p></div>
+    <div class="item"><b>Rayos X en los clips 3D</b>
+      <label class="switch"><input type="checkbox" id="coRayosX" ${d.rayos_x ? "checked" : ""}> Mostrar a los jugadores a través de las paredes (rayos X de CS2)</label>
+      <p class="aim-note">Al ver una demo, CS2 dibuja la silueta de todos los jugadores a través de las paredes. Desactivado, el clip se ve como lo viste tú en la partida. Al acabar de grabar, CS2 vuelve a quedar como lo tenías.</p></div>
     <div class="item"><b>Música de fondo</b>
       <label class="switch"><input type="checkbox" id="coMusOn" ${d.musica_on ? "checked" : ""}${d.musica ? "" : " disabled"}> Añadir música a los clips 2D y 3D</label>
       <div class="co-mus"><button class="btn sm" id="coMusPick">${d.musica ? "Cambiar canción" : "Elegir canción…"}</button>
@@ -48,6 +51,7 @@ async function renderClipsOptsPage(d) {
   const save = async b => renderClipsOptsPage(await post("/api/clips/opciones", b));
   $("#coAviso").onchange = e => save({ aviso: e.target.checked });
   $("#coTextos").onchange = e => save({ textos: e.target.checked });
+  $("#coRayosX").onchange = e => save({ rayos_x: e.target.checked });
   $("#coMusOn").onchange = e => save({ musica_on: e.target.checked });
   $("#coVol").oninput = e => { $("#coVolV").textContent = e.target.value + " %"; };
   $("#coVol").onchange = e => save({ volumen: +e.target.value });

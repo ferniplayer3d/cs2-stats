@@ -1008,6 +1008,11 @@ def _run(items, opts):
     t_start = time.time()
     try:
         demos = _ensure_demos(items)   # antes de abrir nada: una descarga puede tardar un par de minutos
+        try:
+            from . import clipextras
+            xray = clipextras.settings()["rayos_x"]
+        except Exception:   # noqa: BLE001 — sin ajustes legibles, como viene por defecto: sin rayos X
+            xray = False
         _check_cancel()
         gsi.ignore_until(time.time() + 60)
         obs = _open_obs()
@@ -1050,9 +1055,9 @@ def _run(items, opts):
                 # Estos tres solo se tocan si CS2 los reconoce (default None: si no responde, no se cambian)
                 for cv, val, default in (("demo_ui_mode", "0", "2"), ("r_always_render_all_windows", "1", "false"),
                                         ("snd_mute_losefocus", "0", "true"),
-                                        # sin rayos X: al ver una demo, CS2 dibuja la silueta de los
-                                        # jugadores a través de las paredes, y en el clip delataba a los rivales
-                                        ("spec_show_xray", "0", "1"),
+                                        # rayos X (Configuración → Clips; por defecto, quitados): al ver una
+                                        # demo, CS2 dibuja la silueta de los jugadores a través de las paredes
+                                        ("spec_show_xray", "1" if xray else "0", "1"),
                                         ("fps_max", str(fps * 2), None), ("fps_max_tools", str(fps * 2), None),
                                         ("engine_no_focus_sleep", "0", None)):
                     if cv not in restore:

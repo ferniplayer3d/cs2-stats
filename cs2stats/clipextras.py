@@ -26,13 +26,16 @@ def settings():
     mus = db.get_setting("clips_musica") or ""
     return {"aviso": db.get_setting("clips_aviso", "1") == "1",
             "textos": db.get_setting("clips_textos", "1") == "1",
+            # rayos X de CS2 en los clips 3D (siluetas a través de las paredes): por defecto, quitados
+            "rayos_x": db.get_setting("clips_rayos_x", "0") == "1",
             "musica": mus if mus and Path(mus).is_file() else "",
             "musica_on": db.get_setting("clips_musica_on", "0") == "1" and bool(mus) and Path(mus).is_file(),
             "volumen": int(db.get_setting("clips_musica_vol", "30"))}
 
 
 def save_settings(b):
-    for k, key in (("aviso", "clips_aviso"), ("textos", "clips_textos"), ("musica_on", "clips_musica_on")):
+    for k, key in (("aviso", "clips_aviso"), ("textos", "clips_textos"), ("rayos_x", "clips_rayos_x"),
+                   ("musica_on", "clips_musica_on")):
         if k in b:
             db.set_setting(key, "1" if b[k] else "0")
     if "volumen" in b:
