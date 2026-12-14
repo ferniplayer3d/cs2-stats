@@ -398,11 +398,15 @@ function niceTicks(lo, hi, n) {
   const out = []; for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(+v.toFixed(6));
   return out;
 }
-// Rating coloreado (solo el número): < 1 rojo · 1–1,5 naranja · 1,5–2 verde · > 2 dorado
+// Rating coloreado (solo el número), con los tramos orientativos del rating 3.0 (1,00 = media):
+// < 0,95 por debajo (rojo) · 0,95–1,09 en la media (naranja) · 1,10–1,29 muy bueno (verde) · ≥ 1,30 nivel excepcional (dorado)
+const RATING_TIERS = [[0.95, "rt-low", "Por debajo de la media"], [1.10, "rt-mid", "En la media"],
+  [1.30, "rt-good", "Muy bueno"], [Infinity, "rt-elite", "Nivel excepcional"]];
+const ratingTier = v => RATING_TIERS.find(([hi]) => v < hi);
 function ratingNum(v) {
   if (v == null || Number.isNaN(v)) return "—";
-  const cls = v < 1 ? "rt-low" : v < 1.5 ? "rt-mid" : v <= 2 ? "rt-good" : "rt-elite";
-  return `<span class="rt ${cls}">${fmt(v, 2)}</span>`;
+  const [, cls, name] = ratingTier(v);
+  return `<span class="rt ${cls}" title="${name}">${fmt(v, 2)}</span>`;
 }
 const RL = I18N.lang === "es" ? { W: "V", L: "D", T: "E" } : { W: "W", L: "L", T: "D" };   // victoria/derrota/empate
 const resLabel = r => (I18N.lang === "es" ? { W: "V", L: "D", T: "E" } : { W: "W", L: "L", T: "D" })[r] || "…";

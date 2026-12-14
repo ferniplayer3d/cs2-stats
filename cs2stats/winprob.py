@@ -11,10 +11,24 @@ tiempo de compra. Sin jugadores de un bando la ronda está decidida (o casi: con
 vivos, los CT aún tienen que desactivarla). Los coeficientes se ajustaron con las rondas de tus demos
 (fit() abajo) partiendo de valores razonables, para que no se vayan con pocas partidas.
 
-Rating 3.0: HLTV no publica la fórmula. Este usa sus mismas piezas, cada una comparada con un jugador medio
-(1,00 = medio): kills ajustadas por economía (matar a alguien con mucho peor equipo cuenta menos), daño
-(ADR), supervivencia, KAST, rondas con varias kills y «round swing» (cuánto cambia cada acción tuya la
-probabilidad de que tu equipo gane la ronda, según el modelo de arriba).
+Cada mapa tiene su propio término D (unos mapas favorecen al CT más que otros: HLTV usa probabilidades
+propias de cada mapa desde octubre de 2026). Con la bomba plantada, cuando ya no da tiempo a desactivarla
+(menos de 10 s, o de 5 s si algún CT vivo lleva kit) la ronda está perdida para el CT.
+
+Rating 3.0: HLTV no publica la fórmula. Este usa sus mismas seis piezas, cada una comparada con un jugador
+medio (1,00 = medio de tus partidas), con los ajustes que HLTV ha explicado:
+- Kills ajustadas por economía: matar a alguien mucho peor equipado cuenta menos (unos 0,5 a un rival con la
+  pistola inicial) y a alguien mejor equipado, más.
+- Daño (ADR).
+- Supervivencia, según lo difícil del duelo: morir contra alguien mucho mejor equipado cuenta menos.
+- KAST (la asistencia exige más de 40 de daño o un cegado: lo marca CS2 en la demo).
+- Rondas con varias kills.
+- Round Swing: cuánto cambian tus acciones la probabilidad de que tu equipo gane la ronda. Es de suma cero
+  (lo que gana el que mata lo pierde la víctima); el mérito se reparte con quien asiste y con el compañero
+  al que intercambias; ninguna baja resta swing al que la hace y las bajas con la bomba ya imposible de
+  desactivar no suman.
+Pesos: tras el reequilibrio de HLTV (oct 2025) las kills pesan más y Round Swing, KAST y multikills menos;
+daño y supervivencia quedan como en el reparto igualado del principio.
 """
 import math
 from collections import defaultdict
@@ -26,8 +40,14 @@ TRADE = 5 * TICKRATE
 BUY = 6 * TICKRATE          # el equipo se mira 6 s después de acabar el tiempo de compra
 
 # Coeficientes del modelo (ver fit())
-A, B, C, D = 1.97, 0.53, 0.91, -0.02   # ajustados el 5 dic 2026 con 384 rondas (19 partidas)
-PLANTED_NO_T = 0.86         # CT sin rivales vivos pero con la bomba puesta: aún tiene que desactivarla
+A, B, C, D = 1.96, 0.63, 0.81, 0.0     # ajustados el 15 dic 2026 con 699 rondas (34 partidas)
+PLANTED_NO_T = 0.94         # CT sin rivales vivos y con la bomba puesta aún desactivable: ganó 73 de 78
+# Término propio de cada mapa (se suma a D; positivo = favorece al CT). Ajustado con fuerte regularización:
+# con unas decenas de rondas por mapa se queda cerca de 0
+MAP_D = {"de_mirage": 0.11, "de_cache": 0.05, "de_dust2": 0.01, "de_nuke": -0.01, "de_ancient": -0.01,
+         "de_cbble": -0.02, "de_inferno": -0.05, "de_anubis": -0.07}
+BOMB_TIME = 41 * TICKRATE   # de «plantada» a «explota» en tus demos (temporizador de 40 s y el aviso final)
+DEFUSE, DEFUSE_KIT = 10 * TICKRATE, 5 * TICKRATE
 
 PRICE = {
     "glock": 200, "usp_silencer": 200, "hkp2000": 200, "p250": 300, "elite": 300, "fiveseven": 500, "tec9": 500,
@@ -40,15 +60,19 @@ PRICE = {
 }
 
 # Rating 3.0: referencias de un jugador medio y peso de cada pieza
-# (medias de los 190 jugadores de tus 19 partidas con demo, 5 dic 2026)
-REF = {"kpr": 0.69, "adr": 79.0, "spr": 0.275, "kast": 0.70, "rmk": 1.35}
-SWING_AVG = 0.016           # swing medio por ronda (sale positivo: las muertes intercambiadas solo restan la mitad)
-W = {"kill": 0.22, "dmg": 0.18, "surv": 0.10, "kast": 0.12, "multi": 0.10, "swing": 0.28}
+# (medias de los 339 jugadores de tus 34 partidas con demo, 15 dic 2026; kpr y spr ya ajustadas por economía)
+REF = {"kpr": 0.685, "adr": 78.4, "spr": 0.235, "kast": 0.695, "rmk": 1.33}
+SWING_AVG = 0.0055          # swing medio por ronda (casi 0: las bajas son de suma cero; queda plantar y desactivar)
+W = {"kill": 0.24, "dmg": 0.17, "surv": 0.17, "kast": 0.14, "multi": 0.14, "swing": 0.14}
 SWING_K = 8.0               # +1 % de probabilidad por ronda de media → +0,08 en esa pieza
+ASSIST_SHARE = 0.2          # parte del swing de una baja para el que asiste (más de 40 de daño o un cegado)
+TRADE_SHARE = 0.25          # parte del swing de un intercambio para el compañero al que vengas
+RATING_V = 4                # versión guardada en matches.rating_v: al subirla, se recalculan todas
 
 
-def p_ct(ct, t, eq_ct, eq_t, planted, coef=None):
+def p_ct(ct, t, eq_ct, eq_t, planted, coef=None, off=0.0):
     a, b, c, d = coef or (A, B, C, D)
+    d += off
     if t <= 0 and ct <= 0:
         return 0.5
     if ct <= 0:
@@ -78,8 +102,31 @@ def _equip(pl, weapons, rd):
     return v
 
 
-def round_states(rd, weapons):
-    """Línea de tiempo de una ronda: [{t, p (CT gana), ev}] y datos de cada jugador de la ronda."""
+def _flag(pl, rd, t, bit):
+    f = pl.get("f")
+    if not f:
+        return False
+    return bool(f[max(0, min(len(f) - 1, (t - rd["start"]) // rd["step"]))] & bit)
+
+
+def no_defuse_tick(rd):
+    """Tick desde el que la bomba ya no se puede desactivar (o None): menos de 10 s para que explote, o de
+    5 s si algún CT vivo lleva kit. Si al final la desactivaron, None."""
+    bomb = rd.get("bomb") or []
+    plant = next((b["t"] for b in bomb if b["k"] == "plant"), None)
+    if plant is None or any(b["k"] == "defuse" for b in bomb):
+        return None
+    boom = next((b["t"] for b in bomb if b["k"] == "explode"), plant + BOMB_TIME)
+    t = boom - DEFUSE
+    kit = any(pl.get("side") == "CT" and _flag(pl, rd, t, 1) and _flag(pl, rd, t, 4) for pl in rd["players"])
+    if kit:
+        t = boom - DEFUSE_KIT
+    return t if plant < t <= rd["end_tick"] else None
+
+
+def round_states(rd, weapons, off=0.0):
+    """Línea de tiempo de una ronda: [{t, p (CT gana), ev}] y datos de cada jugador de la ronda.
+    off: término propio del mapa (MAP_D)."""
     side, eq = {}, {}
     i0 = max(0, (rd["freeze_end"] - rd["start"]) // rd["step"])
     for pl in rd["players"]:
@@ -92,6 +139,7 @@ def round_states(rd, weapons):
         eq[pl["id"]] = _equip(pl, weapons, rd)
     alive = set(side)
     planted = 0
+    lost = False        # bomba que ya no da tiempo a desactivar
 
     def state():
         ct = [s for s in alive if side[s] == "CT"]
@@ -102,9 +150,12 @@ def round_states(rd, weapons):
     evs = [("kill", k["t"], k) for k in rd["kills"] if k["t"] >= rd["freeze_end"] and k["t"] <= rd["end_tick"]]
     evs += [(b["k"], b["t"], b) for b in rd["bomb"] if b["k"] in ("plant", "defuse", "explode")
             and rd["freeze_end"] <= b["t"] <= rd["end_tick"]]
+    tu = no_defuse_tick(rd)
+    if tu is not None:
+        evs.append(("nodefuse", tu, {}))
     evs.sort(key=lambda e: e[1])
     st = state()
-    pts = [{"t": rd["freeze_end"], "p": p_ct(*st), "st": st, "ev": None}]
+    pts = [{"t": rd["freeze_end"], "p": p_ct(*st, off=off), "st": st, "ev": None}]
     for kind, t, e in evs:
         if kind == "kill":
             if e["v"] not in alive:
@@ -112,91 +163,111 @@ def round_states(rd, weapons):
             alive.discard(e["v"])
         elif kind == "plant":
             planted = 1
+        elif kind == "nodefuse":
+            if not any(side[s] == "CT" for s in alive):
+                continue        # ya no quedaba ningún CT: no cambia nada
+            lost = True
         st = state()
-        p = p_ct(*st)
+        p = p_ct(*st, off=off)
         if kind == "defuse":
             p = 1.0
-        elif kind == "explode":
+        elif kind == "explode" or lost:
             p = 0.0
         pts.append({"t": t, "p": p, "st": st, "ev": (kind, e)})
     return pts, side, eq
 
 
-def fit(rounds_all, l2=3.0, steps=4000, lr=0.05):
-    """Ajusta A, B, C, D con las rondas (estado tras cada evento → quién ganó). Regularizado hacia los
-    valores de partida para que pocas partidas no den coeficientes raros."""
-    X, y = [], []
-    for rd, weapons in rounds_all:
+def fit(rounds_all, l2=3.0, l2_map=300.0, steps=4000, lr=0.05):
+    """Ajusta A, B, C, D y el término de cada mapa con las rondas (estado tras cada evento → quién ganó).
+    rounds_all: [(ronda, armas, mapa)]. Regularizado hacia los valores de partida para que pocas partidas no
+    den coeficientes raros; el de cada mapa, mucho más (con pocas rondas de un mapa se queda cerca de 0).
+    Devuelve ([A, B, C, D], {mapa: término}, nº de estados)."""
+    X, M, y = [], [], []
+    maps = sorted({m for _, _, m in rounds_all if m})
+    for rd, weapons, mp in rounds_all:
         if rd.get("winner") not in ("CT", "T"):
             continue
         pts, _, _ = round_states(rd, weapons)
         for pt in pts:
             ct, t, ec, et, pl = pt["st"]
-            if ct and t:
+            if ct and t and not (pt["ev"] and pt["ev"][0] == "nodefuse"):
                 X.append(((ct - t) / math.sqrt((ct + t) / 2), math.log((ec + 500) / (et + 500)), -pl, 1.0))
+                M.append(maps.index(mp) if mp in maps else -1)
                 y.append(1.0 if rd["winner"] == "CT" else 0.0)
     prior = [1.9, 0.9, 0.9, 0.0]
     w = list(prior)
+    off = [0.0] * len(maps)
     n = len(X)
     for _ in range(steps):
         g = [0.0] * 4
-        for x, yy in zip(X, y):
-            z = sum(a * b for a, b in zip(w, x))
+        gm = [0.0] * len(maps)
+        for x, m, yy in zip(X, M, y):
+            z = sum(a * b for a, b in zip(w, x)) + (off[m] if m >= 0 else 0)
             e = 1 / (1 + math.exp(-z)) - yy
             for j in range(4):
                 g[j] += e * x[j]
+            if m >= 0:
+                gm[m] += e
         for j in range(4):
             w[j] -= lr * (g[j] / n + l2 * (w[j] - prior[j]) / n)
-    return w, n
+        for j in range(len(maps)):
+            off[j] -= lr * (gm[j] / n + l2_map * off[j] / n)
+    return w, dict(zip(maps, off)), n
 
 
 # ---------------------------------------------------------------- por partida
 def match_swing(data):
     """Swing por jugador y ronda y la línea de tiempo de cada ronda (para el informe)."""
     weapons = data["weapons"]
+    off = MAP_D.get(data.get("map"), 0.0)
     swing = defaultdict(float)
     per_round = []
     kills_eco = defaultdict(float)
+    deaths_eco = {}          # (ronda, víctima) → cuánto cuenta su muerte (menos si el rival iba mejor equipado)
     for rd in data["rounds"]:
-        pts, side, eq = round_states(rd, weapons)
-        deaths = {pt["ev"][1]["v"]: pt["t"] for pt in pts if pt["ev"] and pt["ev"][0] == "kill"}
-        killers = defaultdict(list)
-        for pt in pts:
-            if pt["ev"] and pt["ev"][0] == "kill" and pt["ev"][1].get("a"):
-                killers[pt["ev"][1]["a"]].append(pt["t"])
+        pts, side, eq = round_states(rd, weapons, off)
         rsw = defaultdict(float)
         timeline = []
+        killed_by = {}       # víctima → (quién la mató, tick): para los intercambios
         for prev, pt in zip(pts, pts[1:]):
             kind, e = pt["ev"]
             d_ct = pt["p"] - prev["p"]
             who = []
+
+            def give(s, v):
+                if s and abs(v) > 1e-12:
+                    rsw[s] += v
+                    who.append([s, v])
             if kind == "kill":
                 a, v, asst = e.get("a"), e["v"], e.get("as")
                 vs = side.get(v)
                 d_v = d_ct if vs == "CT" else -d_ct          # para el equipo de la víctima (negativo)
                 if a and a != v and side.get(a) and side.get(a) != vs:
-                    gain = -d_v
-                    share = 0.8 if asst and side.get(asst) == side.get(a) else 1.0
-                    rsw[a] += gain * share
-                    who.append([a, gain * share])
-                    if share < 1:
-                        rsw[asst] += gain * (1 - share)
-                        who.append([asst, gain * (1 - share)])
+                    # Suma cero: lo que gana el equipo del que mata lo pierde la víctima. Ninguna baja resta
+                    # swing al que la hace (con la bomba ya imposible de desactivar, el cambio es 0)
+                    gain = max(0.0, -d_v)
+                    sh_as = ASSIST_SHARE if asst and asst != a and side.get(asst) == side.get(a) else 0.0
+                    # ¿Intercambio? La víctima acababa de matar a un compañero del que mata: parte del mérito
+                    # es de ese compañero (hizo que el rival se descubriera)
+                    mate = next((x for x, (k, tk) in killed_by.items() if k == v and side.get(x) == side.get(a)
+                                 and 0 <= pt["t"] - tk <= TRADE), None)
+                    sh_tr = TRADE_SHARE if mate else 0.0
+                    give(a, gain * (1 - sh_as - sh_tr))
+                    if sh_as:
+                        give(asst, gain * sh_as)
+                    if sh_tr:
+                        give(mate, gain * sh_tr)
+                    give(v, -gain)
                     w = ((eq.get(v, 0) + 1000) / (eq.get(a, 0) + 1000)) ** 0.5
                     kills_eco[a] += max(0.5, min(1.5, w))
-                elif a and a != v and side.get(a) == vs:     # bajas a un compañero
-                    rsw[a] += d_v
-                    who.append([a, d_v])
-                # la víctima pierde lo que costó su muerte; la mitad si la vengaron enseguida
-                traded = any(0 <= t - pt["t"] <= TRADE for t in deaths_of(a, deaths))
-                loss = d_v * (0.5 if traded else 1.0)
-                rsw[v] += loss
-                who.append([v, loss])
+                    deaths_eco[(rd["n"], v)] = max(0.5, min(1.5, 1 / w))
+                elif a and a != v and side.get(a) == vs:     # baja a un compañero: la paga el que la hace
+                    give(a, d_v)
+                else:                                        # caída, bomba, suicidio
+                    give(v, d_v)
+                killed_by[v] = (a, pt["t"])
             elif kind in ("plant", "defuse"):
-                gain = -d_ct if kind == "plant" else d_ct
-                if e.get("p"):
-                    rsw[e["p"]] += gain
-                    who.append([e["p"], gain])
+                give(e.get("p"), -d_ct if kind == "plant" else d_ct)
             timeline.append({"t": pt["t"], "p": pt["p"], "k": kind, "a": e.get("a") if kind == "kill" else e.get("p"),
                              "v": e.get("v") if kind == "kill" else None, "w": e.get("w") if kind == "kill" else None,
                              "who": who})
@@ -205,19 +276,14 @@ def match_swing(data):
         per_round.append({"n": rd["n"], "winner": rd.get("winner"), "start": rd["freeze_end"], "end": rd["end_tick"],
                           "p0": pts[0]["p"], "eq": {s: eq[s] for s in eq}, "side": side, "swing": dict(rsw),
                           "timeline": timeline})
-    return swing, per_round, kills_eco
-
-
-def deaths_of(sid, deaths):
-    t = deaths.get(sid) if sid else None
-    return [t] if t is not None else []
+    return swing, per_round, kills_eco, deaths_eco
 
 
 def rating3_players(data, adr=None):
     """Rating 3.0 y sus piezas para cada jugador de la partida. adr: {steamid: ADR} de la demo."""
-    swing, per_round, kills_eco = match_swing(data)
+    swing, per_round, kills_eco, deaths_eco = match_swing(data)
     n = len(data["rounds"]) or 1
-    st = defaultdict(lambda: {"k": 0, "d": 0, "kast": 0, "mk": defaultdict(int)})
+    st = defaultdict(lambda: {"k": 0, "d": 0.0, "kast": 0, "mk": defaultdict(int)})
     for rd in data["rounds"]:
         pr = next((r for r in per_round if r["n"] == rd["n"]), None)
         side = pr["side"] if pr else {}
@@ -234,7 +300,7 @@ def rating3_players(data, adr=None):
             x = st[s]
             x["k"] += kk[s]
             if s in dead:
-                x["d"] += 1
+                x["d"] += deaths_eco.get((rd["n"], s), 1.0)
             if kk[s]:
                 x["mk"][min(kk[s], 5)] += 1
             killer = next((k.get("a") for k in rd["kills"] if k["v"] == s), None)
@@ -275,16 +341,16 @@ def apply(match_id):
             c.execute("UPDATE match_players SET rating=? WHERE match_id=? AND steamid=?", (r["rating"], match_id, s))
         me = res.get(str(m["my_steamid"])) if m else None
         if me:
-            c.execute("UPDATE matches SET rating=?, rating_v=3 WHERE id=?", (me["rating"], match_id))
+            c.execute("UPDATE matches SET rating=?, rating_v=? WHERE id=?", (me["rating"], RATING_V, match_id))
         else:
-            c.execute("UPDATE matches SET rating_v=3 WHERE id=?", (match_id,))
+            c.execute("UPDATE matches SET rating_v=? WHERE id=?", (RATING_V, match_id))
     return True
 
 
 def backfill():
-    """Pasa al rating 3.0 las partidas con demo que aún tienen el 1.0."""
+    """Pasa al rating 3.0 actual las partidas con demo que tienen el 1.0 o una versión anterior del 3.0."""
     n = 0
-    for r in db.q("SELECT id FROM matches WHERE demo_file IS NOT NULL AND COALESCE(rating_v, 1) < 3"):
+    for r in db.q("SELECT id FROM matches WHERE demo_file IS NOT NULL AND COALESCE(rating_v, 1) < ?", (RATING_V,)):
         try:
             n += bool(apply(r["id"]))
         except Exception as e:

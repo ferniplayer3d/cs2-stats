@@ -104,14 +104,17 @@ async function loadPostmatch() {
 }
 
 // ---------- Probabilidad de victoria (modelo de cs2stats/winprob.py) ----------
-const WP_PARTS = [["kill", "Kills", "ajustadas por economía: matar a alguien mucho peor equipado cuenta menos"],
-  ["dmg", "Daño", "ADR"], ["surv", "Supervivencia", "rondas que acabas vivo"], ["kast", "KAST", "rondas con kill, asistencia, supervivencia o intercambio"],
-  ["multi", "Multikills", "rondas con 2 o más bajas"], ["swing", "Round swing", "cuánto mueven tus acciones la probabilidad de ganar la ronda"]];
+const WP_PARTS = [["kill", "Kills", "ajustadas por economía: matar a alguien mucho peor equipado cuenta menos, y a alguien mejor equipado, más"],
+  ["dmg", "Daño", "ADR"], ["surv", "Supervivencia", "rondas que acabas vivo; morir contra alguien mucho mejor equipado cuenta menos"],
+  ["kast", "KAST", "rondas con kill, asistencia (más de 40 de daño o un cegado), supervivencia o intercambio"],
+  ["multi", "Multikills", "rondas con 2 o más bajas"],
+  ["swing", "Round swing", "cuánto mueven tus acciones la probabilidad de ganar la ronda; el mérito se reparte con quien asiste y con el compañero al que vengas, y las bajas con la bomba ya imposible de desactivar no cuentan"]];
 const pctS = v => (v > 0 ? "+" : v < 0 ? "−" : "") + dec(Math.abs(v), 1) + " %";
 const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 function wpEventText(e) {
   if (e.k === "kill") return `${esc(e.a || "El mundo")} → ${esc(e.v || "?")}${e.w ? " " + wIcon(e.w) : ""}`;
-  return { plant: `Bomba plantada${e.a ? " por " + esc(e.a) : ""}`, defuse: `Bomba desactivada${e.a ? " por " + esc(e.a) : ""}`, explode: "La bomba explota" }[e.k] || esc(e.k);
+  return { plant: `Bomba plantada${e.a ? " por " + esc(e.a) : ""}`, defuse: `Bomba desactivada${e.a ? " por " + esc(e.a) : ""}`, explode: "La bomba explota",
+    nodefuse: "Ya no da tiempo a desactivar la bomba" }[e.k] || esc(e.k);
 }
 function renderWinProb(el, w, mid) {
   let sel = w.rounds.reduce((b, r) => Math.abs(r.my_swing) > Math.abs(b.my_swing) ? r : b, w.rounds[0])?.n;
@@ -129,9 +132,10 @@ function renderWinProb(el, w, mid) {
     <h3 class="sess-h">Probabilidad de victoria <small>en cada momento de la ronda, según quién sigue vivo, el equipo de cada uno y la bomba · modelo ajustado con las rondas de tus demos</small></h3>
     <div class="wp-top">
       <div class="wp-rating"><div class="l">Rating 3.0</div><div class="v">${ratingNum(w.rating)}</div>
+        ${w.rating != null ? `<div class="s">${ratingTier(w.rating)[2]}</div>` : ""}
         <div class="s">Round swing: <b class="${w.swing >= 0 ? "up" : "down"}">${pctS(w.swing)}</b> por ronda</div>
         <div class="wp-parts">${parts}</div>
-        <p class="aim-note">1,00 = jugador medio de tus partidas. HLTV no publica su fórmula: este usa las mismas piezas.</p></div>
+        <p class="aim-note">1,00 = jugador medio de tus partidas. HLTV no publica su fórmula: este usa las mismas piezas. En una sola partida la nota varía mucho (un par de clutches la mueven): fíate más de la media de muchas.</p></div>
       <div class="wp-main">
         <div class="wp-strip" role="tablist" aria-label="Rondas">${strip}</div>
         <div class="wp-chart"></div>
@@ -151,7 +155,7 @@ function renderWinProb(el, w, mid) {
     d += `H${X(dur)}`;
     const dots = r.points.slice(1).map(p => {
       const col = p.k === "kill" ? (p.mine ? "var(--good)" : "var(--bad)") : "var(--neon)";
-      return `<circle cx="${X(p.s)}" cy="${Y(p.p)}" r="${p.me ? 6 : 3.5}" fill="${col}" ${p.me ? `stroke="#fff" stroke-width="2"` : ""}><title>${clock(p.s)} · ${p.k === "kill" ? `${p.a || "?"} mata a ${p.v || "?"}` : p.k === "plant" ? "Bomba plantada" : p.k === "defuse" ? "Bomba desactivada" : "Explota"} · ${dec(p.p, 0)} %${p.d ? ` · tú ${pctS(p.d)}` : ""}</title></circle>`;
+      return `<circle cx="${X(p.s)}" cy="${Y(p.p)}" r="${p.me ? 6 : 3.5}" fill="${col}" ${p.me ? `stroke="#fff" stroke-width="2"` : ""}><title>${clock(p.s)} · ${p.k === "kill" ? `${p.a || "?"} mata a ${p.v || "?"}` : p.k === "plant" ? "Bomba plantada" : p.k === "defuse" ? "Bomba desactivada" : p.k === "nodefuse" ? "Ya no da tiempo a desactivar la bomba" : "Explota"} · ${dec(p.p, 0)} %${p.d ? ` · tú ${pctS(p.d)}` : ""}</title></circle>`;
     }).join("");
     const ticks = [];
     for (let s = 0; s <= dur; s += 15) ticks.push(`<text x="${X(s)}" y="${H - 6}" text-anchor="middle">${clock(s)}</text>`);
@@ -528,7 +532,7 @@ function exportSeasonCard() {
   }
   cardTiles(k, [
     ["Partidas", thou(K.matches), `${K.wins} V · ${K.losses} D`], ["% Victorias", K.winrate != null ? dec(K.winrate, 1) + " %" : "—", ""],
-    ["Rating", dec(K.rating, 2), "", K.rating >= 1.5 ? "#4ade80" : K.rating >= 1 ? "#fbbf24" : "#f87171"], ["K/D", dec(K.kd, 2), `${thou(K.kills || 0)} bajas`],
+    ["Rating", dec(K.rating, 2), "", K.rating >= 1.1 ? "#4ade80" : K.rating >= 0.95 ? "#fbbf24" : "#f87171"], ["K/D", dec(K.kd, 2), `${thou(K.kills || 0)} bajas`],
     ["ADR", dec(K.adr, 1), "daño por ronda"], ["HS %", K.hs != null ? dec(K.hs, 1) + " %" : "—", ""],
     ["Multikills", thou((K.k3 || 0) + (K.k4 || 0) + (K.k5 || 0)), `ACE ${K.k5 || 0} · 4K ${K.k4 || 0}`], ["MVPs", thou(K.mvps || 0), ""],
   ], 215);
@@ -552,7 +556,7 @@ function exportMatchCard(d) {
     g.textAlign = "left";
   }
   cardTiles(k, [
-    ["K / D / A", `${m.kills}/${m.deaths}/${m.assists}`, ""], ["Rating", dec(m.rating, 2), "", m.rating >= 1.5 ? "#4ade80" : m.rating >= 1 ? "#fbbf24" : "#f87171"],
+    ["K / D / A", `${m.kills}/${m.deaths}/${m.assists}`, ""], ["Rating", dec(m.rating, 2), "", m.rating >= 1.1 ? "#4ade80" : m.rating >= 0.95 ? "#fbbf24" : "#f87171"],
     ["ADR", dec(adr, 1), "daño por ronda"], ["HS %", hs != null ? dec(hs, 0) + " %" : "—", ""],
     ["KAST", kast != null ? dec(kast, 0) + " %" : "—", ""], ["Multikills", m.k3 != null ? `${(m.k3 || 0) + (m.k4 || 0) + (m.k5 || 0)}` : "—", m.k3 != null ? `3K ${m.k3} · 4K ${m.k4} · ACE ${m.k5}` : ""],
     ["Daño granadas", m.utility_damage != null ? thou(m.utility_damage) : "—", ""], ["MVPs", thou(m.mvps || 0), ""],
