@@ -337,6 +337,11 @@ def sync(sid=None, key=None):
     if left:
         msg += f" · faltan {left}, se bajarán en la siguiente sincronización"
     if new or merged:
+        try:  # FACEIT no da rating: el 3.0 estimado con el marcador (misma escala que el de las demos)
+            from . import ratingest
+            ratingest.backfill()
+        except Exception as e:
+            print("[faceit] rating estimado:", e)
         try:
             from . import logros
             logros.check_async()

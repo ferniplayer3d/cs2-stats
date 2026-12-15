@@ -40,7 +40,7 @@ TRADE = 5 * TICKRATE
 BUY = 6 * TICKRATE          # el equipo se mira 6 s después de acabar el tiempo de compra
 
 # Coeficientes del modelo (ver fit())
-A, B, C, D = 1.96, 0.63, 0.81, 0.0     # ajustados el 15 dic 2026 con 699 rondas (34 partidas)
+A, B, C, D = 1.96, 0.63, 0.81, 0.0     # ajustados el 15 dic 2026 con 699 rondas (34 partidas); ver calibrate()
 PLANTED_NO_T = 0.94         # CT sin rivales vivos y con la bomba puesta aún desactivable: ganó 73 de 78
 # Término propio de cada mapa (se suma a D; positivo = favorece al CT). Ajustado con fuerte regularización:
 # con unas decenas de rondas por mapa se queda cerca de 0
@@ -67,7 +67,12 @@ W = {"kill": 0.24, "dmg": 0.17, "surv": 0.17, "kast": 0.14, "multi": 0.14, "swin
 SWING_K = 8.0               # +1 % de probabilidad por ronda de media → +0,08 en esa pieza
 ASSIST_SHARE = 0.2          # parte del swing de una baja para el que asiste (más de 40 de daño o un cegado)
 TRADE_SHARE = 0.25          # parte del swing de un intercambio para el compañero al que vengas
-RATING_V = 4                # versión guardada en matches.rating_v: al subirla, se recalculan todas
+RATING_V = 5                # versión guardada en matches.rating_v: al subirla, se recalculan todas
+# Recalibración automática: los valores de arriba se ajustaron con CALIB_N partidas. Cuando hay RECALIB_EVERY
+# partidas con repetición más, calibrate() vuelve a ajustar el modelo, los mapas y el jugador medio con todas,
+# los guarda (ajuste «winprob_params», que manda sobre los de arriba) y se recalculan todos los ratings
+CALIB_N = 34
+RECALIB_EVERY = 25
 
 
 def p_ct(ct, t, eq_ct, eq_t, planted, coef=None, off=0.0):
@@ -177,10 +182,27 @@ def round_states(rd, weapons, off=0.0):
     return pts, side, eq
 
 
-def fit(rounds_all, l2=3.0, l2_map=300.0, steps=4000, lr=0.05):
+def _solve(H, g):
+    """Resuelve H·x = g (sistema pequeño, eliminación de Gauss con pivote)."""
+    n = len(g)
+    M = [row[:] + [g[i]] for i, row in enumerate(H)]
+    for c in range(n):
+        piv = max(range(c, n), key=lambda r: abs(M[r][c]))
+        M[c], M[piv] = M[piv], M[c]
+        if abs(M[c][c]) < 1e-12:
+            continue
+        for r in range(n):
+            if r != c and M[r][c]:
+                f = M[r][c] / M[c][c]
+                M[r] = [x - f * y for x, y in zip(M[r], M[c])]
+    return [M[i][n] / M[i][i] if abs(M[i][i]) > 1e-12 else 0.0 for i in range(n)]
+
+
+def fit(rounds_all, l2=3.0, l2_map=300.0, iters=25):
     """Ajusta A, B, C, D y el término de cada mapa con las rondas (estado tras cada evento → quién ganó).
     rounds_all: [(ronda, armas, mapa)]. Regularizado hacia los valores de partida para que pocas partidas no
     den coeficientes raros; el de cada mapa, mucho más (con pocas rondas de un mapa se queda cerca de 0).
+    Regresión logística por el método de Newton: unos pocos pasos, segundos aunque haya cientos de partidas.
     Devuelve ([A, B, C, D], {mapa: término}, nº de estados)."""
     X, M, y = [], [], []
     maps = sorted({m for _, _, m in rounds_all if m})
@@ -195,24 +217,28 @@ def fit(rounds_all, l2=3.0, l2_map=300.0, steps=4000, lr=0.05):
                 M.append(maps.index(mp) if mp in maps else -1)
                 y.append(1.0 if rd["winner"] == "CT" else 0.0)
     prior = [1.9, 0.9, 0.9, 0.0]
-    w = list(prior)
-    off = [0.0] * len(maps)
-    n = len(X)
-    for _ in range(steps):
-        g = [0.0] * 4
-        gm = [0.0] * len(maps)
+    k = 4 + len(maps)
+    th = prior + [0.0] * len(maps)
+    pen = [l2] * 4 + [l2_map] * len(maps)
+    cen = prior + [0.0] * len(maps)
+    for _ in range(iters):
+        g = [pen[j] * (th[j] - cen[j]) for j in range(k)]
+        H = [[pen[i] if i == j else 0.0 for j in range(k)] for i in range(k)]
         for x, m, yy in zip(X, M, y):
-            z = sum(a * b for a, b in zip(w, x)) + (off[m] if m >= 0 else 0)
-            e = 1 / (1 + math.exp(-z)) - yy
-            for j in range(4):
-                g[j] += e * x[j]
-            if m >= 0:
-                gm[m] += e
-        for j in range(4):
-            w[j] -= lr * (g[j] / n + l2 * (w[j] - prior[j]) / n)
-        for j in range(len(maps)):
-            off[j] -= lr * (gm[j] / n + l2_map * off[j] / n)
-    return w, dict(zip(maps, off)), n
+            z = sum(th[j] * x[j] for j in range(4)) + (th[4 + m] if m >= 0 else 0.0)
+            p = 1 / (1 + math.exp(-max(-30.0, min(30.0, z))))
+            e, w = p - yy, p * (1 - p)
+            idx = [0, 1, 2, 3] + ([4 + m] if m >= 0 else [])
+            xv = list(x) + ([1.0] if m >= 0 else [])
+            for a_, xa in zip(idx, xv):
+                g[a_] += e * xa
+                for b_, xb in zip(idx, xv):
+                    H[a_][b_] += w * xa * xb
+        step = _solve(H, g)
+        th = [t - d for t, d in zip(th, step)]
+        if max(abs(d) for d in step) < 1e-6:
+            break
+    return th[:4], dict(zip(maps, th[4:])), len(X)
 
 
 # ---------------------------------------------------------------- por partida
@@ -222,7 +248,7 @@ def match_swing(data):
     off = MAP_D.get(data.get("map"), 0.0)
     swing = defaultdict(float)
     per_round = []
-    kills_eco = defaultdict(float)
+    kills_eco = defaultdict(float)       # (ronda, jugador) → kills ajustadas por economía
     deaths_eco = {}          # (ronda, víctima) → cuánto cuenta su muerte (menos si el rival iba mejor equipado)
     for rd in data["rounds"]:
         pts, side, eq = round_states(rd, weapons, off)
@@ -259,7 +285,7 @@ def match_swing(data):
                         give(mate, gain * sh_tr)
                     give(v, -gain)
                     w = ((eq.get(v, 0) + 1000) / (eq.get(a, 0) + 1000)) ** 0.5
-                    kills_eco[a] += max(0.5, min(1.5, w))
+                    kills_eco[(rd["n"], a)] += max(0.5, min(1.5, w))
                     deaths_eco[(rd["n"], v)] = max(0.5, min(1.5, 1 / w))
                 elif a and a != v and side.get(a) == vs:     # baja a un compañero: la paga el que la hace
                     give(a, d_v)
@@ -279,48 +305,72 @@ def match_swing(data):
     return swing, per_round, kills_eco, deaths_eco
 
 
-def rating3_players(data, adr=None):
-    """Rating 3.0 y sus piezas para cada jugador de la partida. adr: {steamid: ADR} de la demo."""
+def _parts(rows, n, adr):
+    """Las seis piezas del rating con las rondas de un jugador. rows: [{ke, de, kast, nk, sw}] (una por ronda
+    en la que estaba), n: rondas que cuentan, adr: su daño por ronda."""
+    mk = defaultdict(int)
+    for r in rows:
+        if r["nk"]:
+            mk[min(r["nk"], 5)] += 1
+    return {
+        "kill": sum(r["ke"] for r in rows) / n / REF["kpr"],
+        "dmg": adr / REF["adr"],
+        # Las muertes cuentan más si el rival iba peor armado (hasta ×1,5): en un lado de pocas rondas, morir en
+        # todas podía dar una supervivencia negativa (y un rating por debajo de 0)
+        "surv": max(0.0, n - sum(r["de"] for r in rows)) / n / REF["spr"],
+        "kast": sum(r["kast"] for r in rows) / n / REF["kast"],
+        "multi": (mk[1] + 4 * mk[2] + 9 * mk[3] + 16 * mk[4] + 25 * mk[5]) / n / REF["rmk"],
+        "swing": max(0.0, 1 + SWING_K * (sum(r["sw"] for r in rows) / n - SWING_AVG)),
+    }
+
+
+def rating3_players(data, adr=None, side_adr=None):
+    """Rating 3.0 y sus piezas para cada jugador de la partida, y también solo con sus rondas de T y de CT.
+    adr: {steamid: ADR} de la demo; side_adr: {steamid: {"T": ADR, "CT": ADR}} (si no, el ADR del partido)."""
     swing, per_round, kills_eco, deaths_eco = match_swing(data)
     n = len(data["rounds"]) or 1
-    st = defaultdict(lambda: {"k": 0, "d": 0.0, "kast": 0, "mk": defaultdict(int)})
+    rows = defaultdict(list)                 # jugador → [{ke, de, kast, nk, sw, side}]
     for rd in data["rounds"]:
         pr = next((r for r in per_round if r["n"] == rd["n"]), None)
         side = pr["side"] if pr else {}
-        kills = [k for k in rd["kills"] if not k.get("tk")]
+        rsw = pr["swing"] if pr else {}
         dead = {k["v"]: k["t"] for k in rd["kills"]}
+        killer_of = {k["v"]: k.get("a") for k in rd["kills"]}
         kk = defaultdict(int)
         ast = set()
-        for k in kills:
+        for k in rd["kills"]:
+            if k.get("tk"):
+                continue
             if k.get("a") and k["a"] != k["v"]:
                 kk[k["a"]] += 1
             if k.get("as"):
                 ast.add(k["as"])
         for s in side:
-            x = st[s]
-            x["k"] += kk[s]
-            if s in dead:
-                x["d"] += deaths_eco.get((rd["n"], s), 1.0)
-            if kk[s]:
-                x["mk"][min(kk[s], 5)] += 1
-            killer = next((k.get("a") for k in rd["kills"] if k["v"] == s), None)
-            traded = s in dead and killer in dead and 0 <= dead[killer] - dead[s] <= TRADE
-            if kk[s] or s in ast or s not in dead or traded:
-                x["kast"] += 1
+            # Tradeo (KAST): el que te mata muere en menos de 5 s a manos de un compañero tuyo
+            killer = killer_of.get(s)
+            avenger = killer_of.get(killer) if killer else None
+            traded = (s in dead and killer in dead and 0 <= dead[killer] - dead[s] <= TRADE
+                      and bool(avenger) and avenger != killer and side.get(avenger) == side.get(s))
+            rows[s].append({"ke": kills_eco.get((rd["n"], s), 0.0),
+                            "de": deaths_eco.get((rd["n"], s), 1.0) if s in dead else 0.0,
+                            "kast": 1 if (kk[s] or s in ast or s not in dead or traded) else 0,
+                            "nk": kk[s], "sw": rsw.get(s, 0.0), "side": side[s]})
     out = {}
-    for s, x in st.items():
-        mk = x["mk"]
-        comp = {
-            "kill": kills_eco.get(s, 0) / n / REF["kpr"],
-            "dmg": (adr or {}).get(s, x["k"] / n * 110) / REF["adr"],     # sin ADR de la demo: ~110 de daño por kill
-            "surv": (n - x["d"]) / n / REF["spr"] if n else 0,
-            "kast": x["kast"] / n / REF["kast"],
-            "multi": (mk[1] + 4 * mk[2] + 9 * mk[3] + 16 * mk[4] + 25 * mk[5]) / n / REF["rmk"],
-            "swing": max(0.0, 1 + SWING_K * (swing.get(s, 0) / n - SWING_AVG)),
-        }
-        out[s] = {"rating": round(sum(W[k] * comp[k] for k in W), 2),
-                  "parts": {k: round(v, 2) for k, v in comp.items()},
-                  "swing": round(100 * swing.get(s, 0) / n, 2)}       # % por ronda
+    for s, rs in rows.items():
+        a = (adr or {}).get(s)
+        if a is None:                        # sin ADR de la demo: ~110 de daño por kill
+            a = sum(r["nk"] for r in rs) / n * 110
+        comp = _parts(rs, n, a)
+        rec = {"rating": round(sum(W[k] * comp[k] for k in W), 2),
+               "parts": {k: round(v, 2) for k, v in comp.items()},
+               "swing": round(100 * swing.get(s, 0) / n, 2)}       # % por ronda
+        for sd in ("T", "CT"):
+            sub = [r for r in rs if r["side"] == sd]
+            if len(sub) >= 3:
+                sa = ((side_adr or {}).get(s) or {}).get(sd)
+                c2 = _parts(sub, len(sub), a if sa is None else sa)
+                rec["rating_" + sd.lower()] = round(sum(W[k] * c2[k] for k in W), 2)
+        out[s] = rec
     return out, per_round
 
 
@@ -332,19 +382,35 @@ def apply(match_id):
     data = replay.load(match_id)
     if not data or not data.get("rounds"):
         return False
-    adr = {r["steamid"]: r["adr"] for r in db.q("SELECT steamid, adr FROM match_players WHERE match_id=?", (match_id,))
-           if r["adr"] is not None}
-    res, _ = rating3_players(data, adr)
+    adr, side_adr = _adr(match_id)
+    res, _ = rating3_players(data, adr, side_adr)
     m = db.q1("SELECT my_steamid FROM matches WHERE id=?", (match_id,))
     with db.transaction() as c:
         for s, r in res.items():
-            c.execute("UPDATE match_players SET rating=? WHERE match_id=? AND steamid=?", (r["rating"], match_id, s))
+            c.execute("UPDATE match_players SET rating=?, rating_t=?, rating_ct=? WHERE match_id=? AND steamid=?",
+                      (r["rating"], r.get("rating_t"), r.get("rating_ct"), match_id, s))
         me = res.get(str(m["my_steamid"])) if m else None
         if me:
-            c.execute("UPDATE matches SET rating=?, rating_v=? WHERE id=?", (me["rating"], RATING_V, match_id))
+            c.execute("UPDATE matches SET rating=?, rating_t=?, rating_ct=?, rating_v=?, rating_est=NULL WHERE id=?",
+                      (me["rating"], me.get("rating_t"), me.get("rating_ct"), RATING_V, match_id))
         else:
             c.execute("UPDATE matches SET rating_v=? WHERE id=?", (RATING_V, match_id))
     return True
+
+
+def _adr(match_id):
+    """ADR de cada jugador en la partida y en cada lado (daño real de la demo)."""
+    adr, side_adr = {}, {}
+    for r in db.q_all("SELECT * FROM match_players WHERE match_id=?", (match_id,)):
+        if r.get("adr") is not None:
+            adr[r["steamid"]] = r["adr"]
+        sa = {}
+        for sd in ("t", "ct"):
+            if r.get("dmg_" + sd) is not None and r.get("rounds_" + sd):
+                sa[sd.upper()] = r["dmg_" + sd] / r["rounds_" + sd]
+        if sa:
+            side_adr[r["steamid"]] = sa
+    return adr, side_adr
 
 
 def backfill():
@@ -369,9 +435,8 @@ def report(match_id):
     for rd in data["rounds"]:
         for pl in rd["players"]:
             names[pl["id"]] = pl.get("name")
-    adr = {r["steamid"]: r["adr"] for r in db.q("SELECT steamid, adr FROM match_players WHERE match_id=?", (match_id,))
-           if r["adr"] is not None}
-    res, per_round = rating3_players(data, adr)
+    adr, side_adr = _adr(match_id)
+    res, per_round = rating3_players(data, adr, side_adr)
     rounds, moments = [], []
     for pr in per_round:
         my = pr["side"].get(me)
@@ -403,6 +468,102 @@ def report(match_id):
     upsets = [r["n"] for r in rounds if r["won"] and min(x["p"] for x in r["points"]) <= 15]
     throws = [r["n"] for r in rounds if r["won"] is False and max(x["p"] for x in r["points"]) >= 85]
     return {"rating": mine.get("rating"), "parts": mine.get("parts"), "swing": mine.get("swing"),
+            "rating_t": mine.get("rating_t"), "rating_ct": mine.get("rating_ct"),
             "rounds": rounds, "moments": moments[:6], "upsets": upsets, "throws": throws,
             "players": sorted([{"name": names.get(s), "me": s == me, "rating": r["rating"], "swing": r["swing"]}
                                for s, r in res.items()], key=lambda x: -x["rating"])}
+
+
+# ---------------------------------------------------------------- recalibración con tus partidas
+def calibrate(save=True):
+    """Vuelve a ajustar con todas las partidas con repetición: el modelo de probabilidad (A, B, C, D y cada
+    mapa), cuántas rondas gana el CT sin rivales vivos con la bomba puesta y las referencias del jugador medio
+    (para que 1,00 siga siendo el jugador medio de tus partidas). Con save, lo guarda y marca todas las
+    partidas para recalcular su rating. Devuelve los parámetros (o None si hay menos de 10 partidas)."""
+    import json
+    import statistics
+    from datetime import date
+    from . import replay
+    global A, B, C, D, MAP_D, PLANTED_NO_T, REF, SWING_AVG, SWING_K, CALIB_N
+    datas = {}
+    for r in db.q_all("SELECT id FROM matches WHERE demo_file IS NOT NULL ORDER BY id"):
+        if replay.available(r["id"]):
+            try:
+                d = replay.load(r["id"])
+            except Exception:
+                d = None
+            if d and d.get("rounds"):
+                datas[r["id"]] = d
+    if len(datas) < 10:
+        return None
+    rounds_all = [(rd, d["weapons"], d.get("map")) for d in datas.values() for rd in d["rounds"]]
+    coef, maps, n_states = fit(rounds_all)
+    A, B, C, D = coef
+    MAP_D = maps
+    won = tot = 0
+    for rd, wp, mp in rounds_all:
+        pts, _, _ = round_states(rd, wp, MAP_D.get(mp, 0.0))
+        for pt in pts:
+            ct, t, _, _, pl = pt["st"]
+            if ct and not t and pl and pt["p"] > 0:
+                tot += 1
+                won += rd.get("winner") == "CT"
+                break
+    if tot >= 10:
+        PLANTED_NO_T = round(won / tot, 2)
+    # Referencias: con REF = 1 cada pieza da el valor bruto; la media de todos los jugadores es la referencia
+    REF = {k: 1.0 for k in REF}
+    SWING_AVG, k_old, SWING_K = 0.0, SWING_K, 1.0
+    raw = defaultdict(list)
+    try:
+        for mid, data in datas.items():
+            adr, side_adr = _adr(mid)
+            res, _ = rating3_players(data, adr, side_adr)
+            for s, r in res.items():
+                for k, v in r["parts"].items():
+                    raw[k].append(v)
+                raw["swing_r"].append(r["swing"] / 100)
+    finally:
+        SWING_K = k_old
+    REF = {"kpr": round(statistics.mean(raw["kill"]), 4), "adr": round(statistics.mean(raw["dmg"]), 2),
+           "spr": round(statistics.mean(raw["surv"]), 4), "kast": round(statistics.mean(raw["kast"]), 4),
+           "rmk": round(statistics.mean(raw["multi"]), 4)}
+    SWING_AVG = round(statistics.mean(raw["swing_r"]), 5)
+    CALIB_N = len(datas)
+    params = {"coef": [round(x, 3) for x in coef], "map_d": {k: round(v, 3) for k, v in maps.items()},
+              "planted_no_t": PLANTED_NO_T, "ref": REF, "swing_avg": SWING_AVG, "n": CALIB_N,
+              "rounds": len(rounds_all), "states": n_states, "players": len(raw["kill"]), "at": date.today().isoformat()}
+    if save:
+        db.set_setting("winprob_params", json.dumps(params))
+        db.ex("UPDATE matches SET rating_v=NULL WHERE demo_file IS NOT NULL")   # backfill() los recalcula
+    return params
+
+
+def maybe_recalibrate():
+    """Recalibra si ya hay RECALIB_EVERY partidas con repetición más que en la última calibración."""
+    from . import replay
+    n = sum(1 for r in db.q_all("SELECT id FROM matches WHERE demo_file IS NOT NULL") if replay.available(r["id"]))
+    if n < CALIB_N + RECALIB_EVERY:
+        return None
+    p = calibrate()
+    if p:
+        print(f"[rating 3.0] recalibrado con {p['n']} partidas ({p['rounds']} rondas, {p['players']} jugadores)")
+    return p
+
+
+def _load_params():
+    """Los valores de la última recalibración (si la hubo) mandan sobre los escritos arriba."""
+    import json
+    global A, B, C, D, MAP_D, PLANTED_NO_T, REF, SWING_AVG, CALIB_N
+    try:
+        raw = db.get_setting("winprob_params")
+        if raw:
+            p = json.loads(raw)
+            A, B, C, D = p["coef"]
+            MAP_D, PLANTED_NO_T, REF = p["map_d"], p["planted_no_t"], p["ref"]
+            SWING_AVG, CALIB_N = p["swing_avg"], p["n"]
+    except Exception as e:
+        print("[rating 3.0] parámetros guardados no válidos:", e)
+
+
+_load_params()

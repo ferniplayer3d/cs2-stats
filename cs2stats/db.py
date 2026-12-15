@@ -74,6 +74,17 @@ MIGRATIONS = {
         "faceit_id": "TEXT",          # id de la partida en FACEIT (cs2stats/faceit.py)
         "faceit_elo": "INTEGER",      # tu ELO de FACEIT después de la partida (si se sabe)
         "faceit_delta": "INTEGER",    # ELO ganado o perdido en la partida (si se sabe)
+        "demo_v": "INTEGER",          # versión del análisis de la demo (demo.DEMO_VERSION)
+        "rating_t": "REAL",           # rating 3.0 solo con las rondas de T / de CT
+        "rating_ct": "REAL",
+        "rating_est": "INTEGER",      # 1 = rating estimado con las estadísticas (sin demo: csstats, FACEIT)
+    },
+    "match_players": {
+        "premier_old": "INTEGER",     # Premier antes de la partida (la demo trae el de antes y el de después)
+        "k2": "INTEGER", "k3": "INTEGER", "k4": "INTEGER", "k5": "INTEGER",   # rondas con 2, 3, 4 y 5 kills
+        "rounds_t": "INTEGER", "rounds_ct": "INTEGER",   # rondas jugadas en cada lado
+        "dmg_t": "INTEGER", "dmg_ct": "INTEGER",         # daño real en cada lado
+        "rating_t": "REAL", "rating_ct": "REAL",
     },
     "rounds": {
         "my_equip": "INTEGER",        # valor de tu equipo al acabar la compra (demo)
@@ -209,9 +220,17 @@ def with_spatial(rows, source="demo"):
     if need:
         for x in q(f"SELECT match_id, version, data FROM match_spatial WHERE match_id IN ({','.join(str(int(i)) for i in need)})"):
             try:
-                _spatial[x["match_id"]] = (x["version"], json.loads(x["data"]))
+                d = json.loads(x["data"])
             except ValueError:
-                _spatial[x["match_id"]] = (x["version"], {})
+                d = {}
+            if (x["version"] or 0) < 5:
+                # Antes de la versión 5 de importer.SPATIAL_VERSION el counter-strafe y la mira se medían de otra
+                # forma (75 u/s con todas las armas; mira 250 ms antes del impacto): no se mezclan con los nuevos.
+                # Las partidas cuya demo ya se borró se quedan sin esas dos (el resto de la puntería vale igual)
+                for a in (d.get("aim") or {}).values():
+                    a.pop("still", None)
+                    a.pop("xhair", None)
+            _spatial[x["match_id"]] = (x["version"], d)
     out = []
     for r in rows:
         d = (_spatial.get(r["id"]) or (None, {}))[1]

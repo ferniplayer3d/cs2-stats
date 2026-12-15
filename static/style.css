@@ -687,6 +687,7 @@ tr.avg td { border-top: 1px solid var(--accent); background: color-mix(in srgb, 
 .proc-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Rating de la lista de partidas: solo el número va de color */
 .rt { font-weight: 700; font-variant-numeric: tabular-nums; }
+.rt.est { font-style: italic; opacity: .9; }
 .rt-low { color: #ff4d5e; }
 .rt-mid { color: #ff9f1c; }
 .rt-good { color: #2fd16c; }
@@ -1144,6 +1145,16 @@ svg .ax { fill: var(--muted); font-size: calc(11px * var(--fs)); }
 .veto-t tr.off td { opacity: .55; }
 .veto-bar { width: 22%; min-width: 120px; }
 .veto-bar i { display: block; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--accent-2), var(--neon)); box-shadow: 0 0 8px rgb(var(--acc-rgb) / calc(.6 * var(--nk))); }
+.veto-b.lean { background: rgb(var(--acc-rgb) / .12); color: var(--neon); border: 1px dashed rgb(var(--acc-rgb) / .55); }
+.veto-b.avoid { background: rgb(224 70 75 / .08); color: var(--bad); border: 1px dashed rgb(224 70 75 / .45); }
+/* % de rondas ganadas con su margen: la raya es tu media, el punto el mapa, la barra su margen del 95 % */
+.veto-ci { position: relative; height: 16px; }
+.veto-ci .trk { position: absolute; left: 0; right: 0; top: 7px; height: 2px; background: var(--grid); border-radius: 1px; }
+.veto-ci .avg { position: absolute; top: 1px; bottom: 1px; width: 2px; background: var(--muted); opacity: .8; }
+.veto-ci .rng { position: absolute; top: 5px; height: 6px; border-radius: 3px; background: rgb(var(--acc-rgb) / .28); border: 1px solid rgb(var(--acc-rgb) / .55); }
+.veto-ci .dot { position: absolute; top: 3px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--neon); box-shadow: 0 0 6px rgb(var(--acc-rgb) / calc(.7 * var(--nk))); }
+.veto-ci .dot.up { background: var(--good); } .veto-ci .dot.down { background: var(--bad); }
+.veto-verdict { margin: 0 0 10px; padding: 8px 12px; border-radius: 10px; background: rgb(var(--acc-rgb) / .06); border: 1px solid rgb(var(--acc-rgb) / .18); font-size: calc(13px * var(--fs)); }
 
 /* ---------- Comparar ---------- */
 .cmp-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; color: var(--text-2); }
@@ -1391,6 +1402,11 @@ html.rm *, html.rm *::before, html.rm *::after { animation-duration: .001ms !imp
 .jg-more { padding: 0 12px 10px 52px; font-size: calc(13px * var(--fs)); color: var(--text-2); }
 .jg-more ul { margin: 0 0 6px; padding-left: 16px; }
 .jg-lee { color: var(--muted); margin-bottom: 6px; }
+.jg-demo { color: var(--text-2); margin-bottom: 6px; }
+.jg-demo small { color: var(--muted); }
+.jg-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.jg-chips .chip { padding: 2px 9px; border-radius: 999px; border: 1px solid rgb(var(--acc-rgb) / .45); background: rgb(var(--acc-rgb) / .1); color: var(--neon); font-size: calc(11.5px * var(--fs)); cursor: pointer; }
+.jg-chips .chip:hover { background: rgb(var(--acc-rgb) / .22); }
 .jg-links { display: flex; gap: 14px; }
 .jg-links a { color: var(--accent); text-decoration: none; }
 .jg-foot { font-size: calc(12px * var(--fs)); margin: 10px 0 0; }

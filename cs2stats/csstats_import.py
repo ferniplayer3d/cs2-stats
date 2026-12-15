@@ -9,7 +9,7 @@ import re
 from datetime import datetime, timedelta
 from html.parser import HTMLParser
 
-from . import db
+from . import db, ratingest
 
 TAG = re.compile(r"<[^>]+>")
 
@@ -256,7 +256,7 @@ def import_html(src):
             keep = {k: m[k] for k in ("csstats_rating", "has_banned", "rank_value")}
             src_row = db.q1("SELECT source FROM matches WHERE id=?", (ext["id"],))
             if src_row["source"] == "csstats":
-                keep = m
+                keep = dict(m, rating_est=None)     # el marcador pudo cambiar: se vuelve a estimar el rating
             db.update("matches", keep, "id=?", (ext["id"],))
             updated += 1
             continue
@@ -272,10 +272,17 @@ def import_html(src):
             db.update("matches", upd, "id=?", (twin["id"],))
             merged += 1
             continue
-        row = dict(m, source="csstats", status="finished", ended_at=m["played_at"],
-                   rating=m["csstats_rating"], my_steamid=me, my_name=profile.get("name"))
+        # El rating de la partida es el 3.0 estimado con el marcador (misma escala que el de las demos); el de
+        # csstats se guarda aparte, tal cual, en csstats_rating
+        row = dict(m, source="csstats", status="finished", ended_at=m["played_at"], my_steamid=me,
+                   my_name=profile.get("name"))
+        row["rating"] = ratingest.estimate(row) or m["csstats_rating"]
         db.insert("matches", row)
         new += 1
+    try:
+        ratingest.backfill()
+    except Exception as e:
+        print("[csstats] rating estimado:", e)
     if profile.get("summary"):
         profile["imported_at"] = datetime.now().isoformat(timespec="seconds")
         profile["matches_in_file"] = len(matches)

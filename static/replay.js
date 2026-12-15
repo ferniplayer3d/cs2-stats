@@ -86,8 +86,9 @@
     await openRound(rn, false);
     if (opts.tick != null && S.rd) seekTo(Math.max(S.rd.freeze_end ?? S.rd.start, opts.tick));
     if (opts.follow && S.rd) {
-      const me = S.rd.players.find(p => p.me);
-      if (me && S.follow !== me.id) followPlayer(me.id);
+      // follow: true → tú; o el SteamID de otro jugador (p. ej. un sospechoso desde la tarjeta Jugadores)
+      const who = typeof opts.follow === "string" ? S.rd.players.find(p => p.id === opts.follow) : S.rd.players.find(p => p.me);
+      if (who && S.follow !== who.id) followPlayer(who.id);
     }
     if (opts.play) play();
     loadList().catch(() => { });

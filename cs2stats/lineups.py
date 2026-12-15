@@ -210,15 +210,64 @@ def extract(path):
     return mp, throws, cells
 
 
+def _same_demo(c, mp, throws, demo_key):
+    """¿Ya está guardada esta demo con otro nombre? (el mismo .rar descargado dos veces: «… (1).rar»). Misma
+    demo = mismo mapa y los mismos lanzamientos (cuántos, el primero y el último). Devuelve con qué nombre."""
+    if not throws:
+        return None
+    ticks = [t["tick"] for t in throws]
+    for r in c.execute("""SELECT demo, COUNT(*), MIN(tick), MAX(tick) FROM nade_throws WHERE map=? AND demo<>?
+                          GROUP BY demo""", (mp, demo_key)).fetchall():
+        if r[1] == len(throws) and r[2] == min(ticks) and r[3] == max(ticks):
+            return r[0]
+    return None
+
+
 def _save(demo_key, mp, throws, cells):
+    """Guarda los lanzamientos de una demo. Si ya estaba con otro nombre no la repite (cada lanzamiento repetido
+    parecería un lineup) y devuelve con qué nombre estaba."""
     with db.transaction() as c:
         c.execute("DELETE FROM nade_throws WHERE demo=?", (demo_key,))
-        c.executemany(f"""INSERT INTO nade_throws (demo, map, {', '.join(throws[0])}) VALUES (?, ?, {', '.join('?' * len(throws[0]))})""",
-                      [(demo_key, mp, *t.values()) for t in throws]) if throws else None
-        c.executemany("""INSERT INTO nade_places (map, gx, gy, gz, place, n) VALUES (?, ?, ?, ?, ?, ?)
-                         ON CONFLICT(map, gx, gy, gz, place) DO UPDATE SET n = n + excluded.n""",
-                      [(mp, *k, n) for k, n in cells.items()])
+        dup = _same_demo(c, mp, throws, demo_key)
+        if not dup:
+            c.executemany(f"""INSERT INTO nade_throws (demo, map, {', '.join(throws[0])}) VALUES (?, ?, {', '.join('?' * len(throws[0]))})""",
+                          [(demo_key, mp, *t.values()) for t in throws]) if throws else None
+            c.executemany("""INSERT INTO nade_places (map, gx, gy, gz, place, n) VALUES (?, ?, ?, ?, ?, ?)
+                             ON CONFLICT(map, gx, gy, gz, place) DO UPDATE SET n = n + excluded.n""",
+                          [(mp, *k, n) for k, n in cells.items()])
     _cache.clear()
+    return dup
+
+
+_dupes_checked = False
+
+
+def drop_dupes():
+    """Quita las demos guardadas dos veces antes de que existiera _same_demo (se queda la primera). Devuelve
+    cuántas quitó."""
+    rows = db.q("""SELECT demo, map, COUNT(*) n, MIN(tick) t0, MAX(tick) t1, MIN(id) first FROM nade_throws
+                   GROUP BY demo ORDER BY first""")
+    # Se queda la del nombre original («partida.rar» antes que «partida (1).rar»)
+    rows.sort(key=lambda r: (bool(re.search(r" \(\d+\)\.\w+$", r["demo"].split("|")[0])), r["first"]))
+    keep, drop = {}, {}
+    for r in rows:
+        k = (r["map"], r["n"], r["t0"], r["t1"])
+        if k in keep:
+            drop[r["demo"]] = keep[k]
+        else:
+            keep[k] = r["demo"]
+    if not drop:
+        return 0
+    with db.transaction() as c:
+        c.executemany("DELETE FROM nade_throws WHERE demo=?", [(d,) for d in drop])
+        for f in {d.split("|")[0] for d in drop}:
+            left = c.execute("SELECT COUNT(*) FROM nade_throws WHERE demo=? OR demo LIKE ?", (f, f + "|%")).fetchone()[0]
+            if not left:
+                orig = next(o for d, o in drop.items() if d.split("|")[0] == f).split("|")[0]
+                c.execute("UPDATE pro_demos SET throws=0, message=? WHERE path=?",
+                          (f"Repetida: ya estaba en {Path(orig).name}", f))
+    _cache.clear()
+    return len(drop)
 
 
 # ---------------------------------------------------------------- carpeta demos\pro
@@ -266,30 +315,44 @@ def process_file(f):
         if not dems:
             shutil.rmtree(tmp, ignore_errors=True)
             raise RuntimeError("El archivo no tiene demos (.dem)")
+    dups = []
     try:
         for i, d in enumerate(dems):
             status["current"] = f.name + (f" · demo {i + 1} de {len(dems)}" if len(dems) > 1 else "")
             mp, throws, cells = extract(d)
-            _save(f"{f}|{d.name}", mp, throws, cells)
+            dup = _save(f"{f}|{d.name}", mp, throws, cells)
             maps.append(mp)
-            total += len(throws)
+            if dup:
+                dups.append(Path(dup.split("|")[0]).name)
+            else:
+                total += len(throws)
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
-    return maps, total
+    return maps, total, dups
 
 
 def run_once():
+    global _dupes_checked
     if not _lock.acquire(blocking=False):
         return
     try:
+        if not _dupes_checked:
+            _dupes_checked = True
+            try:
+                n = drop_dupes()
+                if n:
+                    print(f"[lineups] {n} demos pro repetidas quitadas (cada lanzamiento repetido parecía un lineup)")
+            except Exception as e:
+                print("[lineups] repetidas:", e)
         files = pending()
         status.update(running=bool(files), done=0, total=len(files), last_error=None)
         for f in files:
             size = f.stat().st_size
             try:
-                maps, n = process_file(f)
-                row = {"status": "ok", "message": "", "maps": ",".join(maps), "throws": n}
+                maps, n, dups = process_file(f)
+                row = {"status": "ok", "message": f"Repetida: ya estaba en {dups[0]}" if dups and not n else "",
+                       "maps": ",".join(maps), "throws": n}
             except Exception as e:
                 row = {"status": "error", "message": str(e)[:300], "maps": "", "throws": 0}
                 status["last_error"] = f"{f.name}: {e}"

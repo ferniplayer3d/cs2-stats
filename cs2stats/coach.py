@@ -5,7 +5,7 @@ Sale de lo que ya guarda la app de tus demos: las bajas con su tick y posición,
 jugadores de tus partidas (nivel.py). No lee nada nuevo de CS2.
 """
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date
 
 from . import db
@@ -141,6 +141,14 @@ DRILLS = {
               ("Deathmatch andando: al doblar cada esquina, la mira ya en el borde donde saldrá el rival", 10, "dm")],
     "ttk": [("Fast Aim / Reflex Training: rondas de 60 s intentando mejorar tu tiempo", 10, "workshop"),
             ("Aim Botz con los bots en movimiento: un disparo a la cabeza y cambia de objetivo", 10, "workshop")],
+    "ttd": [("Fast Aim / Reflex Training: rondas de 60 s intentando mejorar tu tiempo", 10, "workshop"),
+            ("Prefire de tu mapa más jugado: espera en cada ángulo con la mira puesta y dispara en cuanto aparezca", 10, "workshop")],
+    "sacc": [("Deathmatch: para del todo antes de cada disparo y tira ráfagas de 2-3 balas", 15, "dm"),
+             ("Aim Botz a media distancia: toques de 3 balas a la cabeza con la AK", 10, "workshop")],
+    "spray": [("Recoil Master (Workshop): el patrón de la AK y la M4 contra la pared, 5 minutos cada una", 10, "workshop"),
+              ("Aim Botz: ráfagas de 10 balas a un bot a 15 m, siguiendo el patrón", 10, "workshop")],
+    "still": [("Aim Botz: muévete de lado a lado y dispara solo tras el counter-strafe (tecla contraria)", 10, "workshop"),
+              ("Deathmatch: cada duelo con un paso lateral y counter-strafe antes del primer disparo", 15, "dm")],
     "hs_hits": [("Aim Botz a distancia media: 100 disparos a la cabeza con la M4 o la AK, sin agacharte", 10, "workshop"),
                 ("Deathmatch solo con Desert Eagle: obliga a apuntar a la cabeza", 10, "dm")],
     "blind_r": [("Aprende 3 flashes de tu mapa más jugado en Lineups y practícalas en partida privada", 15, "lineups"),
@@ -156,8 +164,27 @@ MISTAKE_DRILLS = {
     "teamflash": ("Practica en partida privada tus flashes: que exploten por encima de la esquina", 10, "lineups"),
     "same_spot": ("Revisa en Errores por ronda dónde mueres varias veces y prepara otra forma de jugar ese sitio", 10, "app"),
 }
-AXIS_LABEL = {"first_acc": "Puntería", "xhair": "Mira", "ttk": "Rapidez", "hs_hits": "Cabeza", "blind_r": "Utilidad", "adr": "Impacto"}
+AXIS_LABEL = {"first_acc": "Puntería", "xhair": "Mira", "ttk": "Rapidez", "ttd": "Rapidez", "hs_hits": "Cabeza",
+              "blind_r": "Utilidad", "adr": "Impacto", "sacc": "Precisión", "spray": "Ráfaga", "still": "Counter-strafe"}
 DAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+
+
+AIM_PARTS = ("first_acc", "sacc", "spray", "still")    # lo que hay dentro del eje «Puntería»
+
+
+def _aim_focus(lv):
+    """Dentro de «Puntería», la parte que peor llevas frente a la media de tu rango: primera bala, precisión con
+    el rival a la vista, ráfaga o counter-strafe (así los ejercicios van a lo que falla de verdad)."""
+    M = {m["key"]: m for m in lv.get("metrics", [])}
+    me, ref = lv.get("me") or {}, lv.get("sel") or {}
+    worst, gap0 = None, None
+    for k in AIM_PARTS:
+        if me.get(k) is None or not ref.get(k):
+            continue
+        gap = (me[k] - ref[k]) / abs(ref[k]) * (1 if M.get(k, {}).get("higher", True) else -1)
+        if gap0 is None or gap < gap0:
+            worst, gap0 = k, gap
+    return worst
 
 
 def training(where="1=1", args=()):
@@ -167,19 +194,25 @@ def training(where="1=1", args=()):
     if not hexa:
         return {"ready": False, "matches": lv.get("matches", 0)}
     weak = sorted(hexa, key=lambda h: h["me"])[:3]
+    focus = _aim_focus(lv) or "first_acc"
+    for h in weak:
+        if h["key"] == "first_acc":
+            h["drill_key"] = focus
     mk = mistakes(where, args)
     top_mistakes = [s for s in mk["summary"] if s["n"] >= 2][:2]
     # Semana: 3 días con el punto más flojo, 2 con el segundo, 1 con el tercero, 1 de descanso o partida
     order = [weak[0], weak[1] if len(weak) > 1 else weak[0], weak[0], weak[2] if len(weak) > 2 else weak[0],
              weak[1] if len(weak) > 1 else weak[0], weak[0], None]
-    days = []
+    days, seen = [], Counter()
     for i, ax in enumerate(order):
         tasks = []
         if ax is not None:
-            drills = DRILLS.get(ax["key"], [])
-            d1 = drills[i % len(drills)] if drills else None
+            dk = ax.get("drill_key", ax["key"])
+            drills = DRILLS.get(dk) or DRILLS.get(ax["key"], [])
+            d1 = drills[seen[dk] % len(drills)] if drills else None     # cada vez que sale el eje, otro ejercicio
+            seen[dk] += 1
             if d1:
-                tasks.append({"text": d1[0], "min": d1[1], "kind": d1[2], "axis": AXIS_LABEL.get(ax["key"], ax["label"])})
+                tasks.append({"text": d1[0], "min": d1[1], "kind": d1[2], "axis": AXIS_LABEL.get(dk, ax["label"])})
             tasks.append({"text": "Calentamiento: 5 min de Deathmatch antes de jugar", "min": 5, "kind": "dm", "axis": "Calentar"})
         if top_mistakes and (i in (1, 4) or ax is None):
             mkey = top_mistakes[0 if i != 4 else -1]["kind"]
@@ -192,7 +225,8 @@ def training(where="1=1", args=()):
     y, w, _ = date.today().isocalendar()
     return {"ready": True, "week": f"{y}-W{w:02d}", "matches": lv.get("matches", 0),
             "weak": [{"key": h["key"], "label": AXIS_LABEL.get(h["key"], h["label"]), "score": h["me"],
-                      "value": h.get("me_v")} for h in weak],
+                      "value": h.get("me_v"), "focus": AXIS_LABEL.get(h["drill_key"]) if h.get("drill_key") else None}
+                     for h in weak],
             "all": [{"key": h["key"], "label": AXIS_LABEL.get(h["key"], h["label"]), "score": h["me"]} for h in hexa],
             "mistakes": [{"kind": s["kind"], "label": s["label"], "n": s["n"]} for s in top_mistakes],
             "days": days, "total_min": sum(t["min"] for d in days for t in d["tasks"])}

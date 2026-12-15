@@ -240,7 +240,57 @@ def import_demo(path):
     return {"ok": True, "match_id": mid, "message": "Importada" + (" (unida a la misma partida que ya tenías)" if twin else "")}
 
 
-SPATIAL_VERSION = 4  # súbelo si cambia heat.analyze para recalcular las partidas
+SPATIAL_VERSION = 5  # súbelo si cambia heat.analyze para recalcular las partidas
+# 5: puntería con el rival a la vista (marca de «visto» de la demo), tiempo hasta el daño, mira al aparecer el
+#    rival, counter-strafe por arma y precisión en ráfaga (db.with_spatial quita de las anteriores lo que cambió)
+
+
+REANALYZE_FIELDS = ("kills", "deaths", "assists", "hs_kills", "damage", "utility_damage", "enemies_flashed", "mvps",
+                    "score", "kast_rounds", "k2", "k3", "k4", "k5", "opening_kills", "opening_deaths", "rounds",
+                    "demo_v")
+
+
+def reanalyze(limit=None):
+    """Vuelve a analizar las partidas cuya demo sigue en disco y se analizó con una versión anterior de
+    demo.py (DEMO_VERSION): estadísticas, jugadores, rondas y armas, y después puntería, rating 3.0 e informe.
+    Solo se cambian los datos que salen de la demo (la fecha, la fuente o el Premier de csstats/GSI se
+    quedan). Devuelve cuántas se rehicieron."""
+    from . import informe, winprob
+    rows = db.q_all("""SELECT id, demo_file, premier_old, premier_new FROM matches WHERE demo_file IS NOT NULL
+                       AND COALESCE(demo_v, 1) < ? ORDER BY played_at DESC""", (demo.DEMO_VERSION,))
+    n = 0
+    for m in rows:
+        if limit is not None and n >= limit:
+            break
+        if not Path(m["demo_file"]).exists():
+            continue
+        mid = m["id"]
+        try:
+            res = demo.analyze(m["demo_file"], my_ids())
+        except Exception as e:
+            print("[reanálisis]", Path(m["demo_file"]).name, e)
+            continue
+        new = res["match"]
+        upd = {k: new.get(k) for k in REANALYZE_FIELDS if k in new}
+        if not m["premier_new"] and new.get("premier_new"):
+            upd.update(premier_old=new.get("premier_old"), premier_new=new["premier_new"])
+        with db.transaction() as c:
+            c.execute(f"UPDATE matches SET {', '.join(k + '=?' for k in upd)} WHERE id=?", (*upd.values(), mid))
+            for t in ("match_players", "rounds", "weapon_kills"):
+                c.execute(f"DELETE FROM {t} WHERE match_id=?", (mid,))
+            for rows_new, t in ((res["players"], "match_players"), (res["rounds"], "rounds"), (res["weapons"], "weapon_kills")):
+                for r in rows_new:
+                    r = {"match_id": mid, **r}
+                    c.execute(f"INSERT INTO {t} ({', '.join(r)}) VALUES ({', '.join('?' * len(r))})", tuple(r.values()))
+        for step, fn in (("puntería", lambda: spatial_for(mid)), ("rating", lambda: winprob.apply(mid)),
+                         ("informe", lambda: informe.get(mid))):
+            try:
+                fn()
+            except Exception as e:
+                print(f"[reanálisis] {mid} {step}:", e)
+        n += 1
+        print(f"[reanálisis] partida {mid} lista ({Path(m['demo_file']).name})")
+    return n
 
 
 def spatial_for(match_id):
@@ -372,8 +422,15 @@ def start_background(interval=60):
                     print("[replay] listo:", r["id"])
         except Exception:
             traceback.print_exc()
-        try:  # partidas con demo que aún tienen el rating 1.0
+        try:  # demos analizadas con una versión anterior (si siguen en disco)
+            n = reanalyze()
+            if n:
+                print(f"[reanálisis] {n} partidas actualizadas")
+        except Exception:
+            traceback.print_exc()
+        try:  # partidas con demo que aún tienen el rating 1.0 (o un rating 3.0 anterior)
             from . import winprob
+            winprob.maybe_recalibrate()        # cada 25 partidas con repetición nuevas
             n = winprob.backfill()
             if n:
                 print(f"[rating 3.0] {n} partidas recalculadas")
@@ -389,6 +446,13 @@ def start_background(interval=60):
         while True:
             try:
                 scan_now()
+            except Exception:
+                traceback.print_exc()
+            try:  # partidas sin demo (csstats, FACEIT, en vivo): rating 3.0 estimado con el marcador
+                from . import ratingest
+                n = ratingest.backfill()
+                if n:
+                    print(f"[rating estimado] {n} partidas")
             except Exception:
                 traceback.print_exc()
             time.sleep(interval)

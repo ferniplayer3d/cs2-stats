@@ -210,7 +210,8 @@ def aim_trend(where, args):
             continue
         rows.append({"id": m["id"], "map": m["map"], "played_at": m["played_at"], "acc": a.get("acc"),
                      "first_acc": a.get("first_acc"), "xhair": a.get("xhair"), "ttk": a.get("ttk"),
-                     "hs": a.get("hs_hits"), "still": a.get("still"), "shots": a.get("shots")})
+                     "hs": a.get("hs_hits"), "still": a.get("still"), "shots": a.get("shots"),
+                     "sacc": a.get("sacc"), "spray": a.get("spray"), "ttd": a.get("ttd")})
     return rows
 
 

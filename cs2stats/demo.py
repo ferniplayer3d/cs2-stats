@@ -11,6 +11,9 @@ from . import demoevents
 
 TICKRATE = 64
 TRADE_WINDOW = 5 * TICKRATE
+# Versión del análisis de la demo (matches.demo_v). Al subirla, las partidas cuya demo sigue en disco se
+# vuelven a analizar en segundo plano (importer.reanalyze)
+DEMO_VERSION = 2   # 2: ADR con el daño real, tradeo solo si lo venga un compañero, Premier previo y daño por lado
 UTILITY = {"hegrenade", "inferno", "molotov", "incgrenade"}
 RANK_TYPES = {11: "premier", 6: "competitive", 7: "wingman"}
 SIDE = {2: "T", 3: "CT"}
@@ -138,11 +141,14 @@ def analyze(path, my_ids):
                 first_seen.add(rn)
                 opening[att][0] += 1
                 opening[vic][1] += 1
-            # ¿Tradeo? el asesino muere a manos de un compañero de la víctima poco después
+            # ¿Tradeo? El asesino muere poco después a manos de un compañero de la víctima (no vale que muera
+            # por la bomba, una caída o un compañero suyo)
             for d2 in deaths_sorted[i + 1:]:
                 if int(d2["tick"]) - tick > TRADE_WINDOW:
                     break
-                if _sid(d2.get("user_steamid")) == att:
+                k2 = _sid(d2.get("attacker_steamid"))
+                if (_sid(d2.get("user_steamid")) == att and k2 and k2 != att
+                        and d2.get("attacker_team_num") == d.get("user_team_num")):
                     per[rn][vic]["t"] = 1
                     break
         if ast and ast != vic:
@@ -162,9 +168,14 @@ def analyze(path, my_ids):
             hurts.append((rn, a, real, h.get("weapon")))
 
     util = defaultdict(int)
+    dmg = defaultdict(int)                       # daño real a rivales (el ADR, como HLTV: sin pasar de la vida)
+    dmg_side = defaultdict(lambda: defaultdict(int))
     for rn, a, real, w in hurts:
         if w in UTILITY:
             util[a] += real
+        if "c4" not in str(w or ""):             # la explosión de la bomba no es daño del jugador
+            dmg[a] += real
+            dmg_side[a][side.get(rn, {}).get(a)] += real
     flashed = defaultdict(int)
     for b in _ev("player_blind"):
         tick = int(b["tick"])
@@ -196,16 +207,24 @@ def analyze(path, my_ids):
             if x["k"] or x["a"] or not x["d"] or x["t"]:
                 kast += 1
         kills, dths = int(r["kills_total"]), int(r["deaths_total"])
+        # Daño real (el del marcador suma también lo que pasa de la vida que le quedaba al rival: ~0,6 % más)
+        damage = dmg.get(s, int(r["damage_total"] or 0)) if hurts else int(r["damage_total"] or 0)
+        n_t = sum(1 for rn in range(1, n_rounds + 1) if side[rn].get(s) == "T")
+        n_ct = sum(1 for rn in range(1, n_rounds + 1) if side[rn].get(s) == "CT")
         row = {
             "steamid": s, "name": r.get("name"), "is_me": int(s == me),
             "my_team": int(r["team_num"] == my_team_final),
             "kills": kills, "deaths": dths, "assists": int(r["assists_total"]),
-            "hs_kills": int(r["headshot_kills_total"]), "damage": int(r["damage_total"]),
-            "adr": round(int(r["damage_total"]) / n_rounds, 1),
+            "hs_kills": int(r["headshot_kills_total"]), "damage": damage,
+            "adr": round(damage / n_rounds, 1),
             "kast": round(100 * kast / n_rounds, 1),
             "rating": rating1(kills, dths, n_rounds, mk),
             "mvps": int(r.get("mvps") or 0),
             "premier": (ranks.get(s) or (None, None))[1] or None,
+            "premier_old": (ranks.get(s) or (None, None))[0] or None,
+            "k2": mk[2], "k3": mk[3], "k4": mk[4], "k5": mk[5],
+            "rounds_t": n_t, "rounds_ct": n_ct,
+            "dmg_t": dmg_side[s].get("T", 0), "dmg_ct": dmg_side[s].get("CT", 0),
             "_mk": mk, "_kast": kast,
         }
         out_players.append(row)
@@ -297,7 +316,7 @@ def analyze(path, my_ids):
         "result": "W" if my_score > enemy_score else "L" if my_score < enemy_score else "T",
         "rounds": n_rounds,
         "kills": my["kills"], "deaths": my["deaths"], "assists": my["assists"],
-        "hs_kills": my["hs_kills"], "damage": my["damage"],
+        "hs_kills": my["hs_kills"], "damage": my["damage"], "demo_v": DEMO_VERSION,
         "utility_damage": util.get(me, 0), "enemies_flashed": flashed.get(me, 0),
         "mvps": my["mvps"], "score": int(players[me].get("score") or 0),
         "kast_rounds": my["_kast"],

@@ -30,7 +30,7 @@ from pathlib import Path
 
 from . import db
 
-VERSION = 3
+VERSION = 4
 TICK = 64
 TRADE = 5 * TICK          # ventana de intercambio (como el resto de la app)
 NEAR = 1000               # unidades del juego (~25 m): a esa distancia un compañero puede devolver la baja
@@ -229,7 +229,8 @@ def compute(match_id):
                    kills=r.get("kills"), deaths_sb=r.get("deaths"), assists=r.get("assists"), hs_kills=r.get("hs_kills"),
                    adr=r.get("adr"), kast=r.get("kast"), premier=r.get("premier"),
                    rating=(res.get(s) or {}).get("rating", r.get("rating")), swing=(res.get(s) or {}).get("swing"),
-                   **{k: a.get(k) for k in ("acc", "first_acc", "still", "hs_hits", "xhair", "ttk")})
+                   rating_t=(res.get(s) or {}).get("rating_t"), rating_ct=(res.get(s) or {}).get("rating_ct"),
+                   **{k: a.get(k) for k in ("acc", "sacc", "first_acc", "still", "spray", "hs_hits", "xhair", "ttd", "ttk")})
         out[s] = row
     return {"v": VERSION, "me": me, "map": data.get("map"), "players": out, "ev": ev}
 
@@ -350,9 +351,17 @@ M = {
     "mk": ("Rondas multikill", True, 0, " %", lambda x: _div(x.get("mk", 0), x.get("rounds"), 100), None, "rondas con 2 o más bajas"),
     "first_acc": ("Primera bala", True, 0, " %", lambda x: x.get("first_acc"), None, "primeras balas de cada ráfaga que aciertan"),
     "acc": ("Precisión", True, 0, " %", lambda x: x.get("acc"), None, "disparos que aciertan"),
+    "sacc": ("Precisión con el rival a la vista", True, 0, " %", lambda x: x.get("sacc"), None,
+             "disparos que aciertan, contando solo los hechos con un rival a la vista (sin humos ni prefires)"),
     "hs_hits": ("Impactos a la cabeza", True, 0, " %", lambda x: x.get("hs_hits"), None, "de los impactos, cuántos a la cabeza"),
-    "still": ("Disparando quieto", True, 0, " %", lambda x: x.get("still"), None, "primeras balas disparadas parado (counter-strafe)"),
-    "xhair": ("Colocación de la mira", False, 1, "°", lambda x: x.get("xhair"), None, "grados que mueves la mira desde que ves al rival hasta darle"),
+    "still": ("Disparando quieto", True, 0, " %", lambda x: x.get("still"), None,
+              "balas de rifle con un rival a la vista disparadas casi parado (counter-strafe)"),
+    "spray": ("Precisión en ráfaga", True, 0, " %", lambda x: x.get("spray"), None,
+              "aciertos desde la 4.ª bala de cada ráfaga (control del retroceso)"),
+    "xhair": ("Colocación de la mira", False, 1, "°", lambda x: x.get("xhair"), None,
+              "grados entre tu mira y el rival en el momento en que aparece"),
+    "ttd": ("Tiempo hasta el daño", False, 0, " ms", lambda x: x.get("ttd"), None,
+            "desde que aparece el rival hasta que le haces daño"),
     "ttk": ("Tiempo hasta la baja", False, 0, " ms", lambda x: x.get("ttk"), None, "desde el primer impacto hasta la baja"),
     "open_rate": ("Duelos iniciales jugados", True, 0, " %", lambda x: _div(x.get("open_att", 0), x.get("rounds"), 100), None,
                   "rondas en las que tú participas en la primera baja"),
@@ -383,7 +392,7 @@ M = {
 }
 CATS = [
     ("impacto", "Impacto", ["rating", "swing", "adr", "kast", "mk"]),
-    ("punteria", "Puntería", ["first_acc", "hs_hits", "still", "xhair", "ttk"]),
+    ("punteria", "Puntería", ["sacc", "first_acc", "hs_hits", "still", "spray", "xhair", "ttd", "ttk"]),
     ("entrada", "Duelos iniciales", ["open_rate", "open_win"]),
     ("cambios", "Intercambios", ["tk_succ", "tk_att", "td_succ", "iso"]),
     ("granadas", "Granadas", ["fl_en", "fl_kills", "fl_tm", "nade_dmg", "util_death"]),
@@ -417,7 +426,7 @@ def _pct(v, pool, higher):
     if v is None or len(vals) < 5:
         return None
     worse = sum(1 for p in vals if (p < v if higher else p > v)) + 0.5 * sum(1 for p in vals if p == v)
-    return round(100 * worse / len(vals))
+    return min(99, max(1, round(100 * worse / len(vals))))     # «mejor que el 100 %» no se puede decir con una muestra
 
 
 def _mean(vals):
@@ -479,6 +488,7 @@ def report(match_id, played_at, my_premier=None):
     worst = min(scored, key=lambda c: c["score"]) if scored else None
     board = sorted(({"name": p.get("name"), "me": p.get("me"), "team": p.get("team"), "k": p.get("kills"), "d": p.get("deaths_sb"),
                      "a": p.get("assists"), "adr": p.get("adr"), "kast": p.get("kast"), "rating": p.get("rating"),
+                     "rating_t": p.get("rating_t"), "rating_ct": p.get("rating_ct"),
                      "swing": p.get("swing"), "ow": int(p.get("open_win", 0)), "ol": int(p.get("open_att", 0) - p.get("open_win", 0)),
                      "tk": int(p.get("tk_succ", 0)), "fl": int(p.get("fl_en", 0)), "ud": int(p.get("nade_dmg", 0)),
                      "clutch": f"{int(p.get('clutch_win', 0))}/{int(p.get('clutch_att', 0))}" if p.get("clutch_att") else "",
@@ -656,10 +666,19 @@ def _insights(cur, mine, M_):
     for k, title, gtitle, txt, tip in (
             ("first_acc", "Primera bala", "Primera bala fina", "Tu primera bala acertó el {0} %.",
              "Calienta antes de jugar y prioriza el primer disparo: para, apunta a la cabeza y dispara."),
-            ("still", "Disparos en movimiento", "Buen counter-strafe", "Disparaste quieto el {0} % de las primeras balas.",
+            ("sacc", "Fallos con el rival a la vista", "Precisión con el rival a la vista",
+             "Con un rival a la vista acertaste el {0} % de tus disparos.",
+             "No dispares corriendo ni en ráfagas largas a distancia: para, apunta y tira ráfagas cortas."),
+            ("still", "Disparos en movimiento", "Buen counter-strafe",
+             "El {0} % de tus balas de rifle con un rival a la vista salieron casi parado.",
              "Haz counter-strafe: suelta la tecla y pulsa la contraria justo antes de disparar."),
-            ("xhair", "Mira mal colocada", "Mira bien colocada", "Moviste la mira {0}° de media desde que viste al rival hasta darle.",
+            ("spray", "Ráfagas descontroladas", "Buen control de la ráfaga",
+             "Desde la 4.ª bala de cada ráfaga acertaste el {0} %.",
+             "Practica el retroceso de la AK y la M4 (Recoil Master en el Workshop) o corta en ráfagas de 3 o 4 balas."),
+            ("xhair", "Mira mal colocada", "Mira bien colocada", "Cuando aparecía el rival, tu mira estaba a {0}° de él (mediana).",
              "Lleva la mira a la altura de la cabeza y pegada a la esquina por la que puede salir el rival."),
+            ("ttd", "Reacción lenta", "Reacción rápida", "Tardaste {0} ms en hacer daño desde que aparecía el rival.",
+             "Espera los asomos con la mira ya puesta en el ángulo y sin mirar a otro sitio: así solo tienes que disparar."),
             ("hs_hits", "Pocos impactos a la cabeza", "Impactos a la cabeza", "El {0} % de tus impactos fueron a la cabeza.",
              "Sube la mira: la mayoría de tus impactos van al cuerpo.")):
         m = M_[k]

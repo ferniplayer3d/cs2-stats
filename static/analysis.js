@@ -94,7 +94,7 @@ async function loadPostmatch() {
     ${r.report ? pmBoard(r.report) : ""}
     <div class="pm-bottom${r.report ? " solo" : ""}">${r.report ? "" : `
       <div><h3 class="sess-h">Puntería <small>esta partida frente a tu media</small></h3>
-        ${aimRow("acc", "Precisión", " %")}${aimRow("first_acc", "Primera bala", " %")}${aimRow("still", "Disparando quieto", " %")}${aimRow("hs_hits", "Impactos a la cabeza", " %")}
+        ${aimRow("sacc", "Con el rival a la vista", " %")}${aimRow("first_acc", "Primera bala", " %")}${aimRow("still", "Disparando quieto", " %")}${aimRow("hs_hits", "Impactos a la cabeza", " %")}${aimRow("ttd", "Tiempo hasta el daño", " ms", true)}
         ${r.utility ? `<div class="pm-aim"><span>Granadas lanzadas</span><b>${r.utility.thrown}</b><small class="muted">${r.utility.enemies_blinded} rivales cegados</small></div>` : ""}</div>`}
       <div><h3 class="sess-h">Momentos de la partida</h3>${r.moments.length ? r.moments.map(momentCard).join("") : `<p class="muted">Ninguna ronda de 3 o más bajas ni clutch esta vez.</p>`}</div>
     </div>`;
@@ -158,7 +158,7 @@ function pmBoard(rep) {
   const row = p => `<tr class="${p.me ? "me" : ""}"><td>${esc(p.name || "?")}${p.premier ? ` <small class="muted">${thou(p.premier)}</small>` : ""}</td>
     <td class="n">${p.k ?? "—"}</td><td class="n">${p.d ?? "—"}</td><td class="n">${p.a ?? "—"}</td>
     <td class="n">${dec(p.adr, 0)}</td><td class="n">${p.kast != null ? dec(p.kast, 0) + " %" : "—"}</td>
-    <td class="n">${ratingNum(p.rating)}</td><td class="n ${p.swing >= 0 ? "up" : "down"}">${p.swing != null ? pctS(p.swing) : "—"}</td>
+    <td class="n"${p.rating_t != null || p.rating_ct != null ? ` title="Rating en sus rondas de T: ${dec(p.rating_t, 2)} · de CT: ${dec(p.rating_ct, 2)}"` : ""}>${ratingNum(p.rating)}</td><td class="n ${p.swing >= 0 ? "up" : "down"}">${p.swing != null ? pctS(p.swing) : "—"}</td>
     <td class="n">${p.ow}–${p.ol}</td><td class="n">${p.tk}</td><td class="n">${p.fl}</td><td class="n">${p.ud}</td><td class="n">${p.clutch || ""}</td></tr>`;
   const head = t => `<tr class="pm-team"><th colspan="13">${t}</th></tr>`;
   const mine = rep.board.filter(p => p.team), them = rep.board.filter(p => !p.team);
@@ -200,6 +200,7 @@ function renderWinProb(el, w, mid) {
     <div class="wp-top">
       <div class="wp-rating"><div class="l">Rating 3.0</div><div class="v">${ratingNum(w.rating)}</div>
         ${w.rating != null ? `<div class="s">${ratingTier(w.rating)[2]}</div>` : ""}
+        ${w.rating_t != null || w.rating_ct != null ? `<div class="s">Por lado: T <b>${w.rating_t != null ? dec(w.rating_t, 2) : "—"}</b> · CT <b>${w.rating_ct != null ? dec(w.rating_ct, 2) : "—"}</b></div>` : ""}
         <div class="s">Round swing: <b class="${w.swing >= 0 ? "up" : "down"}">${pctS(w.swing)}</b> por ronda</div>
         <div class="wp-parts">${parts}</div>
         <p class="aim-note">1,00 = jugador medio de tus partidas. HLTV no publica su fórmula: este usa las mismas piezas. En una sola partida la nota varía mucho (un par de clutches la mueven): fíate más de la media de muchas.</p></div>
@@ -325,16 +326,25 @@ async function loadForecast() {
   let f;
   try { f = await api("/api/stats/forecast"); } catch { return; }
   if (!f.ok) { box.innerHTML = `<div class="empty">Hacen falta al menos 6 partidas de Premier con puntuación.</div>`; return; }
-  const tier = premierTier(f.current), nt = premierTier(f.next_tier);
-  const tile = (l, v, s, cls = "") => `<div class="kpi"><div class="l">${l}</div><div class="v ${cls}">${v}</div><div class="s">${s}</div></div>`;
+  const tier = premierTier(f.current), nt = premierTier(f.next_tier), fl = premierTier(f.floor);
+  const tile = (l, v, s, cls = "", tip = "") => `<div class="kpi"${tip ? ` title="${esc(tip)}"` : ""}><div class="l">${l}</div><div class="v ${cls}">${v}</div><div class="s">${s}</div></div>`;
+  const bt = f.backtest;
+  const risk = f.p_drop10 != null && f.p_drop10 >= 5;
   box.innerHTML = `<div class="kpis fc-kpis">
-      ${tile("Ahora", `<span style="color:${tier.color}">${thou(f.current)}</span>`, `récord: ${thou(f.best)}`)}
-      ${tile("Tendencia", sgn(f.slope, 0, thou), "puntos por partida (últimas " + f.n + ")", f.slope >= 0 ? "up" : "down")}
-      ${tile("En 7 días", f.week ? thou(f.week) : "—", f.per_week ? `a tu ritmo: ~${dec(f.per_week, 1)} partidas/semana` : "no has jugado Premier este mes")}
-      ${tile("En 10 partidas", thou(f.in10), `margen habitual ±${thou(f.resid)}`)}
-      ${tile("Próxima franja", `<span style="color:${nt.color}">${thou(f.next_tier)}</span>`, f.to_tier ? `en unas ${f.to_tier} partidas si sigues así` : "con la tendencia actual no llega")}
+      ${tile("Ahora", `<span style="color:${tier.color}">${thou(f.current)}</span>`, f.best_all > f.best ? `mejor de la temporada: ${thou(f.best)} · récord: ${thou(f.best_all)}` : `mejor de la temporada: ${thou(f.best)}`)}
+      ${tile("Forma", `${f.w30}/${f.n30}`, `victorias en tus últimas ${f.n30} · cada una +${thou(f.gain)}, cada derrota −${thou(f.loss)}`, f.w30 * 2 >= f.n30 ? "up" : "down",
+        `De media en tus últimas ${f.n_gain} victorias y ${f.n_loss} derrotas con la puntuación de antes y de después. Probabilidad de ganar estimada: ${dec(f.p, 0)} % (para no subir ni bajar haría falta un ${dec(f.p_eq, 0)} %).`)}
+      ${tile("En 10 partidas", `~${thou(f.in10)}`, `8 de cada 10 veces, entre ${thou(f.in10_lo)} y ${thou(f.in10_hi)}`)}
+      ${tile("Próxima franja", `<span style="color:${nt.color}">${thou(f.next_tier)}</span>`,
+        `te faltan ${thou(f.need)}: unas ${f.wins_needed} ${f.wins_needed === 1 ? "victoria" : "victorias"} más que derrotas · ${f.p_tier10} % de llegar en 10 partidas, ${f.p_tier20} % en 20`,
+        "", f.to_tier ? `La mitad de las rachas simuladas llegan en ${f.to_tier} partidas o menos.` : "Con tu forma actual, menos de la mitad de las rachas simuladas llegan en 50 partidas.")}
+      ${risk ? tile(`Bajar de ${thou(f.floor)}`, `<span style="color:${fl.color}">${f.p_drop10} %</span>`, "probabilidad de caer a la franja anterior en las próximas 10 partidas", "down")
+             : tile("En 7 días", f.week ? `~${thou(f.week)}` : "—", f.per_week ? `a tu ritmo (~${dec(f.per_week, 1)} partidas/semana): entre ${thou(f.week_lo)} y ${thou(f.week_hi)}` : "no has jugado Premier este mes")}
     </div><div class="fc-chart" id="fcChart"></div>
-    <p class="aim-note">Es una estimación: recta ajustada a tus últimas ${f.n} partidas de Premier. La zona sombreada es lo que suele variar tu puntuación de una partida a otra; cuanto más lejos, menos fiable.</p>`;
+    <p class="aim-note"><span>Cómo se calcula: cada victoria te suma lo que te han sumado tus últimas victorias y cada derrota resta lo que te han restado las tuyas.</span>
+      <span>La puntuación se mueve casi al azar alrededor de tu nivel, porque el emparejamiento te pone rivales parecidos y las rachas se frenan solas: tu forma reciente solo cuenta en las próximas 5 partidas.</span>
+      ${bt ? `<span>Probada con tu historial (${bt.n} momentos), a 10 partidas vista esta previsión falla de media ±${thou(bt.mae)}; «te quedas igual», ±${thou(bt.mae_flat)}; la recta que usaba antes, ±${thou(bt.mae_linear)}.</span>` : ""}
+      <span>${f.calibrated ? "La zona oscura es donde acabas la mitad de las veces y la clara, 8 de cada 10, sacadas de tus propios errores pasados a esa distancia." : "La zona oscura es donde acabas la mitad de las veces y la clara, 8 de cada 10 (simulación de 3.000 rachas)."}</span></p>`;
   drawForecast.last = f;
   drawForecast($("#fcChart"), f);
 }
@@ -347,17 +357,18 @@ function drawForecast(el, f) {
   const ticks = niceTicks(lo, hi, 5);
   const tiers = PREMIER_TIERS.filter(t => t.min > lo && t.min < hi);
   const last = hist.length - 1;
-  const band = pr.map((p, k) => `${x(last + 1 + k).toFixed(1)},${y(p.hi).toFixed(1)}`).concat(pr.slice().reverse().map((p, k) => `${x(last + pr.length - k).toFixed(1)},${y(p.lo).toFixed(1)}`));
+  const bandOf = (hiK, loK) => [`${x(last)},${y(hist[last])}`].concat(pr.map((p, k) => `${x(last + 1 + k).toFixed(1)},${y(p[hiK]).toFixed(1)}`), pr.slice().reverse().map((p, k) => `${x(last + pr.length - k).toFixed(1)},${y(p[loK]).toFixed(1)}`)).join(" ");
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Premier: historial y previsión">
     ${ticks.map(t => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text x="${P.l - 8}" y="${y(t) + 4}" text-anchor="end" class="ax">${thou(t)}</text>`).join("")}
     ${tiers.map(t => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(t.min)}" y2="${y(t.min)}" stroke="${t.color}" stroke-dasharray="2 5" opacity=".8"/><text x="${W - P.r - 4}" y="${y(t.min) - 4}" text-anchor="end" class="ax" fill="${t.color}">${thou(t.min)}</text>`).join("")}
-    <polygon points="${[`${x(last)},${y(hist[last])}`, ...band].join(" ")}" fill="rgb(var(--acc-rgb) / .14)"/>
+    <polygon points="${bandOf("hi", "lo")}" fill="rgb(var(--acc-rgb) / .12)"/>
+    <polygon points="${bandOf("hi50", "lo50")}" fill="rgb(var(--acc-rgb) / .2)"/>
     <line x1="${x(last)}" x2="${x(last)}" y1="${P.t}" y2="${H - P.b}" stroke="var(--axis)" stroke-dasharray="3 4"/>
     <text x="${x(last) + 6}" y="${H - P.b + 16}" class="ax">hoy</text><text x="${P.l}" y="${H - P.b + 16}" class="ax">hace ${hist.length - 1} partidas</text><text x="${W - P.r}" y="${H - P.b + 16}" text-anchor="end" class="ax">+${pr.length} partidas</text>
     <polyline points="${hist.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}" fill="none" stroke="var(--neon)" stroke-width="2.2" stroke-linejoin="round" class="neon-line"/>
     <polyline points="${[`${x(last)},${y(hist[last])}`, ...pr.map((p, k) => `${x(last + 1 + k).toFixed(1)},${y(p.v).toFixed(1)}`)].join(" ")}" fill="none" stroke="var(--neon)" stroke-width="2" stroke-dasharray="6 5" opacity=".9"/>
     ${hist.map((v, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="2.6" fill="var(--neon)"><title>${date(f.history[i].at)}: ${thou(v)}</title></circle>`).join("")}
-    ${pr.filter((p, k) => (k + 1) % 5 === 0).map(p => `<circle cx="${x(last + p.k).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="3.2" fill="var(--surface)" stroke="var(--neon)" stroke-width="1.6"><title>Dentro de ${p.k} partidas: ~${thou(p.v)} (entre ${thou(p.lo)} y ${thou(p.hi)})</title></circle>`).join("")}
+    ${pr.filter((p, k) => (k + 1) % 5 === 0).map(p => `<circle cx="${x(last + p.k).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="3.2" fill="var(--surface)" stroke="var(--neon)" stroke-width="1.6"><title>Dentro de ${p.k} partidas: ~${thou(p.v)} · la mitad de las veces entre ${thou(p.lo50)} y ${thou(p.hi50)} · 8 de cada 10, entre ${thou(p.lo)} y ${thou(p.hi)}</title></circle>`).join("")}
   </svg>`;
 }
 addEventListener("resize", () => { clearTimeout(drawForecast._t); drawForecast._t = setTimeout(() => $("#fcChart") && drawForecast.last && drawForecast($("#fcChart"), drawForecast.last), 200); });
@@ -370,21 +381,33 @@ async function loadVeto() {
   let v;
   try { v = await api("/api/stats/maps" + (vetoMode ? "?mode=" + vetoMode : "")); } catch { return; }
   if (!v.maps.length) { box.innerHTML = `<div class="empty">Sin partidas en este modo.</div>`; return; }
-  const max = Math.max(...v.maps.map(m => m.score)), min = Math.min(...v.maps.map(m => m.score));
   const wr = (val, n) => val == null ? `<span class="muted">—</span>` : `<span class="${rateCls(val)}">${dec(val, 0)} %</span>${n != null ? ` <small class="muted">${n}</small>` : ""}`;
+  // Escala común de la barra de márgenes: de lo más bajo a lo más alto (con un poco de aire)
+  const ms = v.maps.filter(m => m.rounds_lo != null);
+  const lo = Math.min(v.overall_rw - 5, ...ms.map(m => m.rounds_lo)) - 1, hi = Math.max(v.overall_rw + 5, ...ms.map(m => m.rounds_hi)) + 1;
+  const X = val => (100 * (val - lo) / (hi - lo)).toFixed(1) + "%";
+  const ci = m => m.rounds_wr == null ? "" : `<div class="veto-ci" title="${esc(MAPS(m.map))}: ${dec(m.rounds_wr, 1)} % de rondas ganadas (margen del 95 %: ${dec(m.rounds_lo, 1)}–${dec(m.rounds_hi, 1)} %). Tu media: ${dec(v.overall_rw, 1)} %. ${v.real_sd > 0 ? `Lo que se estima real: ${dec(m.est, 1)} % · ${m.p_better} % de probabilidad de que sea de verdad mejor que tu media.` : "Las diferencias entre tus mapas caben en el azar: en todos se espera tu media."}">
+      <span class="trk"></span><span class="rng" style="left:${X(m.rounds_lo)};width:calc(${X(m.rounds_hi)} - ${X(m.rounds_lo)})"></span>
+      <span class="avg" style="left:${X(v.overall_rw)}"></span><span class="dot ${m.p_better >= v.sure ? "up" : m.p_better <= 100 - v.sure ? "down" : ""}" style="left:${X(m.rounds_wr)}"></span></div>`;
+  const badge = a => a === "elegir" ? `<span class="veto-b pick">Elegir</span>` : a === "banear" ? `<span class="veto-b ban">Banear</span>` :
+    a === "tendencia" ? `<span class="veto-b lean" title="Es el mapa en el que mejor te va, pero sin seguridad: la diferencia cabe en el azar">mejor, sin seguridad</span>` :
+    a === "evitar" ? `<span class="veto-b avoid" title="Es el mapa en el que peor te va, pero sin seguridad: la diferencia cabe en el azar">peor, sin seguridad</span>` : "";
+  const sure = v.pick.length || v.ban.length;
+  const verdict = sure ? "" : `<p class="veto-verdict">Ningún mapa destaca con seguridad: ${v.real_sd > 0 ? `la diferencia real entre tus mapas es de unos ${dec(v.real_sd, 1)} puntos de rondas ganadas` : "las diferencias entre tus mapas caben en lo que daría el azar"}. ${v.lean_pick ? `Si tienes que elegir, tus números apuntan a <b>${esc(MAPS(v.lean_pick))}</b>` : ""}${v.lean_ban ? `${v.lean_pick ? "; si tienes que banear, a" : "Si tienes que banear, tus números apuntan a"} <b>${esc(MAPS(v.lean_ban))}</b>` : ""}${v.lean_pick || v.lean_ban ? "." : ""} Mejor elige por el que mejor conozcas (estrategias, granadas) y banea el que menos te guste.</p>`;
   box.innerHTML = `
     <div class="veto-top">
       <div class="seg" id="vetoSeg">${[["premier", "Premier"], ["competitive", "Competitivo"], ["", "Todos los modos"]].map(([k, l]) => `<button data-m="${k}"${k === vetoMode ? ' class="on"' : ""}>${l}</button>`).join("")}</div>
       <div class="veto-sum">${v.pick.length ? `<span class="veto-b pick">Elegir</span> ${v.pick.map(m => `<b>${esc(MAPS(m))}</b>`).join(" y ")}` : ""}
         ${v.ban.length ? `<span class="veto-b ban">Banear</span> ${v.ban.map(m => `<b>${esc(MAPS(m))}</b>`).join(" y ")}` : ""}</div>
-    </div>
-    <div class="table-wrap"><table class="veto-t"><thead><tr><th>Mapa</th><th>Puntuación</th><th class="n">% Vic.</th><th class="n">Últimas 15</th><th class="n">Rating</th><th class="n">K/D</th><th class="n">Rondas T</th><th class="n">Rondas CT</th><th class="n">Última</th></tr></thead><tbody>
-    ${v.maps.map(m => `<tr class="${m.in_pool ? "" : "off"}"><td><b>${esc(MAPS(m.map))}</b> ${m.advice ? `<span class="veto-b ${m.advice === "elegir" ? "pick" : "ban"}">${m.advice}</span>` : ""}${m.in_pool ? "" : ` <small class="muted" title="No lo has jugado en los últimos ${v.pool_days} días">fuera de rotación</small>`}</td>
-      <td class="veto-bar"><i style="width:${(8 + 92 * (m.score - min) / ((max - min) || 1)).toFixed(1)}%"></i></td>
+    </div>${verdict}
+    <div class="table-wrap"><table class="veto-t"><thead><tr><th>Mapa</th><th title="Punto: % de rondas ganadas · barra: margen del 95 % · raya: tu media">Rondas ganadas</th><th class="n">% Rondas</th><th class="n">% Vic.</th><th class="n">Últimas 15</th><th class="n">Rating</th><th class="n">K/D</th><th class="n">Rondas T</th><th class="n">Rondas CT</th><th class="n">Última</th></tr></thead><tbody>
+    ${v.maps.map(m => `<tr class="${m.in_pool ? "" : "off"}"><td><b>${esc(MAPS(m.map))}</b> ${badge(m.advice)}${m.in_pool ? "" : ` <small class="muted" title="No lo has jugado en los últimos ${v.pool_days} días">fuera de rotación</small>`}</td>
+      <td class="veto-bar">${ci(m)}</td>
+      <td class="n">${m.rounds_wr == null ? "—" : `<span class="${m.p_better >= v.sure ? "up" : m.p_better <= 100 - v.sure ? "down" : ""}">${dec(m.rounds_wr, 1)} %</span>`}</td>
       <td class="n">${wr(m.winrate, m.n)}</td><td class="n">${wr(m.recent_wr)}</td><td class="n">${ratingNum(m.rating)}</td><td class="n">${dec(m.kd, 2)}</td>
       <td class="n">${wr(m.t_wr, m.t_n || null)}</td><td class="n">${wr(m.ct_wr, m.ct_n || null)}</td><td class="n muted">${shortDate(m.last)}</td></tr>`).join("")}
     </tbody></table></div>
-    <p class="aim-note">La puntuación mezcla tu % de victorias (con prudencia si tienes pocas partidas en ese mapa), cómo te va en las 15 últimas y tu rating. Solo recomienda mapas que has jugado en los últimos ${v.pool_days} días; las rondas T/CT salen de tus demos. Tu % de victorias general es ${dec(v.overall_wr, 1)} %.</p>`;
+    <p class="aim-note">Se mira el % de rondas ganadas, que dice mucho más que ganar o perder (un 11-13 no es un 3-13). El margen es real: las rondas de una misma partida van juntas (tu equipo, el rival, el día) y en tus partidas valen como 1 de cada ${dec(v.deff, 1)} rondas sueltas. Las partidas de hace un año cuentan algo menos de la mitad. Solo se recomienda elegir o banear con un ${v.sure} % de seguridad de que el mapa es de verdad mejor o peor que tu media (${dec(v.overall_rw, 1)} % de rondas, ${dec(v.overall_wr, 1)} % de victorias); las rondas T/CT salen de tus demos. Probado con tu historial: elegir por el % de victorias de cada mapa no acertaba más partidas que fijarse en tu % general.</p>`;
   $("#vetoSeg").onclick = e => { const b = e.target.closest("button"); if (b) { vetoMode = b.dataset.m; loadVeto(); } };
 }
 

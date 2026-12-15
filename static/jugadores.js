@@ -27,6 +27,22 @@ window.Jugadores = (() => {
     return `<span class="jg-hist" title="${t("Partidas tuyas con demo en las que ha salido", "Your matches with a demo where this player appeared")}">${h.matches === 1 ? t("Ya coincidisteis 1 vez", "Played together once before") : t(`Ya coincidisteis ${h.matches} veces`, `Played together ${h.matches} times before`)}: ${bits}</span>`;
   };
 
+  // Lo medido en la demo de esta partida (comparado con todos los jugadores de tus demos) y botones a esos
+  // momentos de la repetición 2D, siguiendo a ese jugador
+  let curMatch = null;
+  function demoBlock(p) {
+    const d = p.demo; if (!d || !d.values) return "";
+    const v = d.values, bits = [];
+    // Cada dato en su <span> (así cada texto se traduce entero, sin los « · » de separación)
+    if (v.ttd) bits.push(`<span>daño ${N(v.ttd.v)} ms tras ver al rival</span> <small>(tus demos: ${N(v.ttd.med)})</small>`);
+    if (v.xhair) bits.push(`<span>mira a ${N(v.xhair.v, 1)}°</span> <small>(${N(v.xhair.med, 1)}°)</small>`);
+    if (v.unseen) bits.push(`<span>${N(v.unseen.v)} % de impactos sin verlo</span> <small>(partida: ${N(v.unseen.lobby)} %)</small>`);
+    if (v.smk) bits.push(`<span>${v.smk.v} bajas por humo</span>`);
+    if (v.wb) bits.push(`<span>${v.wb.v} por pared</span>`);
+    const chips = (d.chips || []).map(c => `<button class="chip jg-go" data-r="${c.r ?? 1}" data-t="${c.t ?? ""}" data-sid="${E(p.steamid)}" title="Ver en la repetición 2D siguiendo a este jugador">${c.r ? `<span translate="no">R${c.r} · </span>` : ""}${E(c.k)}</button>`).join("");
+    return `<div class="jg-demo"><b>En la demo:</b> ${bits.join(" · ") || "—"}${chips ? `<div class="jg-chips">${chips}</div>` : ""}</div>`;
+  }
+
   function row(p) {
     const c = p.check, l = c?.leetify;
     const name = E(p.name || c?.name || p.steamid);
@@ -40,10 +56,11 @@ window.Jugadores = (() => {
           <small>${p.kills != null ? `${p.kills}/${p.deaths}/${p.assists}` : ""}${p.adr != null ? ` · ADR ${N(p.adr)}` : ""}${p.rating != null ? ` · rating ${N(p.rating, 2)}` : ""}${prem ? ` · Premier ${N(prem)}` : ""}${p.faceit && p.faceit.elo ? ` · FACEIT ${N(p.faceit.elo)} ELO` : ""}</small>${hist(p.history)}</span>
         ${p.is_me ? "" : `<span class="jg-lab" style="color:${c?.pct == null ? "var(--muted)" : color(c.pct)}">${c?.vac || c?.game_bans ? (c.pct >= 100 ? "Baneado" : "Baneo antiguo") : label(c?.pct)}</span>${ring(c)}`}
       </button>
-      ${p.is_me || !c ? "" : `<div class="jg-more" hidden>
-        <ul>${c.reasons.map(r => `<li>${E(r)}</li>`).join("")}</ul>
+      ${p.is_me || (!c && !p.demo) ? "" : `<div class="jg-more" hidden>
+        <ul>${(c?.reasons || []).map(r => `<li>${E(r)}</li>`).join("")}</ul>
         ${l ? `<div class="jg-lee">Leetify · ${N(l.matches)} partidas · puntería ${N(l.aim)} · preaim ${N(l.preaim, 1)}° · reacción ${N(l.reaction)} ms · cabeza ${N(l.head)} %</div>` : ""}
-        <div class="jg-links"><a href="${E(c.profile)}" target="_blank" rel="noopener">Steam ↗</a>
+        ${demoBlock(p)}
+        <div class="jg-links"><a href="${E(c?.profile || `https://steamcommunity.com/profiles/${p.steamid}`)}" target="_blank" rel="noopener">Steam ↗</a>
           <a href="https://leetify.com/app/profile/${E(p.steamid)}" target="_blank" rel="noopener">Leetify ↗</a>
           <a href="https://csstats.gg/player/${E(p.steamid)}" target="_blank" rel="noopener">csstats ↗</a>
           <a href="https://cs2tracker.gg/stats/${E(p.steamid)}" target="_blank" rel="noopener">cs2tracker ↗</a>${p.faceit && p.faceit.url ? `
@@ -74,6 +91,7 @@ window.Jugadores = (() => {
     if (!ps.length) { el.innerHTML = `<div class="empty">Aún no hay jugadores: aparecen cuando se analiza la demo de una partida.</div>`; return; }
     const mine = ps.filter(p => p.my_team), rivals = ps.filter(p => !p.my_team);
     const m = d.match;
+    curMatch = m?.id ?? null;
     el.innerHTML = `
       <div class="jg-head">${head}${note ? `<span class="muted">${E(note)}</span>` : ""}${d.warn ? `<span class="muted">⚠ ${E(d.warn)}</span>` : ""}
         ${m ? `<span class="muted">${E(typeof MAPS === "function" ? MAPS(m.map) : m.map)} · ${m.my_score}–${m.enemy_score}</span>` : ""}
@@ -82,12 +100,16 @@ window.Jugadores = (() => {
         <section><h3>Tu equipo</h3><ul class="jg-list">${mine.map(row).join("")}</ul></section>
         <section><h3>Rivales</h3><ul class="jg-list">${rivals.map(row).join("")}</ul></section>
       </div>`}
-      <p class="jg-foot muted">Baneos: Steam Web API. Señales de juego (preaim, reacción, cabeza): Leetify, solo de quien está registrado; el anillo fino indica que solo hay datos de Steam. El porcentaje es un indicio, no una prueba.</p>`;
+      <p class="jg-foot muted">Baneos: Steam Web API. Señales de juego (preaim, reacción, cabeza): Leetify, solo de quien está registrado; el anillo fino indica que solo hay datos de Steam. Con la demo, además: tiempo hasta el daño y mira (frente a todos los jugadores de tus demos), impactos a rivales que no tenía a la vista (frente a los otros 9 de la partida) y bajas a través de humo o pared. El porcentaje es un indicio, no una prueba.</p>`;
     el.querySelectorAll(".jg-main:not([disabled])").forEach(b => b.onclick = () => {
       const more = b.nextElementSibling; if (!more) return;
       more.hidden = !more.hidden; b.setAttribute("aria-expanded", String(!more.hidden));
     });
     el.querySelector(".jg-re").onclick = () => d.live ? loadLive(el, d.match?.id, true) : load(el, d.match?.id, note, true);
+    el.querySelectorAll(".jg-go").forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      if (window.Replay && curMatch) Replay.open(curMatch, +b.dataset.r || 1, { ...(b.dataset.t ? { tick: Math.max(0, +b.dataset.t - 128) } : {}), follow: b.dataset.sid, play: true });
+    });
   }
 
   async function load(el, matchId, note, force) {

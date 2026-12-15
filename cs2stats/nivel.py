@@ -35,9 +35,12 @@ METRICS = [
     ("kast", "KAST", True, 1, " %"),
     ("hs_kills", "Bajas a la cabeza", True, 1, " %"),
     ("acc", "Precisión", True, 1, " %"),
+    ("sacc", "Precisión con el rival a la vista", True, 1, " %"),
     ("first_acc", "Precisión de la primera bala", True, 1, " %"),
+    ("spray", "Precisión en ráfaga", True, 1, " %"),
     ("hs_hits", "Impactos a la cabeza", True, 1, " %"),
     ("xhair", "Colocación de la mira", False, 1, "°"),
+    ("ttd", "Tiempo hasta el daño", False, 0, " ms"),
     ("ttk", "Tiempo hasta la baja", False, 0, " ms"),
     ("onetap", "Bajas de un disparo", True, 0, " %"),
     ("still", "Disparos parado", True, 1, " %"),
@@ -49,7 +52,7 @@ MINFO = {m[0]: m for m in METRICS}
 HEX = [
     ("first_acc", "Puntería"),
     ("xhair", "Mira"),
-    ("ttk", "Rapidez"),
+    ("ttd", "Rapidez"),            # tiempo hasta el daño desde que aparece el rival (antes, el TTK)
     ("hs_hits", "Cabeza"),
     ("blind_r", "Utilidad"),
     ("adr", "Impacto"),
@@ -99,10 +102,13 @@ def _sample(m, sid, aim, pr, util):
     if pr:
         s.update(rating=pr.get("rating"), adr=pr.get("adr"), kast=pr.get("kast"),
                  hs_kills=round(100 * pr["hs_kills"] / pr["kills"], 1) if pr.get("kills") and pr.get("hs_kills") is not None else None)
-        if m.get("mode") == "premier" and (pr.get("premier") or 0) >= 1000:
-            s["premier"] = pr["premier"]
+        # El nivel del jugador en esa partida es el Premier con el que la empezó (el de después ya lleva lo
+        # que ganó o perdió en ella, ±300). Las demos antiguas solo guardaban el de después
+        pre = pr.get("premier_old") or pr.get("premier")
+        if m.get("mode") == "premier" and (pre or 0) >= 1000:
+            s["premier"] = pre
     if aim:
-        for k in ("acc", "first_acc", "hs_hits", "xhair", "ttk", "onetap", "still"):
+        for k in ("acc", "sacc", "first_acc", "spray", "hs_hits", "xhair", "ttd", "ttk", "onetap", "still"):
             s[k] = aim.get(k)
         s["groups"] = aim.get("groups") or {}
     if rounds:
@@ -140,7 +146,7 @@ def _agg(samples):
     out = {}
     for k, *_ in METRICS:
         vals = [s.get(k) for s in samples]
-        out[k] = _median(vals) if k in ("ttk", "xhair") else _mean(vals)   # TTK y mira: la mediana (valores sueltos muy altos)
+        out[k] = _median(vals) if k in ("ttk", "xhair", "ttd") else _mean(vals)   # tiempos y mira: la mediana (valores sueltos muy altos)
     g = defaultdict(float)
     for s in samples:
         tot = sum((s.get("groups") or {}).get(x, 0) for x in GROUPS)
@@ -245,7 +251,8 @@ def _aim_trend(ms):
         a = (m["data"].get("aim") or {}).get(str(m["my_steamid"]))
         if a:
             out.append({"id": m["id"], "map": m["map"], "played_at": m["played_at"], "ttk": a.get("ttk"),
-                        "xhair": a.get("xhair"), "first_acc": a.get("first_acc"), "still": a.get("still")})
+                        "xhair": a.get("xhair"), "first_acc": a.get("first_acc"), "still": a.get("still"),
+                        "ttd": a.get("ttd"), "sacc": a.get("sacc"), "spray": a.get("spray")})
     return out
 
 

@@ -66,7 +66,7 @@ async function loadPlan() {
     $("#anPlanTag").textContent = `semana ${p.week.split("-W")[1]} · ${n} de ${ids.length} hechas`;
     box.innerHTML = `
       <div class="plan-top">
-        <div class="plan-weak">${p.weak.map(w => `<div class="plan-ax"><span class="l">${esc(w.label)}</span><b>${w.score}</b><small>/100</small></div>`).join("")}
+        <div class="plan-weak">${p.weak.map(w => `<div class="plan-ax"><span class="l">${esc(w.label)}</span><b>${w.score}</b><small>/100</small>${w.focus && w.focus !== w.label ? `<small class="muted plan-focus" title="La parte de tu puntería que peor llevas frente a la media de tu rango: los ejercicios van a ella">sobre todo: <span>${esc(w.focus)}</span></small>` : ""}</div>`).join("")}
           <p class="aim-note" style="margin:0">Tus 3 puntos más flojos frente a los jugadores de tus demos (de 0 a 100, como en «Tu nivel»).${p.mistakes.length ? ` Errores que más se repiten: ${p.mistakes.map(m => `${esc(m.label)} (${m.n})`).join(", ")}.` : ""}</p></div>
         <div class="plan-prog"><div class="plan-bar"><i style="width:${(100 * n / Math.max(1, ids.length)).toFixed(0)}%"></i></div>
           <small class="muted">${n} de ${ids.length} tareas · unos ${p.total_min} min en la semana</small></div>

@@ -181,7 +181,7 @@ function renderKpis(k) {
   const tiles = [
     ["Partidas", k.matches, `${k.wins}${RL.W} · ${k.losses}${RL.L}${k.ties ? ` · ${k.ties}${RL.T}` : ""}`],
     ["% Victorias", k.winrate != null ? fmt(k.winrate, 1) + "%" : "—", ""],
-    ["Rating", fmt(k.rating, 2), "demos: 3.0 (como HLTV) · csstats: el suyo"],
+    ["Rating", fmt(k.rating, 2), "3.0 (como HLTV): de la demo o estimado con el marcador"],
     ["K/D", fmt(k.kd, 2), `${k.kills ?? 0} / ${k.deaths ?? 0}`],
     ["ADR", fmt(k.adr, 1), "daño medio por ronda"],
     ["HS %", k.hs != null ? fmt(k.hs, 1) + "%" : "—", ""],
@@ -403,10 +403,12 @@ function niceTicks(lo, hi, n) {
 const RATING_TIERS = [[0.95, "rt-low", "Por debajo de la media"], [1.10, "rt-mid", "En la media"],
   [1.30, "rt-good", "Muy bueno"], [Infinity, "rt-elite", "Nivel excepcional"]];
 const ratingTier = v => RATING_TIERS.find(([hi]) => v < hi);
-function ratingNum(v) {
+function ratingNum(v, est) {
   if (v == null || Number.isNaN(v)) return "—";
   const [, cls, name] = ratingTier(v);
-  return `<span class="rt ${cls}" title="${name}">${fmt(v, 2)}</span>`;
+  // est: partida sin demo (csstats, FACEIT, en vivo): rating 3.0 estimado con el marcador (error medio ±0,04)
+  return est ? `<span class="rt ${cls} est" title="${name} · rating 3.0 estimado con el marcador (no hay demo): suele fallar ±0,05">≈${fmt(v, 2)}</span>`
+    : `<span class="rt ${cls}" title="${name}">${fmt(v, 2)}</span>`;
 }
 const RL = I18N.lang === "es" ? { W: "V", L: "D", T: "E" } : { W: "W", L: "L", T: "D" };   // victoria/derrota/empate
 const resLabel = r => (I18N.lang === "es" ? { W: "V", L: "D", T: "E" } : { W: "W", L: "L", T: "D" })[r] || "…";
@@ -476,7 +478,7 @@ async function loadMatches() {
       const st = m.status === "live" ? `<span class="res live">EN VIVO</span>` : m.status === "incomplete" ? `<span class="tag">incompleta</span>` : `<span class="res ${m.result}">${resLabel(m.result)}</span>`;
       return `<tr class="click" data-id="${m.id}"><td>${date(m.played_at)}</td><td>${esc(MAPS(m.map))}</td><td>${esc(MODES[m.mode] || m.mode || "")}</td><td>${st}</td>` +
         `<td class="n">${m.my_score}–${m.enemy_score}</td><td class="n">${m.kills}</td><td class="n">${m.deaths}</td><td class="n">${m.assists}</td>` +
-        `<td class="n">${fmt(adr, 1)}</td><td class="n">${fmt(hs, 0)}</td><td class="n">${ratingNum(m.rating)}</td>` +
+        `<td class="n">${fmt(adr, 1)}</td><td class="n">${fmt(hs, 0)}</td><td class="n">${ratingNum(m.rating, m.rating_est != null)}</td>` +
         `<td class="n">${rankCell(m)}</td>` +
         `<td><span class="tag">${SOURCES[m.source] || m.source}</span>${m.has_banned ? ` <span class="tag down" title="Un jugador de esta partida fue baneado">VAC</span>` : ""}</td></tr>`;
     }).join("") + `</tbody></table>`;
@@ -506,7 +508,10 @@ async function openMatch(id) {
     return `<div class="rnd ${c}${sideCh ? " half" : ""}" title="Ronda ${r.num} · ${r.my_side || "?"} · ${c === "W" ? "ganada" : c === "L" ? "perdida" : "?"}${r.reason ? " (" + r.reason.replace(/_/g, " ") + ")" : ""} · ${r.kills} kills${r.damage != null ? " · " + r.damage + " daño" : ""}${r.died ? " · muerto" : " · sobreviviste"}"><span class="k">${r.kills || ""}</span><span>${r.died ? "✝" : ""}</span></div>`;
   }).join("");
   const kp = [
-    ["K / D / A", `${m.kills} / ${m.deaths} / ${m.assists}`], ["Rating", fmt(m.rating, 2)], ["ADR", fmt(adr, 1)],
+    ["K / D / A", `${m.kills} / ${m.deaths} / ${m.assists}`],
+    ["Rating", m.rating_est != null ? `≈${fmt(m.rating, 2)} <small class="muted" title="Sin demo: rating 3.0 estimado con el marcador (bajas, muertes, asistencias, ADR, rondas de varias bajas, clutches, MVP y resultado). Suele fallar ±0,05.">estimado</small>`
+      : m.rating_t != null || m.rating_ct != null ? `${fmt(m.rating, 2)} <small class="muted" title="Rating 3.0 solo con tus rondas de cada lado">T ${fmt(m.rating_t, 2)} · CT ${fmt(m.rating_ct, 2)}</small>` : fmt(m.rating, 2)],
+    ["ADR", fmt(adr, 1)],
     ["HS %", m.hs_kills != null && m.kills ? fmt(100 * m.hs_kills / m.kills, 0) + "%" : "—"], ["KAST", kast != null ? fmt(kast, 0) + "%" : "—"],
     ["Daño utilidad", m.utility_damage ?? "—"], ["Enemigos cegados", m.enemies_flashed ?? "—"],
     ["Duelos iniciales", m.opening_kills != null ? `${m.opening_kills} – ${m.opening_deaths}` : "—"],
@@ -720,12 +725,12 @@ function drawDensity(g, pts) {
   g.drawImage(off, 0, 0);
 }
 
-const AIM_NOTE = `Precisión = impactos / disparos. 1ª bala = acierto del primer disparo tras 0,4 s sin disparar. Quieto = primeras balas disparadas a menos de 75 u/s (counter-strafe). Kills de 1 bala = kills sin impactos previos a la víctima. TTK = tiempo mediano desde el primer impacto hasta la kill en el resto de duelos. Mira = ángulo mediano entre la mira y la cabeza del rival 250 ms antes del primer impacto (menos es mejor; aproximado).`;
+const AIM_NOTE = `Precisión = impactos / disparos. A la vista = precisión contando solo los disparos hechos con un rival a la vista (sin humos ni prefires; como Leetify). 1ª bala = acierto del primer disparo tras 0,4 s sin disparar. Ráfaga = aciertos desde la 4.ª bala de cada ráfaga (control del retroceso). Quieto = balas de rifle con un rival a la vista disparadas casi parado (counter-strafe: por debajo del 34 % de la velocidad del arma). Kills de 1 bala = kills sin impactos previos a la víctima. Daño = tiempo desde que aparece el rival hasta que le haces daño (media sin extremos; menos de 1 s). TTK = tiempo mediano desde el primer impacto hasta la kill en el resto de duelos. Mira = grados entre tu mira y el rival en el momento en que aparece (mediana; menos es mejor). La demo marca qué rivales ve cada jugador cada medio segundo: por eso daño y mira son estimaciones.`;
 const aimCol = (v, suf = "", dec = 1) => v == null ? "—" : fmt(v, dec) + suf;
-const aimCells = a => `<td class="n">${a.shots ?? "—"}</td><td class="n">${aimCol(a.acc, "%")}</td><td class="n">${aimCol(a.first_acc, "%")}</td>` +
-  `<td class="n">${aimCol(a.hs_hits, "%")}</td><td class="n">${aimCol(a.still, "%", 0)}</td><td class="n">${aimCol(a.onetap, "%", 0)}</td>` +
-  `<td class="n">${a.ttk == null ? "—" : a.ttk + " ms"}</td><td class="n">${aimCol(a.xhair, "°")}</td>`;
-const AIM_HEAD = `<th class="n">Disparos</th><th class="n">Precisión</th><th class="n">1ª bala</th><th class="n">Impactos cabeza</th><th class="n">Quieto</th><th class="n">Kills de 1 bala</th><th class="n">TTK</th><th class="n">Mira</th>`;
+const aimCells = a => `<td class="n">${a.shots ?? "—"}</td><td class="n">${aimCol(a.acc, "%")}</td><td class="n">${aimCol(a.sacc, "%", 0)}</td><td class="n">${aimCol(a.first_acc, "%")}</td>` +
+  `<td class="n">${aimCol(a.spray, "%", 0)}</td><td class="n">${aimCol(a.hs_hits, "%")}</td><td class="n">${aimCol(a.still, "%", 0)}</td><td class="n">${aimCol(a.onetap, "%", 0)}</td>` +
+  `<td class="n">${a.ttd == null ? "—" : Math.round(a.ttd) + " ms"}</td><td class="n">${a.ttk == null ? "—" : a.ttk + " ms"}</td><td class="n">${aimCol(a.xhair, "°")}</td>`;
+const AIM_HEAD = `<th class="n">Disparos</th><th class="n">Precisión</th><th class="n" title="Precisión con un rival a la vista">A la vista</th><th class="n">1ª bala</th><th class="n" title="Aciertos desde la 4.ª bala de cada ráfaga">Ráfaga</th><th class="n">Impactos cabeza</th><th class="n" title="Balas de rifle con un rival a la vista, casi parado">Quieto</th><th class="n">Kills de 1 bala</th><th class="n" title="Desde que aparece el rival hasta que le haces daño">Daño</th><th class="n">TTK</th><th class="n" title="Grados entre tu mira y el rival cuando aparece">Mira</th>`;
 const GROUPS = { head: "cabeza", chest: "pecho", stomach: "estómago", arms: "brazos", legs: "piernas", other: "otros" };
 
 const roundsOf = d => d.rounds.map(r => ({ num: r.num, side: r.my_side, won: r.won, kills: r.kills, died: r.died }));
@@ -806,8 +811,9 @@ async function loadHeatAll() {
   // Puntería: una fila por partida (de la más reciente a la más antigua) + media
   const A = s.aim;
   const avg = k => { const v = A.map(a => a[k]).filter(x => x != null); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
-  const mean = { shots: Math.round(avg("shots") || 0), acc: avg("acc"), first_acc: avg("first_acc"), hs_hits: avg("hs_hits"), still: avg("still"),
-                 onetap: avg("onetap"), ttk: avg("ttk") != null ? Math.round(avg("ttk")) : null, xhair: avg("xhair") };
+  const mean = { shots: Math.round(avg("shots") || 0), acc: avg("acc"), sacc: avg("sacc"), first_acc: avg("first_acc"), spray: avg("spray"),
+                 hs_hits: avg("hs_hits"), still: avg("still"), onetap: avg("onetap"), ttd: avg("ttd"),
+                 ttk: avg("ttk") != null ? Math.round(avg("ttk")) : null, xhair: avg("xhair") };
   $("#aimTrend").innerHTML = `<table><thead><tr><th>Fecha</th><th>Mapa</th><th></th><th class="n">Rating</th>${AIM_HEAD}</tr></thead><tbody>` +
     A.map(a => `<tr class="click" data-id="${a.id}"><td>${date(a.played_at)}${a.kind === "gsi" ? ` <span class="tag" title="Registrada en vivo: solo balas disparadas. Importa su demo para el resto.">en vivo</span>` : ""}</td><td>${esc(MAPS(a.map))}</td><td>${a.status === "live" ? `<span class="res live">EN VIVO</span>` : `<span class="res ${a.result}">${resLabel(a.result)}</span>`} ${a.my_score}–${a.enemy_score}</td><td class="n">${fmt(a.rating, 2)}</td>${aimCells(a)}</tr>`).join("") +
     `<tr class="avg"><td colspan="3"><b>Media</b></td><td class="n">${fmt(avg("rating"), 2)}</td>${aimCells(mean)}</tr></tbody></table>`;
@@ -1672,9 +1678,10 @@ async function loadAimTrend() {
   try { rows = await api("/api/extras/aim?" + qs()); } catch { return; }
   const box = $("#aimTrend");
   if (rows.length < 2) { box.innerHTML = `<div class="empty">Necesitas al menos 2 demos analizadas con estos filtros.</div>`; return; }
-  const defs = [["acc", "Precisión", "%", true, "de tus balas dan a un rival"], ["first_acc", "Primera bala", "%", true, "aciertos con el primer disparo"],
-    ["hs", "Impactos a la cabeza", "%", true, "de tus impactos"], ["xhair", "Colocación de mira", "°", false, "grados de error antes de disparar"],
-    ["ttk", "Tiempo para matar", " ms", false, "desde el primer impacto"], ["still", "Disparas quieto", "%", true, "de tus primeras balas"]];
+  const defs = [["sacc", "Precisión a la vista", "%", true, "de tus balas con un rival a la vista"], ["first_acc", "Primera bala", "%", true, "aciertos con el primer disparo"],
+    ["hs", "Impactos a la cabeza", "%", true, "de tus impactos"], ["xhair", "Colocación de mira", "°", false, "grados hasta el rival al aparecer"],
+    ["ttd", "Tiempo hasta el daño", " ms", false, "desde que aparece el rival"], ["still", "Disparas quieto", "%", true, "balas de rifle con un rival a la vista"],
+    ["spray", "Control de ráfaga", "%", true, "aciertos desde la 4.ª bala"], ["ttk", "Tiempo para matar", " ms", false, "desde el primer impacto"]];
   box.innerHTML = `<div class="trend-grid">${defs.map(([k, l, u, higher, sub]) => {
     const v = rows.map(r => r[k]).filter(x => x != null);
     if (v.length < 2) return "";

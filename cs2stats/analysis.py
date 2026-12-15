@@ -149,7 +149,7 @@ def _my_aim_avg(exclude_id):
     for m in _demo_rows("m.id != ?", (exclude_id,)):
         a = (m["data"].get("aim") or {}).get(m["my_steamid"])
         if a:
-            for k in ("acc", "first_acc", "still", "hs_hits", "xhair"):
+            for k in ("acc", "sacc", "first_acc", "still", "spray", "hs_hits", "xhair", "ttd"):
                 if a.get(k) is not None:
                     vals[k].append(a[k])
     return {k: statistics.mean(v) for k, v in vals.items() if v}
@@ -221,9 +221,26 @@ def postmatch(mid=None):
                         "Calienta unos minutos antes y prioriza el primer disparo, no la ráfaga."))
         elif diff >= 5:
             good.append((int(diff), f"Primera bala muy fina: {aim['first_acc']:.0f} % (tu media es {aavg['first_acc']:.0f} %)."))
-    if aim.get("still") is not None and aim["still"] < 55:
-        bad.append((int(60 - aim["still"]), f"Solo el {aim['still']:.0f} % de tus primeras balas fueron estando quieto. "
-                    "Haz counter-strafe (suelta y pulsa la tecla contraria) antes de disparar."))
+    if aim.get("sacc") is not None and aavg.get("sacc") is not None:
+        diff = aim["sacc"] - aavg["sacc"]
+        if diff <= -6:
+            bad.append((int(-diff), f"Con un rival a la vista acertaste el {aim['sacc']:.0f} % de tus disparos (tu media es "
+                        f"{aavg['sacc']:.0f} %). Para antes de disparar y tira ráfagas cortas."))
+        elif diff >= 6:
+            good.append((int(diff), f"Puntería con el rival a la vista: {aim['sacc']:.0f} % (tu media es {aavg['sacc']:.0f} %)."))
+    # Counter-strafe (como Leetify): balas de rifle con un rival a la vista disparadas casi parado. En tus
+    # partidas, el 10 % peor de los jugadores baja del 70 %
+    if aim.get("still") is not None and (aim["still"] < 70 or (aavg.get("still") and aim["still"] < aavg["still"] - 10)):
+        avg_txt = f" (tu media es {aavg['still']:.0f} %)" if aavg.get("still") else ""
+        bad.append((int(max(75 - aim["still"], 4)), f"Solo el {aim['still']:.0f} % de tus balas de rifle con un rival a la vista "
+                    f"salieron casi parado{avg_txt}. Haz counter-strafe (suelta y pulsa la tecla contraria) antes de disparar."))
+    if aim.get("ttd") is not None and aavg.get("ttd") is not None:
+        diff = aim["ttd"] - aavg["ttd"]
+        if diff >= 60:
+            bad.append((int(diff / 15), f"Tardaste {aim['ttd']:.0f} ms en hacer daño desde que aparecía el rival (tu media es "
+                        f"{aavg['ttd']:.0f} ms). Espera los asomos con la mira ya puesta en el ángulo."))
+        elif diff <= -60:
+            good.append((int(-diff / 15), f"Reaccionaste rápido: {aim['ttd']:.0f} ms hasta el daño (tu media es {aavg['ttd']:.0f} ms)."))
     # --- Granadas
     mine_u = [u for u in d.get("utility", []) if u.get("p") == me]
     fl = [u for u in mine_u if u["k"] == "flash"]
@@ -364,83 +381,352 @@ def grenades(where="1=1", args=()):
 
 
 # ================================================================ Mapas y vetos
+# Mapas. Medido con tus 525 partidas 5v5: predecir cada partida con las anteriores, ninguna puntuación por
+# mapa (ni por victorias ni por rondas, con o sin prudencia) acierta más que tu % de victorias general, y en
+# Premier la diferencia entre tus mapas (47,5–53,5 % de rondas) es menor que la que daría el azar. Así que:
+# - se mira el % de rondas ganadas (mucha más información que ganar o perder: un 11-13 no es un 3-13), con
+#   su margen real: las rondas de una misma partida van juntas (el equipo, el rival, el día) y valen como
+#   ~1/2,8 de rondas sueltas (efecto de diseño, medido en tus partidas);
+# - cuánto de la diferencia de cada mapa es real se estima con todos a la vez (bayes empírico): si la
+#   variación entre mapas cabe en el azar, todos se acercan a tu media;
+# - solo se recomienda elegir o banear con un 80 % de seguridad; si no, se indica hacia dónde apunta.
+MAP_TAU_DAYS = 365       # las partidas de hace un año cuentan la mitad… y un poco menos (e^-1)
+MAP_POOL_DAYS = 120
+MAP_SURE = 0.8
+MODES_5V5 = ("premier", "competitive", "faceit", "unranked")
+
+
+def _wilson(p, n, z=1.96):
+    if not n:
+        return None, None
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return c - h, c + h
+
+
+def _p_match(q):
+    """Probabilidad de ganar una partida MR12 (primero a 13; 12-12 → prórroga MR3) con rondas de prob. q."""
+    win = sum(math.comb(12 + j, j) * q ** 13 * (1 - q) ** j for j in range(12))
+    tie = math.comb(24, 12) * q ** 12 * (1 - q) ** 12
+    w_ot = sum(math.comb(3 + j, j) * q ** 4 * (1 - q) ** j for j in range(3))
+    t_ot = math.comb(6, 3) * q ** 3 * (1 - q) ** 3
+    return win + tie * (w_ot / (1 - t_ot))
+
+
+def _phi(x):
+    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+
 def maps_veto(mode=None):
     w, a = ["status='finished'", "map IS NOT NULL"], []
     if mode:
         w.append("mode=?"); a.append(mode)
-    rows = db.q(f"""SELECT id, map, result, rating, kills, deaths, played_at FROM matches WHERE {' AND '.join(w)}
-                    ORDER BY played_at DESC""", a)
+    else:
+        w.append(f"mode IN ({','.join('?' * len(MODES_5V5))})"); a += list(MODES_5V5)
+    rows = db.q(f"""SELECT id, map, result, rating, kills, deaths, played_at, my_score, enemy_score FROM matches
+                    WHERE {' AND '.join(w)} ORDER BY played_at DESC""", a)
     if not rows:
         return {"maps": []}
     newest = datetime.fromisoformat(rows[0]["played_at"])
-    pool_since = (newest - timedelta(days=120)).isoformat()
+    pool_since = (newest - timedelta(days=MAP_POOL_DAYS)).isoformat()
     pool = {r["map"] for r in rows if r["played_at"] >= pool_since}
     by = defaultdict(list)
     for r in rows:
+        r["_w"] = math.exp(-max(0, (newest - datetime.fromisoformat(r["played_at"])).days) / MAP_TAU_DAYS)
+        r["_R"] = (r["my_score"] or 0) + (r["enemy_score"] or 0)
         by[r["map"]].append(r)
     sides = defaultdict(lambda: {"T": [0, 0], "CT": [0, 0]})
     for r in db.q(f"""SELECT m.map, r.my_side, r.won FROM rounds r JOIN matches m ON m.id = r.match_id
-                      WHERE m.status='finished' {'AND m.mode=?' if mode else ''} AND r.my_side IS NOT NULL""", a):
+                      WHERE {' AND '.join('m.' + x if x.startswith(('status', 'map', 'mode')) else x for x in w)}
+                      AND r.my_side IS NOT NULL""", a):
         sides[r["map"]][r["my_side"]][0 if r["won"] else 1] += 1
     all_w = sum(r["result"] == "W" for r in rows) / len(rows)
+    rr = [r for r in rows if r["_R"]]
+    sw = sum(r["_w"] * r["_R"] for r in rr)
+    pbar = sum(r["_w"] * r["my_score"] for r in rr) / sw if sw else 0.5
+    # Efecto de diseño: cuánto más varía el % de rondas entre partidas que si cada ronda fuera independiente
+    deff = 1.0
+    if len(rr) >= 20 and 0 < pbar < 1:
+        obs = statistics.mean((r["my_score"] / r["_R"] - pbar) ** 2 for r in rr)
+        deff = max(1.0, obs / statistics.mean(pbar * (1 - pbar) / r["_R"] for r in rr))
+    stats = {}
+    for mp, rs in by.items():
+        xs = [r for r in rs if r["_R"]]
+        R = sum(r["_w"] * r["_R"] for r in xs)
+        if not R:
+            continue
+        n_eff = R * R / sum(r["_w"] ** 2 * r["_R"] for r in xs) / deff     # rondas «independientes»
+        p = sum(r["_w"] * r["my_score"] for r in xs) / R
+        stats[mp] = {"p": p, "v": pbar * (1 - pbar) / n_eff, "n_eff": n_eff, "n": len(xs)}
+    # Variación real entre mapas (método de momentos con los mapas de 5 o más partidas)
+    big = [x for x in stats.values() if x["n"] >= 5]
+    tau2 = max(0.0, statistics.mean((x["p"] - pbar) ** 2 - x["v"] for x in big)) if len(big) >= 3 else 0.0004
+    w0 = _p_match(pbar)
     out = []
     for mp, rs in by.items():
         n, wins = len(rs), sum(r["result"] == "W" for r in rs)
         rec = rs[:15]
+        rec_w = sum(r["result"] == "W" for r in rec) / len(rec)
         rt = [r["rating"] for r in rs if r["rating"] is not None]
         k, de = sum(r["kills"] or 0 for r in rs), sum(r["deaths"] or 0 for r in rs)
-        # Puntuación con prudencia: pocas partidas tiran hacia tu % de victorias general
-        bayes = (wins + 6 * all_w) / (n + 6)
-        rec_w = sum(r["result"] == "W" for r in rec) / len(rec)
         rating = sum(rt) / len(rt) if rt else None
-        score = 0.55 * bayes + 0.3 * ((rec_w * len(rec) + 4 * all_w) / (len(rec) + 4)) + 0.15 * (min(max(((rating or 1) - 0.7) / 0.7, 0), 1))
+        x = stats.get(mp)
+        est = p_better = win_est = lo = hi = rw = None
+        lean = 0.0
+        if x:
+            B = tau2 / (tau2 + x["v"]) if tau2 + x["v"] else 0.0
+            est = pbar + B * (x["p"] - pbar)
+            sd = math.sqrt(B * x["v"])
+            p_better = _phi((est - pbar) / sd) if sd > 1e-9 else 0.5
+            win_est = min(0.99, max(0.01, _p_match(est) - w0 + all_w))
+            lo, hi = _wilson(x["p"], x["n_eff"])
+            rw = x["p"]
+            # Para ordenar aunque no haya variación real medible: como si fuera de 1 punto
+            B1 = max(tau2, 0.0001) / (max(tau2, 0.0001) + x["v"])
+            lean = B1 * (x["p"] - pbar)
         s = sides.get(mp)
-        out.append({"map": mp, "n": n, "wins": wins, "winrate": _pct(wins, n), "recent_n": len(rec), "recent_wr": _pct(rec_w * len(rec), len(rec)),
+        out.append({"map": mp, "n": n, "wins": wins, "winrate": _pct(wins, n), "recent_n": len(rec),
+                    "recent_wr": _pct(rec_w * len(rec), len(rec)),
+                    "rounds_wr": round(100 * rw, 1) if rw is not None else None,
+                    "rounds_lo": round(100 * lo, 1) if lo is not None else None,
+                    "rounds_hi": round(100 * hi, 1) if hi is not None else None,
+                    "est": round(100 * est, 1) if est is not None else None,
+                    "p_better": round(100 * p_better) if p_better is not None else None,
+                    "win_est": round(100 * win_est, 1) if win_est is not None else None,
                     "rating": round(rating, 2) if rating else None, "kd": round(k / de, 2) if de else None,
-                    "last": rs[0]["played_at"], "in_pool": mp in pool, "score": round(score * 100, 1),
+                    "last": rs[0]["played_at"], "in_pool": mp in pool, "score": round(100 * (0.5 + lean), 2),
                     "t_wr": _pct(s["T"][0], sum(s["T"])) if s else None, "t_n": sum(s["T"]) if s else 0,
                     "ct_wr": _pct(s["CT"][0], sum(s["CT"])) if s else None, "ct_n": sum(s["CT"]) if s else 0})
     out.sort(key=lambda x: -x["score"])
-    act = [x for x in out if x["in_pool"] and x["n"] >= 3]
-    pick = [x["map"] for x in act[:2]]
-    ban = [x["map"] for x in act[-2:]] if len(act) >= 4 else []
+    act = [x for x in out if x["in_pool"] and x["n"] >= 5 and x["p_better"] is not None]
+    pick = [x["map"] for x in act if x["p_better"] >= 100 * MAP_SURE][:2]
+    ban = [x["map"] for x in act if x["p_better"] <= 100 * (1 - MAP_SURE)][-2:]
+    lean_pick = act[0]["map"] if act and not pick else None
+    lean_ban = act[-1]["map"] if len(act) >= 3 and not ban else None
     for x in out:
-        x["advice"] = "elegir" if x["map"] in pick else "banear" if x["map"] in ban else None
-    return {"maps": out, "pick": pick, "ban": ban, "overall_wr": round(all_w * 100, 1), "pool_days": 120}
+        x["advice"] = "elegir" if x["map"] in pick else "banear" if x["map"] in ban else \
+            "tendencia" if x["map"] == lean_pick else "evitar" if x["map"] == lean_ban else None
+    return {"maps": out, "pick": pick, "ban": ban, "lean_pick": lean_pick, "lean_ban": lean_ban,
+            "overall_wr": round(all_w * 100, 1), "overall_rw": round(100 * pbar, 1), "deff": round(deff, 1),
+            "real_sd": round(100 * math.sqrt(tau2), 1), "pool_days": MAP_POOL_DAYS, "sure": round(100 * MAP_SURE)}
 
 
 # ================================================================ Previsión de Premier
+# Cómo se mueve tu puntuación (medido con 232 partidas tuyas con el antes y el después): cada victoria suma
+# ~+315 y cada derrota resta ~−302, casi sin importar el marcador, y el emparejamiento te pone rivales de tu
+# nivel: las rachas se frenan solas. Probado con tu historial (208 momentos, a 10 partidas vista), la recta
+# de las últimas partidas fallaba ±1.238 puntos, el valor esperado con tu % de victorias reciente ±1.181 y
+# «te quedas igual» ±1.082: la puntuación se mueve casi como un paseo al azar. Por eso:
+# - el centro es tu puntuación más una tendencia pequeña que se apaga en unas 5 partidas (±1.078);
+# - lo útil es el margen y la probabilidad de llegar a la franja siguiente, que salen de simular miles de
+#   rachas con tus subidas y bajadas reales, más el ruido que se ve en tu historial (partidas que no quedan
+#   registradas, emparejamientos raros).
+FC_PRIOR = 60            # la probabilidad de ganar se acerca a la de equilibrio como si jugaras 60 partidas más
+FC_RECENT = 60           # partidas para la probabilidad de ganar
+FC_DELTAS = 40           # victorias (y derrotas) para lo que sube o baja cada una
+FC_TAU = 5               # partidas en las que se apaga la tendencia
+FC_SIMS = 3000
+FC_HORIZON = 20
+FC_RESET = 1500          # un salto mayor entre dos partidas seguidas = temporada nueva o puntuación oculta
+_fc_cache = {}
+
+
+def _trim_mean(xs, cut=0.1):
+    xs = sorted(xs)
+    k = int(len(xs) * cut)
+    xs = xs[k:len(xs) - k] or xs
+    return sum(xs) / len(xs)
+
+
+def _fc_model(rows, upto=None):
+    """Lo que sube una victoria, lo que baja una derrota y la probabilidad de ganar, con las partidas hasta
+    la posición upto (todas si None). rows: partidas de Premier (con o sin puntuación) en orden."""
+    rs = rows if upto is None else rows[:upto + 1]
+    ok = lambda r: r["premier_old"] and r["premier_new"]
+    wins = [r["premier_new"] - r["premier_old"] for r in rs if ok(r) and r["result"] == "W"
+            and 0 < r["premier_new"] - r["premier_old"] <= 700][-FC_DELTAS:]
+    losses = [r["premier_old"] - r["premier_new"] for r in rs if ok(r) and r["result"] == "L"
+              and 0 < r["premier_old"] - r["premier_new"] <= 700][-FC_DELTAS:]
+    res = [r["result"] for r in rs if r["result"] in ("W", "L")][-FC_RECENT:]
+    w, n = res.count("W"), len(res)
+    g = _trim_mean(wins) if len(wins) >= 5 else 320.0
+    l = _trim_mean(losses) if len(losses) >= 5 else 320.0
+    p_eq = l / (g + l)                         # con esta probabilidad de ganar, ni subes ni bajas
+    a0, b0 = w + FC_PRIOR * p_eq, n - w + FC_PRIOR * (1 - p_eq)
+    return {"wins": wins or [g], "losses": losses or [l], "g": g, "l": l, "p": a0 / (a0 + b0), "p_eq": p_eq,
+            "a": a0, "b": b0, "w": w, "n": n, "raw": w / n if n else None}
+
+
+def _fc_steps(k):
+    """Partidas «efectivas» de tendencia en k partidas (se apaga con FC_TAU)."""
+    return sum(math.exp(-q / FC_TAU) for q in range(k))
+
+
+def _fc_backtest(rows):
+    """Prueba la previsión con tu historial: desde cada partida con puntuación, qué habría previsto para las 1…20
+    partidas siguientes y qué pasó. Devuelve los errores a 10 partidas (frente a la recta de antes y a «te
+    quedas igual»), el ruido por partida que el modelo no explica y, para cada distancia, los cuantiles de
+    tus errores reales (con ellos se dibuja el margen)."""
+    sc = [i for i, r in enumerate(rows) if r["premier_new"]]
+    resid = [[] for _ in range(FC_HORIZON + 1)]
+    e_m, e_lin, e_flat, obs, mod = [], [], [], [], []
+    for a in range(15, len(sc)):
+        i = sc[a]
+        prev = [rows[k]["premier_new"] for k in sc[a - 14:a + 1]]
+        if any(abs(y - x) > FC_RESET for x, y in zip(prev, prev[1:])):
+            continue
+        m = _fc_model(rows, i)
+        ev = m["p"] * m["g"] - (1 - m["p"]) * m["l"]
+        var1 = (m["p"] * (1 - m["p"]) * (m["g"] + m["l"]) ** 2 + m["p"] * statistics.pvariance(m["wins"])
+                + (1 - m["p"]) * statistics.pvariance(m["losses"]))
+        cur = last = rows[i]["premier_new"]
+        ys = [rows[k]["premier_new"] for k in sc[max(0, a - 29):a + 1]]
+        xs = list(range(len(ys)))
+        mx, my = statistics.mean(xs), statistics.mean(ys)
+        sxx = sum((x - mx) ** 2 for x in xs)
+        slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx if sxx else 0
+        k = 0
+        for j in range(i + 1, len(rows)):
+            if rows[j]["result"] not in ("W", "L"):
+                continue
+            k += 1
+            if k > FC_HORIZON:
+                break
+            v = rows[j]["premier_new"]
+            if not v:
+                continue
+            if abs(v - last) > FC_RESET:       # temporada nueva: se deja de seguir este punto
+                break
+            last = v
+            c = cur + ev * _fc_steps(k)
+            resid[k].append(v - c)
+            if k == 10:
+                e_m.append(abs(v - c))
+                e_lin.append(abs(cur + slope * 10 - v))
+                e_flat.append(abs(cur - v))
+                obs.append((v - c) ** 2 / 10)
+                mod.append(var1)
+    if len(e_m) < 10:
+        return None
+    raw = {k: (len(resid[k]), [_q(resid[k], f) for f in (0.1, 0.25, 0.75, 0.9)])
+           for k in range(1, FC_HORIZON + 1) if len(resid[k]) >= 30}
+    qs = _fc_smooth(raw)
+    return {"n": len(e_m), "mae": round(statistics.mean(e_m)), "mae_linear": round(statistics.mean(e_lin)),
+            "mae_flat": round(statistics.mean(e_flat)),
+            "extra_sd": round(math.sqrt(max(0.0, statistics.mean(obs) - statistics.mean(mod)))), "q": qs}
+
+
+def _fc_smooth(raw):
+    """Cuantiles de tus errores a cada distancia, suavizados: e(k) = a·k + b·√k (el ruido de un paseo al azar
+    crece con √k y un sesgo del modelo, con k), ajustado por mínimos cuadrados con el peso de los casos que hay
+    a cada distancia. Así la banda no sale dentada y llega hasta 20 partidas aunque allí haya pocos casos."""
+    if len(raw) < 4:
+        return {k: [round(x) for x in q] for k, (n, q) in raw.items()}
+    fits = []
+    for j in range(4):
+        s11 = sum(n * k * k for k, (n, q) in raw.items())
+        s12 = sum(n * k ** 1.5 for k, (n, q) in raw.items())
+        s22 = sum(n * k for k, (n, q) in raw.items())
+        t1 = sum(n * k * q[j] for k, (n, q) in raw.items())
+        t2 = sum(n * math.sqrt(k) * q[j] for k, (n, q) in raw.items())
+        det = s11 * s22 - s12 * s12
+        fits.append(((t1 * s22 - t2 * s12) / det, (s11 * t2 - s12 * t1) / det) if det else (0.0, 0.0))
+    return {k: sorted(round(a * k + b * math.sqrt(k)) for a, b in fits) for k in range(1, FC_HORIZON + 1)}
+
+
+def _q(xs, f):
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, max(0, int(round(f * (len(xs) - 1)))))]
+
+
+def _fc_sim(m, cur, rng, sims=FC_SIMS, horizon=FC_HORIZON, extra_sd=200.0, up=None, down=None, long=50):
+    """Simula sims rachas de partidas. En cada una la probabilidad de ganar es incierta (Beta) y vuelve hacia
+    la de equilibrio en unas FC_TAU partidas; cada partida suma o resta una de tus subidas o bajadas reales
+    más un ruido normal (extra_sd). Devuelve (puntuación tras cada partida [k][sim], primera partida en llegar
+    a up, primera en bajar de down)."""
+    at = [[] for _ in range(horizon + 1)]
+    hit, drop = [], []
+    for _ in range(sims):
+        pp = rng.betavariate(m["a"], m["b"])
+        v, h, d = cur, None, None
+        for k in range(1, max(horizon, long) + 1):
+            pk = m["p_eq"] + (pp - m["p_eq"]) * math.exp(-(k - 1) / FC_TAU)
+            step = rng.choice(m["wins"]) if rng.random() < pk else -rng.choice(m["losses"])
+            v = max(0.0, v + step + rng.gauss(0.0, extra_sd))
+            if k <= horizon:
+                at[k].append(v)
+            if h is None and up is not None and v >= up:
+                h = k
+            if d is None and down and v < down:
+                d = k
+        hit.append(h)
+        drop.append(d)
+    return at, hit, drop
+
+
 def premier_forecast():
-    rows = db.q("""SELECT played_at, premier_new FROM matches WHERE mode='premier' AND premier_new IS NOT NULL
+    rows = db.q("""SELECT played_at, result, premier_old, premier_new FROM matches WHERE mode='premier'
                    AND status='finished' ORDER BY played_at""")
-    if len(rows) < 6:
-        return {"ok": False, "n": len(rows)}
-    last = rows[-30:]
-    ys = [r["premier_new"] for r in last]
-    xs = list(range(len(ys)))
-    mx, my = statistics.mean(xs), statistics.mean(ys)
-    sxx = sum((x - mx) ** 2 for x in xs)
-    slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx if sxx else 0
-    icpt = my - slope * mx
-    resid = statistics.pstdev([y - (icpt + slope * x) for x, y in zip(xs, ys)]) if len(ys) > 2 else 0
+    scored = [r for r in rows if r["premier_new"]]
+    if len(scored) < 6:
+        return {"ok": False, "n": len(scored)}
+    key = (len(rows), rows[-1]["played_at"], scored[-1]["premier_new"])
+    if _fc_cache.get("key") == key:
+        return _fc_cache["out"]
+    import random
+    bt = _fc_backtest(rows)
+    cur = scored[-1]["premier_new"]
+    m = _fc_model(rows)
+    p, g, l = m["p"], m["g"], m["l"]
+    ev = p * g - (1 - p) * l
+    tier = 5000
+    next_tier = (int(cur) // tier + 1) * tier
+    floor = (int(cur) // tier) * tier
+    rng = random.Random(int(cur) * 31 + m["n"])
+    at, hit, drop = _fc_sim(m, cur, rng, extra_sd=(bt or {}).get("extra_sd", 200.0), up=next_tier, down=floor)
+    # Centro: tu puntuación más la tendencia que se apaga. Margen: tus errores reales a esa distancia (si hay
+    # bastantes; si no, los de la simulación)
+    qs = (bt or {}).get("q") or {}
+    proj = []
+    for k in range(1, FC_HORIZON + 1):
+        c = cur + ev * _fc_steps(k)
+        q = qs.get(k)
+        if q:
+            lo, lo50, hi50, hi = (c + x for x in q)
+        else:
+            lo, lo50, hi50, hi = (_q(at[k], f) for f in (0.1, 0.25, 0.75, 0.9))
+        proj.append({"k": k, "v": round(c), "lo": round(lo), "lo50": round(lo50), "hi50": round(hi50), "hi": round(hi)})
+    reach = sorted(h for h in hit if h is not None)
+    to_tier = reach[len(hit) // 2] if len(reach) > len(hit) // 2 else None     # mediana (si llega la mitad)
     now = datetime.fromisoformat(rows[-1]["played_at"])
     recent = [r for r in rows if datetime.fromisoformat(r["played_at"]) >= now - timedelta(days=28)]
     per_week = round(len(recent) / 4, 1)
-    cur = ys[-1]
-    fit_now = icpt + slope * xs[-1]
-    proj = []
-    for k in range(1, 21):
-        v = cur + slope * k
-        band = resid * math.sqrt(1 + k / 10)
-        proj.append({"k": k, "v": round(v), "lo": round(v - band), "hi": round(v + band)})
-    week = round(cur + slope * per_week) if per_week else None
-    next_tier = (int(cur) // 5000 + 1) * 5000
-    to_tier = math.ceil((next_tier - cur) / slope) if slope > 0.5 else None
-    best = max(r["premier_new"] for r in rows)
-    return {"ok": True, "current": cur, "slope": round(slope, 1), "per_week": per_week, "week": week,
-            "in10": round(cur + slope * 10), "resid": round(resid), "fit_now": round(fit_now),
-            "history": [{"at": r["played_at"], "v": r["premier_new"]} for r in rows[-40:]], "projection": proj,
-            "next_tier": next_tier, "to_tier": to_tier, "best": best, "n": len(last)}
+    kw = max(1, min(FC_HORIZON, round(per_week))) if per_week else None
+    # Historia desde el último salto grande (temporada nueva o puntuación oculta tras no jugar)
+    start = 0
+    for i in range(1, len(scored)):
+        if abs(scored[i]["premier_new"] - scored[i - 1]["premier_new"]) > FC_RESET:
+            start = i
+    hist = scored[max(start, len(scored) - 40):]
+    res30 = [r["result"] for r in rows if r["result"] in ("W", "L")][-30:]
+    out = {"ok": True, "current": cur, "best": max(r["premier_new"] for r in scored[start:]),
+           "best_all": max(r["premier_new"] for r in scored),
+           "ev": round(ev, 1), "slope": round(ev, 1), "p": round(100 * p, 1), "p_eq": round(100 * m["p_eq"], 1),
+           "w": m["w"], "n": m["n"], "w30": res30.count("W"), "n30": len(res30),
+           "gain": round(g), "loss": round(l), "n_gain": len(m["wins"]), "n_loss": len(m["losses"]),
+           "per_week": per_week, "week": proj[kw - 1]["v"] if kw else None,
+           "week_lo": proj[kw - 1]["lo"] if kw else None, "week_hi": proj[kw - 1]["hi"] if kw else None,
+           "in10": proj[9]["v"], "in10_lo": proj[9]["lo"], "in10_hi": proj[9]["hi"],
+           "next_tier": next_tier, "to_tier": to_tier, "need": next_tier - cur,
+           "wins_needed": math.ceil((next_tier - cur) / g) if g else None,
+           "p_tier10": round(100 * sum(1 for h in hit if h and h <= 10) / len(hit)),
+           "p_tier20": round(100 * sum(1 for h in hit if h and h <= 20) / len(hit)),
+           "floor": floor, "p_drop10": round(100 * sum(1 for d in drop if d and d <= 10) / len(drop)) if floor else None,
+           "history": [{"at": r["played_at"], "v": r["premier_new"]} for r in hist], "projection": proj,
+           "backtest": {k: v for k, v in bt.items() if k != "q"} if bt else None, "calibrated": bool(qs)}
+    _fc_cache["key"], _fc_cache["out"] = key, out
+    return out
 
 
 # ================================================================ Compañeros frecuentes

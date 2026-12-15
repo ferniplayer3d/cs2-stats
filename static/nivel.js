@@ -67,8 +67,9 @@ function renderLevel() {
 }
 const HEX_HELP = {
   first_acc: "precisión de la primera bala de cada ráfaga",
-  xhair: "lo que mueves la mira para apuntar al rival (menos es mejor)",
+  xhair: "grados entre tu mira y el rival cuando aparece (menos es mejor)",
   ttk: "tiempo desde tu primer impacto hasta la baja (menos es mejor)",
+  ttd: "tiempo desde que aparece el rival hasta que le haces daño (menos es mejor)",
   hs_hits: "impactos que van a la cabeza",
   blind_r: "rivales cegados por ronda con tus flashes",
   adr: "daño medio por ronda",
@@ -94,14 +95,20 @@ function hexSvg(hex, bandColor) {
 
 // ---------------------------------------------------------------- 2. Tiempo hasta la baja y mira
 const AIM_CARDS = [
-  { key: "ttk", title: "Tiempo hasta la baja", what: "Desde tu primer impacto en un rival hasta que cae (sin contar las bajas de un solo disparo).",
-    tip: "Para bajarlo: dispara parado y en ráfagas cortas, y apunta a la cabeza desde el primer tiro. Si fallas la primera bala, no sigas disparando en carrera: recoloca y vuelve a disparar." },
-  { key: "xhair", title: "Posición de la mira", what: "Cuántos grados te separaban del rival un cuarto de segundo antes de tu primer impacto.",
+  { key: "ttd", title: "Tiempo hasta el daño", what: "Desde que el rival aparece (la demo lo marca como visto) hasta tu primer impacto. Media sin los extremos; los duelos de más de 1 s no cuentan.",
+    tip: "Espera los asomos con la mira ya puesta en el ángulo y sin mirar a otro sitio: así solo tienes que disparar. Si tienes que girar 40° para apuntar, llegas tarde aunque tengas buenos reflejos." },
+  { key: "xhair", title: "Posición de la mira", what: "Cuántos grados separaban tu mira del rival en el momento en que apareció (mediana).",
     tip: "Lleva la mira siempre a la altura de la cabeza y pegada a la esquina por donde puede salir el rival. Al asomarte, «corta» la esquina poco a poco: así solo tienes que hacer clic." },
+  { key: "sacc", title: "Precisión con el rival a la vista", what: "Disparos que aciertan, contando solo los hechos con un rival a la vista (sin humos ni prefires, como Leetify).",
+    tip: "Si es baja pero la primera bala va bien, el problema son las ráfagas largas o disparar en movimiento: para, tira 2-3 balas y vuelve a colocar." },
   { key: "first_acc", title: "Precisión de la primera bala", what: "Ráfagas cuya primera bala da a un rival.",
     tip: "La primera bala es la más precisa: no dispares hasta estar parado y con la mira encima. Mejor medio segundo tarde que una bala al aire." },
-  { key: "still", title: "Disparos parado", what: "Primeras balas disparadas casi quieto (counter-strafe).",
+  { key: "still", title: "Disparos parado", what: "Balas de rifle disparadas con un rival a la vista y casi quieto: por debajo del 34 % de la velocidad del arma (counter-strafe, como Leetify).",
     tip: "Pulsa la tecla contraria a la que te mueves justo antes de disparar (A→D, D→A) para frenar en seco. Practícalo en un mapa de entrenamiento hasta que salga solo." },
+  { key: "spray", title: "Control de la ráfaga", what: "Aciertos desde la 4.ª bala de cada ráfaga con armas automáticas (con un rival a la vista al empezarla).",
+    tip: "Aprende el patrón de la AK y la M4 (mapas «recoil» del Workshop) o corta la ráfaga a las 4-5 balas y vuelve a empezar." },
+  { key: "ttk", title: "Tiempo hasta la baja", what: "Desde tu primer impacto en un rival hasta que cae (sin contar las bajas de un solo disparo).",
+    tip: "Para bajarlo: dispara parado y en ráfagas cortas, y apunta a la cabeza desde el primer tiro. Si fallas la primera bala, no sigas disparando en carrera: recoloca y vuelve a disparar." },
   { key: "onetap", title: "Bajas de un disparo", what: "Bajas en las que el primer impacto ya mata.",
     tip: "Sube con la mira bien colocada y cabeza: con rifles, un tiro a la cabeza sin casco mata y con casco deja al rival casi sin vida." },
 ];
@@ -131,8 +138,10 @@ function renderAimPanel() {
   const tr = d.aim_trend || [];
   box.innerHTML = `<div class="aim-cards">${cards}</div>
     ${tr.length >= 3 ? `<h3 class="sess-h">Partida a partida</h3><div class="aim-trends">
-      ${trendSvg(tr, "ttk", "Tiempo hasta la baja (ms)", d.sel.ttk, false, band.color)}
-      ${trendSvg(tr, "xhair", "Posición de la mira (°)", d.sel.xhair, false, band.color)}</div>` : ""}
+      ${trendSvg(tr, "ttd", "Tiempo hasta el daño (ms)", d.sel.ttd, false, band.color)}
+      ${trendSvg(tr, "xhair", "Posición de la mira (°)", d.sel.xhair, false, band.color)}
+      ${trendSvg(tr, "sacc", "Precisión con el rival a la vista (%)", d.sel.sacc, true, band.color)}
+      ${trendSvg(tr, "still", "Disparos parado (%)", d.sel.still, true, band.color)}</div>` : ""}
     <p class="aim-note">Medido en tus demos: todos los duelos con armas de fuego (no cuchillo ni granadas). El valor recomendado es la media de los jugadores del rango siguiente al elegido; si ya estás en el más alto, la del propio rango. Cambia el rango arriba, en «Tu nivel frente a cada rango».</p>`;
 }
 function trendSvg(rows, key, title, ref, higher, refColor) {

@@ -1720,7 +1720,7 @@ def overlay_page():
 
 
 _overlay_aim = {"t": 0, "v": None}
-AIM_AXES = ("first_acc", "xhair", "ttk", "hs_hits")   # Puntería, Mira, Rapidez y Cabeza del hexágono de «Tu nivel»
+AIM_AXES = ("first_acc", "xhair", "ttd", "hs_hits")   # Puntería, Mira, Rapidez y Cabeza del hexágono de «Tu nivel»
 
 
 def _overlay_career():
