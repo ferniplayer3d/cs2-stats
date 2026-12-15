@@ -176,7 +176,8 @@ def postmatch(mid=None):
     compare = [{"key": k, "label": labels[k][0], "dec": labels[k][1], "value": cur[k], "avg": avg.get(k),
                 "delta": (cur[k] - avg[k]) if cur[k] is not None and avg.get(k) is not None else None} for k in labels]
 
-    good, bad = [], []   # (peso, texto)
+    good, bad = [], []   # (peso, texto); solo se usan si la partida no tiene repetición (informe.py)
+    econ = []            # economía: también entra en el informe nuevo
     # --- Muertes sin intercambio
     deaths = [(rn, f) for rn, f in facts.items() if f["death"]]
     untraded = [rn for rn, f in deaths if not f["traded"]]
@@ -198,11 +199,17 @@ def postmatch(mid=None):
     desync = [r["num"] for r in rounds.values() if (r.get("team_equip") or 0) >= 3500 and (r.get("my_equip") or 0) < 2000
               and r["num"] not in (1, 13)]
     if len(desync) >= 2:
+        econ.append({"cat": "economia", "sev": 1 + len(desync) * 0.8, "title": "Compra desacompasada",
+                     "text": f"En {len(desync)} rondas tu equipo compró completo y tú no (rondas {', '.join(map(str, desync[:6]))}).",
+                     "tip": "Comprad juntos: un jugador sin rifle pesa mucho.", "ref": None, "rounds": [{"n": n, "t": None} for n in desync[:8]]})
         bad.append((len(desync) * 3, f"En {len(desync)} rondas tu equipo compró completo y tú no "
                     f"(rondas {', '.join(map(str, desync[:6]))}). Comprad juntos: un jugador sin rifle pesa mucho."))
     force_me = [r["num"] for r in rounds.values() if (r.get("team_equip") or 99999) < 1500 and (r.get("my_equip") or 0) >= 3500
                 and r["num"] not in (1, 13)]
     if len(force_me) >= 2:
+        econ.append({"cat": "economia", "sev": 1 + len(force_me) * 0.6, "title": "Compraste solo",
+                     "text": f"Compraste fuerte en {len(force_me)} rondas en las que tu equipo ahorraba (rondas {', '.join(map(str, force_me[:6]))}).",
+                     "tip": "Ese dinero rinde más en la ronda siguiente, comprando con todos.", "ref": None, "rounds": [{"n": n, "t": None} for n in force_me[:8]]})
         bad.append((len(force_me) * 2, f"Compraste fuerte en {len(force_me)} rondas en las que tu equipo ahorraba (rondas "
                     f"{', '.join(map(str, force_me[:6]))}). Ese dinero rinde más en la ronda siguiente con todos."))
     # --- Puntería frente a tu media
@@ -259,6 +266,15 @@ def postmatch(mid=None):
     moments.sort(key=lambda h: -h["score"])
     timeline = [{"n": rn, "won": bool(r["won"]), "side": r.get("my_side"), "kills": len((facts.get(rn) or {}).get("kills", [])),
                  "died": bool(r.get("died")), "damage": r.get("damage")} for rn, r in sorted(rounds.items())]
+    try:   # informe al estilo de Leetify/Scope/Refrag: métricas frente a tu media, la partida y tu nivel
+        from . import informe
+        rep = informe.report(mid, m["played_at"], m.get("premier_new"))
+        if rep and econ:
+            rep["bad"] = informe._pick(sorted(rep["bad"] + econ, key=lambda x: -x["sev"]), 4)
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        rep = None
     try:   # probabilidad de ganar cada ronda en cada momento y rating 3.0 desglosado
         from . import winprob
         wp = winprob.report(mid)
@@ -266,6 +282,7 @@ def postmatch(mid=None):
         print("[post-partida] probabilidad:", e)
         wp = None
     return {"ok": True, "match": m, "compare": compare, "avg_n": avg["n"], "good": [t for _, t in good[:4]], "winprob": wp,
+            "report": rep,
             "bad": [t for _, t in bad[:3]], "moments": moments[:3], "timeline": timeline, "sides": sides,
             "aim": aim, "aim_avg": aavg, "utility": {"thrown": len(mine_u), "flash": len(fl), "enemies_blinded": en_bl,
                                                       "team_blinded": team_bl},
@@ -276,6 +293,10 @@ def tip_line(mid):
     """Primer consejo del informe (para el aviso de Windows)."""
     try:
         r = postmatch(mid)
+        rep = r.get("report")
+        if rep and (rep["bad"] or rep["good"]):
+            x = (rep["bad"] or rep["good"])[0]
+            return f"{x['title']}: {x['text']}"
         return r["bad"][0] if r.get("bad") else (r["good"][0] if r.get("good") else None)
     except Exception:
         return None

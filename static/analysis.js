@@ -80,19 +80,22 @@ async function loadPostmatch() {
         <button class="btn primary" id="pmReplay">Ver en Replay</button>
       </div>
     </div>
+    ${r.report?.verdict ? pmVerdict(r.report) : ""}
     <div class="kpis pm-kpis">${tiles}</div>
     <p class="aim-note" style="margin-top:6px">Comparado con tu media de las ${r.avg_n} partidas anteriores.</p>
+    ${r.report ? pmReport(r.report, m.id, m.map) : `
     <div class="pm-cols">
       <div class="pm-col good"><h3>Lo mejor</h3>${r.good.length ? `<ul>${r.good.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : `<p class="muted">Partida discreta: nada destacó por encima de tu nivel.</p>`}</div>
       <div class="pm-col bad"><h3>A mejorar</h3>${r.bad.length ? `<ol>${r.bad.map(t => `<li>${esc(t)}</li>`).join("")}</ol>` : `<p class="muted">Nada grave que corregir. ¡Bien jugado!</p>`}</div>
-    </div>
+    </div>`}
     <h3 class="sess-h">Ronda a ronda <small>número = tus bajas · ✝ = moriste · la línea marca el cambio de lado</small></h3>
     <div class="pm-rounds">${tl}</div>
     ${r.winprob ? `<div id="pmWin"></div>` : ""}
-    <div class="pm-bottom">
+    ${r.report ? pmBoard(r.report) : ""}
+    <div class="pm-bottom${r.report ? " solo" : ""}">${r.report ? "" : `
       <div><h3 class="sess-h">Puntería <small>esta partida frente a tu media</small></h3>
         ${aimRow("acc", "Precisión", " %")}${aimRow("first_acc", "Primera bala", " %")}${aimRow("still", "Disparando quieto", " %")}${aimRow("hs_hits", "Impactos a la cabeza", " %")}
-        ${r.utility ? `<div class="pm-aim"><span>Granadas lanzadas</span><b>${r.utility.thrown}</b><small class="muted">${r.utility.enemies_blinded} rivales cegados</small></div>` : ""}</div>
+        ${r.utility ? `<div class="pm-aim"><span>Granadas lanzadas</span><b>${r.utility.thrown}</b><small class="muted">${r.utility.enemies_blinded} rivales cegados</small></div>` : ""}</div>`}
       <div><h3 class="sess-h">Momentos de la partida</h3>${r.moments.length ? r.moments.map(momentCard).join("") : `<p class="muted">Ninguna ronda de 3 o más bajas ni clutch esta vez.</p>`}</div>
     </div>`;
   if (r.winprob) renderWinProb($("#pmWin"), r.winprob, m.id);
@@ -100,7 +103,71 @@ async function loadPostmatch() {
   $("#pmReplay").onclick = () => window.Replay && Replay.open(m.id, 1);
   $("#pmCard").onclick = async () => exportMatchCard(await api("/api/match/" + m.id));
   bindMomentButtons(box);
+  box.querySelectorAll(".pm-chip").forEach(b => b.onclick = () => window.Replay &&
+    Replay.open(m.id, +b.dataset.r, b.dataset.t ? { tick: +b.dataset.t, follow: true, play: true } : { follow: true }));
+  box.querySelectorAll(".pm-focus a[data-go]").forEach(a => a.onclick = e => { e.preventDefault(); location.hash = a.dataset.go; });
   enhanceAllSelects(box);
+}
+
+// ---------- Informe al estilo de Leetify / Scope.gg / Refrag / HLTV (cs2stats/informe.py) ----------
+const pmFmt = (mt, v) => v == null ? "—" : mt.key === "rating" ? dec(v, 2) : dec(v, mt.dec) + mt.suf;
+const pmTone = p => p == null ? "" : p >= 65 ? "up" : p <= 35 ? "down" : "";
+function pmVerdict(rep) {
+  const v = rep.verdict, cls = v.rating >= 1.3 ? "elite" : v.rating >= 1.1 ? "good" : v.rating >= 0.95 ? "mid" : "low";
+  const d = v.delta == null || Math.abs(v.delta) < 0.05 ? "" : ` (<span class="${v.delta > 0 ? "up" : "down"}">${sgn(v.delta, 2)}</span>)`;
+  return `<div class="pm-verdict ${cls}"><div class="pm-v-rank"><b>${v.rank}.º</b><small>de ${v.n}</small></div>
+    <div><div class="pm-v-tier">${esc(v.tier)}</div>
+      <p><span>Rating</span> ${ratingNum(v.rating)} · <span>${v.rank}.º de ${v.n} en la partida</span>${v.avg != null ? ` · <span>tu media es ${dec(v.avg, 2)}</span>${d}` : ""}</p>
+      ${v.best ? `<p><span>Lo mejor:</span> <b>${esc(v.best.name)}</b> <span>(mejor que el ${v.best.score} % de los jugadores de tu nivel)</span></p>` : ""}
+      ${v.worst ? `<p><span>Lo que más te costó:</span> <b>${esc(v.worst.name)}</b> <span>(solo mejor que el ${v.worst.score} %)</span></p>` : ""}</div></div>`;
+}
+function pmReport(rep, mid, map) {
+  const ref = rep.ref || {};
+  const cats = rep.cats.map(c => {
+    const rows = c.metrics.map(mt => {
+      const z = mt.avg == null || mt.value == null ? null : (mt.higher ? mt.value - mt.avg : mt.avg - mt.value);
+      const rel = z == null || !mt.avg ? 0 : Math.abs(z / mt.avg);
+      return `<div class="pm-m" title="${esc(mt.expl)}">
+        <span>${esc(mt.label)}</span>
+        <b class="${pmTone(mt.pct)}">${pmFmt(mt, mt.value)}</b>
+        <small class="${z == null || rel < 0.04 ? "muted" : z > 0 ? "up" : "down"}">${mt.avg != null ? `media ${pmFmt(mt, mt.avg)}` : ""}</small>
+        <small class="muted">${mt.value != null && mt.lobby_rank ? `${mt.lobby_rank}.º/${mt.lobby_n}` : ""}</small></div>`;
+    }).join("");
+    return `<div class="pm-cat"><div class="pm-cat-h"><b>${esc(c.name)}</b>${c.score != null ? `<span class="${pmTone(c.score)}">${c.score}</span>` : `<span class="muted">—</span>`}</div>
+      <div class="pm-bar" title="${c.score != null ? `Mejor que el ${c.score} % de los jugadores de tu nivel` : "Sin datos suficientes"}"><i style="width:${c.score ?? 0}%" class="${pmTone(c.score)}"></i></div>
+      ${rows}</div>`;
+  }).join("");
+  const item = (x, bad) => `<li><b>${esc(x.title)}</b> <span>${esc(x.text)}</span>${x.ref ? ` <small class="pm-ref">(<span>${esc(x.ref)}</span>)</small>` : ""}
+    ${x.tip ? `<div class="pm-tip"><b>Consejo:</b> <span>${esc(x.tip)}</span></div>` : ""}
+    ${x.rounds?.length ? `<div class="pm-chips">${x.rounds.map(rr => `<button class="pm-chip" data-r="${rr.n}" data-t="${rr.t ?? ""}" title="Ver la ronda ${rr.n} en la Replay">R${rr.n} ▶</button>`).join("")}</div>` : ""}</li>`;
+  const f = rep.focus;
+  return `
+    <h3 class="sess-h">Tu partida por áreas <small>${ref.band ? `número = mejor que ese % de jugadores de tu nivel (Premier ${esc(ref.band)}) · «media» = tu media · «3.º/10» = puesto en esta partida`
+      : "número = mejor que ese % de jugadores de tus partidas · «media» = tu media · «3.º/10» = puesto en esta partida"}</small></h3>
+    <div class="pm-cats">${cats}</div>
+    <div class="pm-cols">
+      <div class="pm-col good"><h3>Lo mejor</h3>${rep.good.length ? `<ul>${rep.good.map(x => item(x)).join("")}</ul>` : `<p class="muted">Partida discreta: nada destacó por encima de tu media ni de tu nivel.</p>`}</div>
+      <div class="pm-col bad"><h3>A mejorar</h3>${rep.bad.length ? `<ol>${rep.bad.map(x => item(x, true)).join("")}</ol>` : `<p class="muted">Nada fue peor que tu media y que tu nivel. ¡Bien jugado!</p>`}</div>
+    </div>
+    ${f ? `<div class="pm-focus"><div class="l"><span>Para la próxima partida ·</span> <span>${esc(f.cat)}</span></div><p>${esc(f.text)}</p>
+      ${f.key === "granadas" ? `<a href="#lineups" data-go="#lineups" class="btn sm">Lineups de ${esc(MAPS(map))}</a>` : ""}</div>` : ""}
+    <p class="aim-note">${ref.band ? `Referencias: tu media de ${ref.hist} partidas, los ${ref.lobby} jugadores de esta partida y ${thou(ref.pool || 0)} actuaciones de jugadores de tu nivel. Los consejos solo salen cuando algo va peor que tu media y que tu nivel.`
+      : `Referencias: tu media de ${ref.hist} partidas, los ${ref.lobby} jugadores de esta partida y ${thou(ref.pool || 0)} actuaciones de todos los jugadores de tus demos. Los consejos solo salen cuando algo va peor que tu media y que tu nivel.`}</p>`;
+}
+function pmBoard(rep) {
+  const row = p => `<tr class="${p.me ? "me" : ""}"><td>${esc(p.name || "?")}${p.premier ? ` <small class="muted">${thou(p.premier)}</small>` : ""}</td>
+    <td class="n">${p.k ?? "—"}</td><td class="n">${p.d ?? "—"}</td><td class="n">${p.a ?? "—"}</td>
+    <td class="n">${dec(p.adr, 0)}</td><td class="n">${p.kast != null ? dec(p.kast, 0) + " %" : "—"}</td>
+    <td class="n">${ratingNum(p.rating)}</td><td class="n ${p.swing >= 0 ? "up" : "down"}">${p.swing != null ? pctS(p.swing) : "—"}</td>
+    <td class="n">${p.ow}–${p.ol}</td><td class="n">${p.tk}</td><td class="n">${p.fl}</td><td class="n">${p.ud}</td><td class="n">${p.clutch || ""}</td></tr>`;
+  const head = t => `<tr class="pm-team"><th colspan="13">${t}</th></tr>`;
+  const mine = rep.board.filter(p => p.team), them = rep.board.filter(p => !p.team);
+  return `<h3 class="sess-h">Marcador ampliado <small>como en HLTV y Leetify: duelos iniciales, bajas devueltas, rivales cegados (más de 1,1 s) y daño de granadas</small></h3>
+    <div class="table-wrap"><table class="pm-board"><thead><tr><th>Jugador</th><th class="n">K</th><th class="n">D</th><th class="n">A</th><th class="n">ADR</th><th class="n">KAST</th>
+      <th class="n">Rating</th><th class="n" title="Round swing por ronda">Swing</th><th class="n" title="Duelos iniciales ganados–perdidos">1.er duelo</th>
+      <th class="n" title="Bajas de compañeros devueltas en 5 s">Cambios</th><th class="n" title="Rivales cegados más de 1,1 s">Cegados</th>
+      <th class="n" title="Daño de HE y molotov">Daño gr.</th><th class="n" title="Clutches ganados / jugados">Clutch</th></tr></thead>
+      <tbody>${head("Tu equipo")}${mine.map(row).join("")}${head("Rivales")}${them.map(row).join("")}</tbody></table></div>`;
 }
 
 // ---------- Probabilidad de victoria (modelo de cs2stats/winprob.py) ----------

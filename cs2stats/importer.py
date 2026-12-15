@@ -215,6 +215,11 @@ def import_demo(path):
             m["rating"] = (db.q1("SELECT rating FROM matches WHERE id=?", (mid,)) or {}).get("rating", m.get("rating"))
     except Exception:
         traceback.print_exc()
+    try:  # métricas del informe post-partida (intercambios, flashes, granadas sin usar… de los 10 jugadores)
+        from . import informe
+        informe.get(mid)
+    except Exception:
+        traceback.print_exc()
     try:  # aviso de Windows: solo para partidas recientes (no al importar demos antiguas)
         played = datetime.fromisoformat(m["played_at"])
         if (datetime.now() - played).total_seconds() < 24 * 3600:
@@ -372,6 +377,13 @@ def start_background(interval=60):
             n = winprob.backfill()
             if n:
                 print(f"[rating 3.0] {n} partidas recalculadas")
+        except Exception:
+            traceback.print_exc()
+        try:  # métricas del informe post-partida de las partidas que aún no las tienen
+            from . import informe
+            n = informe.backfill()
+            if n:
+                print(f"[informe] {n} partidas medidas")
         except Exception:
             traceback.print_exc()
         while True:
