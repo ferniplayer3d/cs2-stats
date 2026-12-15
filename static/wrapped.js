@@ -124,7 +124,7 @@ const Wrapped = (() => {
     if (d.banned_matches) extra.push(`<div><b>${d.banned_matches}</b><span>partida${d.banned_matches > 1 ? "s" : ""} con alguien baneado después</span></div>`);
     if (extra.length) S.push(["extra", `<div class="wr-kicker">Y además</div><div class="wr-tiles">${extra.join("")}</div>`]);
     S.push(["end", `<div class="wr-kicker">Así fue tu ${d.year}</div><canvas id="wrCanvas" class="wr-canvas"></canvas>
-      <div class="wr-end-btns"><button class="btn" data-go="png">Guardar imagen</button>${window.Discord?.ready ? `<button class="btn ghost" data-go="discord">Enviar a Discord</button>` : ""}<button class="btn ghost" data-go="again">Ver otra vez</button></div>`]);
+      <div class="wr-end-btns"><button class="btn" data-go="png">Guardar imagen</button><button class="btn ghost" data-go="montage" title="Un vídeo 2D con tus 8 mejores jugadas del año">🎬 Montaje del año</button>${window.Discord?.ready ? `<button class="btn ghost" data-go="discord">Enviar a Discord</button>` : ""}<button class="btn ghost" data-go="again">Ver otra vez</button></div>`]);
     return S;
   }
   function spark(line) {
@@ -188,7 +188,8 @@ const Wrapped = (() => {
     else if (a === "match") { close(); openMatch(+b.dataset.id); }
     else if (a === "replay" && j) { close(); window.Replay && Replay.open(j.match_id, j.round, { tick: j.tick, follow: true, play: true }); }
     else if (a === "clip" && j) { close(); goSection("clips-2d"); setTimeout(() => startClipJob([j]), 600); }
-    else if (a === "discord" && window.Discord) { const c = document.createElement("canvas"); drawCard(c); c.toBlob(bl => Discord.sendImage(bl, `Mi ${D.year} en CS2`, `wrapped-${D.year}.png`), "image/png"); }
+    else if (a === "discord" && window.Discord) { const c = document.createElement("canvas"); drawCard(c); Discord.sendCanvas(c, `🏆 Mi ${D.year} en CS2`, `cs2-mi-${D.year}.png`); }
+    else if (a === "montage") { close(); autoMontage(String(D.year), "2d", 8); }
   }
 
   // ---------- Tarjeta PNG (1080×1350, para redes)

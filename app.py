@@ -541,7 +541,7 @@ def jugadas_buscar():
     from cs2stats import jugadas
     where, args = _where()
     a = request.args
-    f = {k: a.get(k) for k in ("who", "tipo", "weapon", "side", "econ", "res", "q", "mid", "sort", "limit", "offset")}
+    f = {k: a.get(k) for k in ("who", "tipo", "weapon", "side", "econ", "res", "q", "mid", "sort", "limit", "offset", "since", "until")}
     f["det"] = [x for x in (a.get("det") or "").split(",") if x]
     return jsonify(jugadas.search(where, args, f))
 
@@ -593,6 +593,50 @@ def analysis_advantage():
     from cs2stats import nivel
     where, args = _where()
     return jsonify(nivel.advantage(where, args))
+
+
+@app.get("/api/discord")
+def discord_get():
+    from cs2stats import discord
+    return jsonify(discord.status())
+
+
+@app.post("/api/discord")
+def discord_set():
+    """Guarda (o borra, con "") el webhook y la opción de resumen automático."""
+    from cs2stats import discord
+    b = request.get_json(silent=True) or {}
+    try:
+        return jsonify(discord.configure(b.get("webhook"), b.get("auto")))
+    except discord.DiscordError as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.post("/api/discord/send")
+def discord_send():
+    """Envía lo que pidió el usuario: una imagen subida (tarjetas), un archivo guardado (clips) o una partida."""
+    from cs2stats import discord
+    try:
+        if request.files.get("file"):
+            f = request.files["file"]
+            data = f.read(discord.MAX_BYTES + 1)
+            if not (f.mimetype or "").startswith("image/"):
+                return jsonify({"error": "Solo imágenes"}), 400
+            discord.send_bytes(data, f.filename or "imagen.png", f.mimetype, request.form.get("text", ""))
+            return jsonify({"ok": True})
+        b = request.get_json(silent=True) or {}
+        if b.get("test"):
+            discord.test()
+            return jsonify({"ok": True})
+        if b.get("match"):
+            discord.send_match(int(b["match"]), b.get("text", ""))
+            return jsonify({"ok": True})
+        if b.get("path"):
+            r = discord.send_file(b["path"], b.get("text", ""))
+            return jsonify({"ok": True, "compressed": r["compressed"]})
+        return jsonify({"error": "Nada que enviar"}), 400
+    except discord.DiscordError as e:
+        return jsonify({"error": str(e)}), 400
 
 
 @app.get("/api/replay/<int:mid>/notes")

@@ -237,6 +237,11 @@ def import_demo(path):
             clipextras.notify_highlights(mid)   # ¿una jugada para clip? (Configuración → Clips)
     except Exception:
         traceback.print_exc()
+    try:  # resumen en Discord, solo si lo activaste (Configuración → Discord) y la partida es reciente
+        from . import discord
+        discord.auto_post(mid, m["played_at"])
+    except Exception:
+        traceback.print_exc()
     return {"ok": True, "match_id": mid, "message": "Importada" + (" (unida a la misma partida que ya tenías)" if twin else "")}
 
 

@@ -78,7 +78,7 @@ async function loadPostmatch() {
         <div class="muted">${date(m.played_at)} · ${esc(MODES[m.mode] || m.mode || "")}${m.premier_new ? ` · Premier ${thou(m.premier_new)}${m.premier_old ? ` (<span class="${m.premier_new >= m.premier_old ? "up" : "down"}">${sgn(m.premier_new - m.premier_old, 0, thou)}</span>)` : ""}` : ""}</div></div>
       <div class="pm-tools">
         <label>Partida <select id="pmPick">${r.matches.map(x => `<option value="${x.id}"${x.id === m.id ? " selected" : ""}>${shortDate(x.played_at)} · ${esc(MAPS(x.map))} ${x.my_score}–${x.enemy_score}</option>`).join("")}</select></label>
-        <button class="btn" id="pmCard">Tarjeta PNG</button>
+        <button class="btn" id="pmCard">Tarjeta PNG</button>${window.Discord ? Discord.button("pmDc") : ""}
         <button class="btn primary" id="pmReplay">Ver en Replay</button>
       </div>
     </div>
@@ -104,6 +104,7 @@ async function loadPostmatch() {
   $("#pmPick").onchange = e => { postId = +e.target.value; loadPostmatch(); };
   $("#pmReplay").onclick = () => window.Replay && Replay.open(m.id, 1);
   $("#pmCard").onclick = async () => exportMatchCard(await api("/api/match/" + m.id));
+  const pd = $("#pmDc"); if (pd) pd.onclick = async () => cardToDiscord(`🎮 ${MAPS(m.map)} ${m.my_score}–${m.enemy_score}`, exportMatchCard, await api("/api/match/" + m.id));
   bindMomentButtons(box);
   box.querySelectorAll(".pm-chip").forEach(b => b.onclick = () => window.Replay &&
     Replay.open(m.id, +b.dataset.r, b.dataset.t ? { tick: +b.dataset.t, follow: true, play: true } : { follow: true }));
@@ -602,6 +603,7 @@ function cardTiles(k, tiles, y0) {
 }
 // Tarjetas PNG: van a su carpeta (Configuración → Archivos guardados) o, si está activado, al «Guardar como»
 function cardDownload(c, name) {
+  if (cardDownload.discord) { const txt = cardDownload.discord; cardDownload.discord = null; Discord.sendCanvas(c, txt, name); return; }
   c.toBlob(async b => {
     toast("Guardando la tarjeta… (si sale una ventana de Windows, elige dónde)", 60000);
     try {
@@ -613,6 +615,8 @@ function cardDownload(c, name) {
     } catch (e) { toast("No se pudo guardar la tarjeta: " + (e.message || e), 6000); }
   }, "image/png");
 }
+// Las tarjetas PNG también van a Discord: se dibujan igual y, en vez de guardarse, se envían
+function cardToDiscord(text, fn, ...args) { cardDownload.discord = text; try { fn(...args); } finally { setTimeout(() => { cardDownload.discord = null; }, 0); } }
 function exportSeasonCard() {
   if (!summaryData) return;
   const k = cardCanvas(), { g } = k, K = summaryData.kpis, p = summaryData.premier;
@@ -681,6 +685,9 @@ function palBase() {
   act("Buscar demos nuevas", "escanear importar", () => $("#btnScan").click());
   act("Plegar o desplegar todas las secciones", "plegar desplegar todo", () => $("#btnToggleAll").click());
   act("Tarjeta PNG del resumen", "exportar imagen compartir", exportSeasonCard);
+  act("Enviar tu resumen a Discord", "discord compartir tarjeta", () => cardToDiscord("📊 Mi resumen en CS2", exportSeasonCard));
+  act("Montaje automático de la semana", "clip video montaje mejores jugadas semana", () => autoMontage("week"));
+  act("Configurar Discord (webhook)", "discord webhook compartir", () => { settingsPage = "discord"; openSettings(); });
   act("Actualizar el inventario", "skins csfloat precios", async () => { await fetch("/api/inventory/refresh", { method: "POST" }); toast("Actualizando el inventario…"); loadInventory(); });
   act("Jugadas con tus notas de la Replay", "notas dibujos pizarra replay", () => openBuscador({ det: ["nota"], who: "all", tipo: "" }));
   act("Resumen del año (tu año en CS2)", "wrapped año resumen anual", () => window.Wrapped && Wrapped.open());

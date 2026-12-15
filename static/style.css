@@ -2331,3 +2331,9 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .rp-tl-marks .mk.note { width: 4px; height: 18px; margin: -9px 0 0 -2px; border-radius: 2px; background: var(--c, #fed700); box-shadow: 0 0 6px var(--c, #fed700); }
 .rp-rounds .hr.noted::after { content: ""; position: absolute; bottom: 1px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #fed700; }
 .bs-note { margin: 2px 0 4px; font-size: calc(12.5px * var(--fs)); color: #fed700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- Discord y montajes automáticos ---------- */
+.dc-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.dc-row input { flex: 1; min-width: 260px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font: inherit; }
+.clip-auto { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--text-2); font-size: calc(13px * var(--fs)); margin-right: 8px; }
+.clip-auto .chip { cursor: pointer; }

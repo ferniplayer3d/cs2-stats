@@ -59,7 +59,7 @@ window.Retos = (() => {
     const K = d.kpis, b = d.best, P = d.premier, L = d.level, F = d.faceit;
     const lv = x => `${x.prestige ? `P${x.prestige} · ` : ""}${t("nivel", "level")} ${x.level}`;
     box.innerHTML = `
-      <div class="ms-head">${sel}<button class="btn sm" id="mesPng">Guardar imagen</button></div>
+      <div class="ms-head">${sel}<button class="btn sm" id="mesPng">Guardar imagen</button>${window.Discord ? Discord.button("mesDc", "btn sm ghost") : ""}</div>
       <div class="fc-tiles ms-tiles">
         <div><small>Partidas</small><b>${n(d.matches)}</b><span>${K.wins} ${t("V", "W")} · ${K.losses} ${t("D", "L")}${K.ties ? ` · ${K.ties} ${t("E", "D")}` : ""} · ${K.days} ${K.days === 1 ? t("día", "day") : t("días", "days")}</span></div>
         <div><small>% de victorias</small><b>${n(K.winrate, 1)} %</b><span>${t("mejor racha", "best streak")}: ${d.best_streak}</span></div>
@@ -83,6 +83,7 @@ window.Retos = (() => {
     $("#mesPick").onchange = e => { month = e.target.value; loadMes(); };
     box.querySelectorAll("[data-mid]").forEach(x => x.onclick = () => typeof openMatch === "function" && openMatch(+x.dataset.mid));
     $("#mesPng").onclick = png;
+    const md = $("#mesDc"); if (md) md.onclick = () => cardToDiscord(`📅 ${mName(last.month)} en CS2`, png);
   }
 
   // Imagen 1200×630 con el mismo estilo que las otras tarjetas (analysis.js)

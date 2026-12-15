@@ -579,10 +579,11 @@ async function openMatch(id) {
     ${m.external_id ? `<p style="color:var(--muted);font-size:calc(12px * var(--fs))">csstats.gg · rating ${fmt(m.csstats_rating, 2)} · clutches ganados ${m.clutch_won ?? "—"} · partida ${esc(m.external_id)}</p>` : ""}
     <div id="heatBox"></div>
     <p class="detail-actions"><button class="btn" id="cardMatch" title="Descargar una imagen de esta partida para compartirla">Tarjeta PNG</button>
-      ${m.demo_file ? `<button class="btn" id="postMatch">Ver informe post-partida</button><button class="btn" id="playsMatch" title="Todas las jugadas de esta partida en el Buscador de jugadas">Jugadas de esta partida</button>` : ""}
+      ${m.demo_file ? `<button class="btn" id="postMatch">Ver informe post-partida</button><button class="btn" id="playsMatch" title="Todas las jugadas de esta partida en el Buscador de jugadas">Jugadas de esta partida</button>` : ""}${window.Discord ? Discord.button("dcMatch", "btn") : ""}
       <button class="btn danger" id="delMatch">Eliminar partida</button></p>`;
   $("#cardMatch").onclick = () => typeof exportMatchCard === "function" && exportMatchCard(d);
   const pm = $("#postMatch"); if (pm) pm.onclick = () => { $("#detail").close(); typeof openPostmatch === "function" && openPostmatch(id); };
+  const dm = $("#dcMatch"); if (dm) dm.onclick = () => Discord.sendMatch(id);
   const pj = $("#playsMatch"); if (pj) pj.onclick = () => { $("#detail").close(); typeof openBuscador === "function" && openBuscador({ mid: id, who: "all", label: `${MAPS(m.map)} ${m.my_score}–${m.enemy_score}` }); };
   if (m.demo_file || String(m.source).includes("gsi")) loadSpatial(id, d);
   else $("#heatBox").innerHTML = `<p style="color:var(--muted);font-size:calc(13px * var(--fs));margin-top:14px">Mapas de calor y puntería: descarga la demo de esta partida en CS2 (Ver → Tus partidas) y se analizará sola.</p>`;
@@ -999,6 +1000,7 @@ const SET_PAGES = [
   { id: "juego", group: "Juego", icon: "pulse", label: "Conexión con CS2" },
   { id: "obs", group: "Juego", icon: "screen", label: "Vista para OBS" },
   { id: "clips", group: "Juego", icon: "film", label: "Clips" },
+  { id: "discord", group: "Juego", icon: "export", label: "Discord" },
   { id: "descarga", group: "Demos", icon: "download", label: "Descarga automática" },
   { id: "webapi", group: "Demos", icon: "key", label: "Steam Web API" },
   { id: "leetify", group: "Demos", icon: "key", label: "Leetify" },
@@ -1412,6 +1414,7 @@ async function openSettings() {
       ${P("guardado")}<div id="savesPage"><div class="item muted">Cargando…</div></div>${E}
       ${P("exportar")}<div id="exportPage"><div class="item muted">Cargando…</div></div>${E}
       ${P("clips")}<div id="clipsOptsPage"><div class="item muted">Cargando…</div></div>${E}
+      ${P("discord")}<div id="discordPage"><div class="item muted">Cargando…</div></div>${E}
       ${P("carpetas")}
       <div class="item"><b>Carpetas donde busco demos (cada 10 minutos)</b>${s.demo_folders.map(f => `<code>${esc(f)}</code> <small class="muted">${f === s.upload_dir ? "carpeta de la app (demos importadas y descargadas)" : "de tu CS2, detectada automáticamente"}</small>`).join("<br>")}
         <p class="aim-note">Se buscan solas en cada PC a partir de la carpeta de CS2: no hace falta configurarlas.</p></div>
@@ -1423,6 +1426,7 @@ async function openSettings() {
   renderSavesPage();
   renderExportPage();
   renderClipsOptsPage();
+  if (window.Discord) Discord.renderPage();
   setupLookPage();
   $("#langSeg").onclick = e => { const b = e.target.closest("button"); if (!b || b.dataset.l === I18N.lang) return; $("#langSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); I18N.set(b.dataset.l); };
   setupUpdPage();

@@ -661,6 +661,32 @@ async function loadClips() {
   loadClips3D();
 }
 const clipKey = h => `${h.match_id}:${h.round}`;
+// Texto que acompaña al vídeo en Discord
+function clipDiscordText(ms) {
+  const one = h => `${MOM_LABEL(h).replace(" DAÑO", "")} en ${MAPS(h.map)} (ronda ${h.round})`;
+  return ms.length > 1 ? `🎬 Montaje de ${ms.length} jugadas: ${ms.slice(0, 4).map(one).join(", ")}${ms.length > 4 ? "…" : ""}` : `🎬 ${one(ms[0])}`;
+}
+// Montaje automático: tus mejores jugadas de un periodo (todas, no solo las de la lista), en el orden en que se jugaron
+const AUTO_MONT = [["last", "De la última partida"], ["week", "De la semana"], ["month", "Del mes"], ["year", "Del año"]];
+async function autoMontage(period, kind = "2d", n = clipOpts.n || 5) {
+  const now = new Date(), d0 = new Date(now);
+  let q = `who=me&sort=best&limit=${n}`;
+  if (period === "week") d0.setDate(now.getDate() - 7);
+  else if (period === "month") d0.setMonth(now.getMonth() - 1);
+  else if (period === "year") { d0.setMonth(0, 1); d0.setHours(0, 0, 0, 0); }
+  if (period === "last") {
+    const ms = await api("/api/jugadas?who=me&sort=recent&limit=1");
+    if (!ms.items.length) { toast("Aún no hay jugadas con demo"); return; }
+    q += `&mid=${ms.items[0].match_id}`;
+  } else if (/^\d{4}$/.test(period)) q += `&since=${period}-01-01&until=${+period + 1}-01-01`;
+  else q += `&since=${d0.toISOString().slice(0, 10)}`;
+  const d = await api("/api/jugadas?" + q);
+  const items = d.items.filter(h => h.score >= 2 || h.kills >= 2);
+  if (!items.length) { toast("No hay jugadas destacadas en ese periodo"); return; }
+  items.sort((a, b) => String(a.played_at).localeCompare(String(b.played_at)) || a.round - b.round);
+  goSection(kind === "3d" ? "clips-3d" : "clips-2d");
+  setTimeout(() => kind === "3d" ? startClip3D(items) : startClipJob(items), 400);
+}
 // Orden de la lista: «Mejores» (por puntuación, como llega) o «Por partida» (la más reciente primero y, dentro
 // de cada partida, las rondas en orden) para elegir los clips de una partida sin buscarla por la fecha.
 function clipGroups(items) {
@@ -758,6 +784,8 @@ function renderClipsUI() {
     <div class="clip-bar">
       <div class="clip-bar-l">${clipOrderSeg()}<span><b>${sel.length}</b> ${sel.length === 1 ? "jugada elegida" : "jugadas elegidas"} <span class="muted">· ${d.items.length} disponibles</span></span></div>
       <div class="clip-actions">
+        <span class="clip-auto" title="Elige tus mejores jugadas de ese periodo (de todas tus partidas con demo) y crea el montaje">Montaje automático:
+          ${AUTO_MONT.map(([k, l]) => `<button class="chip" data-auto="${k}">${l}</button>`).join("")}</span>
         <button class="btn ghost" id="clTop">Elegir las 5 mejores</button>
         <button class="btn ghost" id="clNone">Quitar todas</button>
         <button class="btn primary" id="clMontage"${sel.length ? "" : " disabled"}>${sel.length > 1 ? `Crear montaje (${sel.length})` : "Crear clip"}</button>
@@ -802,6 +830,7 @@ function renderClipsUI() {
   box.querySelectorAll(".clip-one").forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); startClipJob([d.items.find(h => clipKey(h) === b.dataset.k)]); });
   $("#clTop").onclick = () => { clipSel = new Set(d.items.slice(0, 5).map(clipKey)); renderClipsUI(); };
   $("#clNone").onclick = () => { clipSel.clear(); renderClipsUI(); };
+  document.querySelectorAll("#clips2d [data-auto]").forEach(b => b.onclick = () => autoMontage(b.dataset.auto, "2d"));
   $("#clMontage").onclick = () => startClipJob(clipOrdered(d.items).filter(h => clipSel.has(clipKey(h))));
   $("#coOrder").onclick = e => { const b = e.target.closest("button"); if (!b) return; e.preventDefault(); clipOpts.order = b.dataset.v; saveClipOpts(); document.querySelectorAll(".clip-list").forEach(l => l.classList.remove("scroll")); clipScroll.c2 = clipScroll.c3 = 0; renderClipsUI(); };
   bindMatchPick(box, d.items);
@@ -989,11 +1018,12 @@ async function startClipJob(moments) {
       <button class="btn ghost" id="csClose">Cerrar</button></div>
     <div class="cs-stage ${clipOpts.fmt === "9:16" ? "v" : "h"}"><video src="${res.url}" controls autoplay muted playsinline></video></div>
     <p class="aim-note" id="csNoPrev" hidden>Este vídeo no se puede ver aquí (p. ej. H.265 con color 4:4:4 en la app de escritorio), pero VLC sí: ábrelo desde la carpeta.</p>
-    <div class="cs-done"><button class="btn primary" id="csReveal">📂 Mostrar en la carpeta</button>
+    <div class="cs-done"><button class="btn primary" id="csReveal">📂 Mostrar en la carpeta</button>${window.Discord ? Discord.button("csDiscord") : ""}
       <span class="muted">Guardado en ${esc(res.savedPath)}</span>
       ${res.ext === "webm" ? `<span class="aim-note" style="margin:0">Tu navegador solo graba WebM: se ve en Chrome, VLC y Discord; para WhatsApp o Instagram conviértelo a MP4.</span>` : ""}</div>`;
   $("#csClose").onclick = () => { studio.hidden = true; };
   $("#csReveal").onclick = () => revealSaved(res.savedPath);
+  const dc = $("#csDiscord"); if (dc) dc.onclick = () => Discord.sendFile(res.savedPath, clipDiscordText(moments));
   studio.querySelector("video").onerror = e => { e.target.closest(".cs-stage").hidden = true; $("#csNoPrev").hidden = false; };
   toast(`Vídeo guardado: ${res.savedName}`, 5000);
 }
@@ -1152,9 +1182,10 @@ function c3Watch() {
       studio.innerHTML = `<div class="cs-head"><h3>¡Listo! <small class="muted">${s.seconds} s de trabajo · ${mb} MB</small></h3><button class="btn ghost" id="c3Close">Cerrar</button></div>
         <div class="cs-stage h"><video src="${savedUrl(s.path)}" controls muted playsinline></video></div>
         <p class="aim-note" id="c3NoPrev" hidden>Este vídeo no se puede ver aquí, pero VLC sí: ábrelo desde la carpeta.</p>
-        <div class="cs-done"><button class="btn primary" id="c3Reveal">📂 Mostrar en la carpeta</button><span class="muted">Guardado en ${esc(s.path)}</span></div>`;
+        <div class="cs-done"><button class="btn primary" id="c3Reveal">📂 Mostrar en la carpeta</button>${window.Discord ? Discord.button("c3Discord") : ""}<span class="muted">Guardado en ${esc(s.path)}</span></div>`;
       $("#c3Close").onclick = () => { studio.hidden = true; };
       $("#c3Reveal").onclick = () => revealSaved(s.path);
+      const dc3 = $("#c3Discord"); if (dc3) dc3.onclick = () => Discord.sendFile(s.path, clipDiscordText(moments));
       studio.querySelector("video").onerror = e => { e.target.closest(".cs-stage").hidden = true; $("#c3NoPrev").hidden = false; };
       toast(`Vídeo 3D guardado: ${s.name}`, 5000);
     } else {

@@ -328,6 +328,10 @@ def search(where="1=1", args=(), f=None):
                     WHERE {where} ORDER BY m.played_at DESC""", args)
     if f.get("mid"):
         rows = [r for r in rows if r["id"] == int(f["mid"])]
+    if f.get("since"):   # montajes por periodo (Clips) y el del resumen del año
+        rows = [r for r in rows if (r["played_at"] or "") >= f["since"]]
+    if f.get("until"):
+        rows = [r for r in rows if (r["played_at"] or "") < f["until"]]
     names = defaultdict(dict)
     if rows:
         for r in db.q_all(f"""SELECT match_id, steamid, name FROM match_players
