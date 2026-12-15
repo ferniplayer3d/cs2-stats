@@ -1,8 +1,24 @@
-# CS2 STATS 1.2
+# CS2 STATS 1.3
+
+🇬🇧 **[English version](README.en.md)**
 
 App de escritorio para Windows con tus estadísticas de Counter-Strike 2 calculadas **en tu propio PC**:
 datos en vivo mientras juegas, análisis de demos, repetición 2D, clips de vídeo, lineups, historial de
 csstats.gg, visor 3D de skins y minijuegos. Interfaz en **español o inglés**.
+
+### Novedades de la 1.3
+- **Buscador de jugadas:** cualquier jugada de tus demos (tuya, de un compañero o de un rival) por tipo
+  (ACE, clutch, defusa ninja, a través del humo, eco ganada…), arma, lado y economía; ábrela en la Replay
+  o haz su clip 2D o 3D, o elige varias para un montaje.
+- **Estilo de juego y profesionales:** 14 rasgos medidos igual para ti y para los pros de las demos de
+  HLTV que añadas, tu rol (AWPer, entry, lurker, soporte…) y los profesionales que más se te parecen.
+- **Tu año en CS2:** resumen tipo «Wrapped» en diapositivas (partidas, horas, Premier, mapas, rachas,
+  némesis, mejor jugada…) con tarjeta para compartir y montaje del año.
+- **Pizarra en la Replay 2D:** dibuja flechas, círculos y trazos y deja notas en el momento exacto; se
+  guardan por ronda y salen en los clips 2D.
+- **Montajes automáticos** de la última partida, la semana, el mes o el año, y **envío a Discord** de
+  clips, tarjetas y resúmenes de partida con un webhook (solo cuando tú lo pides).
+- **Exportar** partidas, marcadores, rondas, armas, jugadas e inventario a Excel, CSV o JSON.
 
 ### Novedades de la 1.2
 - **Visor 3D de skins** con el shader real de CS2: todas las armas, cuchillos y guantes, con float,
@@ -27,6 +43,8 @@ se borran al actualizar ni al desinstalar.
 
 ![Estadísticas de CS2 STATS](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/01-estadisticas.png)
 
+![Clip 2D de un multikill creado por la app](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/clip-2d.gif)
+
 ---
 
 ## Capturas
@@ -41,6 +59,8 @@ se borran al actualizar ni al desinstalar.
 | ![Visor 3D](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/13-visor-3d.png) **Visor 3D** de skins con el shader de CS2 | ![Buscador de skins](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/14-buscador-de-skins.png) **Buscador de skins** con precio orientativo |
 | ![FACEIT](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/15-faceit.png) **FACEIT** | ![Logros](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/16-logros.png) **Logros** y niveles |
 | ![Tu nivel](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/17-tu-nivel.png) **Tu nivel** frente a cada rango | ![Plan de entrenamiento](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/18-plan-de-entrenamiento.png) **Plan de entrenamiento** semanal |
+| ![Estilo y pros](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/19-estilo-y-pros.png) **Estilo de juego** frente a los pros | ![Buscador de jugadas](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/20-buscador-de-jugadas.png) **Buscador de jugadas** |
+| ![Tu año en CS2](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/21-tu-ano-en-cs2.png) **Tu año en CS2** | ![Pizarra en la Replay](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/22-pizarra-replay.png) **Pizarra** en la Replay 2D |
 | ![Case Clicker](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/11-case-clicker.png) **Case Clicker** | |
 
 ---
@@ -53,6 +73,16 @@ se borran al actualizar ni al desinstalar.
   actualización, comprueba su firma digital y se reinicia con la versión nueva.
 - La ventana se cierra a la bandeja del sistema (junto al reloj). Para salir del todo: «Salir» en la bandeja.
 - **Clips 3D:** necesitan además OBS Studio.
+
+### «Windows protegió su PC» (SmartScreen)
+Al abrir el instalador por primera vez, Windows puede mostrar ese aviso azul. Sale con los programas que
+todavía tienen pocas descargas o que no llevan un certificado de firma de pago; no significa que tenga
+virus. Para seguir: **«Más información» → «Ejecutar de todas formas»**. Si quieres comprobarlo antes:
+- Descárgalo solo de [Releases](https://github.com/ferniplayer3d/cs2-stats/releases/latest) en este
+  repositorio.
+- Súbelo a [VirusTotal](https://www.virustotal.com/) y mira el análisis de decenas de antivirus.
+- Las actualizaciones que se instalan desde la app van firmadas por el autor y la app rechaza cualquier
+  archivo que no tenga esa firma.
 
 ## Seguridad (VAC)
 La app **no toca la memoria ni los archivos de CS2**, no simula clics ni teclas en el juego y no pide
@@ -126,6 +156,12 @@ configuración oficial), las demos de tus partidas y las APIs públicas de Steam
 - **Tu nivel:** tus números frente a los de cada rango de Premier.
 - **Mira y rapidez, zonas de impacto y ventaja numérica** (cómo juegas los 5 contra 4, 4 contra 5…).
 - **Errores por ronda, plan de entrenamiento semanal y economía ronda a ronda.**
+- **Buscador de jugadas:** filtra todas las jugadas de tus demos (las tuyas, las de tus compañeros o las de
+  los rivales) por tipo, detalle, arma, lado, economía y resultado; cada una se abre en la Replay siguiendo
+  a ese jugador o se convierte en clip 2D o 3D, y puedes elegir varias para un montaje.
+- **Estilo de juego y profesionales:** primer duelo, AWP, intercambios, flashes, granadas, jugar solo,
+  clutch, supervivencia, primera bala, reacción… en percentil frente a los profesionales de las demos de
+  HLTV que pongas en `demos\pro`; tu rol y los 5 pros con un estilo más parecido al tuyo.
 
 ### FACEIT
 Tus partidas y tu perfil de FACEIT con su API oficial, y los rivales de cada partida con su nivel e
@@ -147,6 +183,10 @@ Repetición ronda a ronda de cada demo, que se conserva aunque borres la demo: p
 bomba, killfeed, disparos y línea de tiempo. Velocidad de 0,25× a 8×, zoom, seguir a un jugador y atajos
 de teclado (espacio, flechas, N/P).
 
+**Pizarra:** lápiz, flecha, círculo y notas de texto en 5 colores (atajos D, F, C, T y Ctrl+Z). Las notas
+aparecen en su momento de la ronda y se marcan en la línea de tiempo; todo se guarda por ronda, sale en
+los clips 2D y en el Buscador de jugadas con el filtro «Con nota tuya».
+
 ### Clips
 - **Clips 2D:** vídeos de tus mejores jugadas sobre el radar, en 16:9 o 9:16 (para móvil), hasta 4K,
   codificados con la tarjeta gráfica (NVENC). Intro con tu nombre de jugador, tarjetas de cada jugada,
@@ -155,6 +195,11 @@ de teclado (espacio, flechas, N/P).
   automática, en horizontal o en vertical 9:16. Los cambios en OBS son temporales y se deshacen al terminar.
 - **Aviso de jugadas** al acabar la partida, con botones para crear el clip 2D o 3D de cada una; textos
   en los clips y música de fondo (⚙ Configuración → Clips).
+- **Montajes automáticos:** tus mejores jugadas de la última partida, la semana, el mes o el año en un
+  solo vídeo, en el orden en que se jugaron.
+- **Discord:** con el webhook de tu canal (⚙ Configuración → Discord) aparece «Enviar a Discord» en los
+  clips, las tarjetas y cada partida; los vídeos de más de 10 MB se comprimen solos. Opcionalmente, el
+  resumen de cada partida nueva al terminar. Nunca se envía nada sin que lo actives.
 - **Tarjetas PNG** de tus partidas para compartir.
 
 ### Lineups
@@ -162,7 +207,13 @@ Biblioteca de lineups de granadas por mapa, con capturas desde CS2 (se descargan
 y enlaces a csnades.gg.
 
 ### Niveles y logros
-Niveles y prestigios con la XP de cada partida, logros, retos semanales y «Tu mes en CS2».
+Niveles y prestigios con la XP de cada partida, logros, retos semanales, «Tu mes en CS2» y **«Tu año en
+CS2»**: un resumen en diapositivas con tus partidas, horas, Premier, mapas, rachas, compañero, némesis,
+mejor partida y mejor jugada, con tarjeta para compartir (se avisa en diciembre y enero).
+
+### Exportar tus datos
+⚙ Configuración → Exportar datos: partidas, marcador de los 10 jugadores, rondas, armas, jugadas e
+inventario en **Excel (.xlsx)**, **CSV** o **JSON**, todo o solo lo que dejan ver los filtros.
 
 ### Minijuegos
 **Case Clicker:** haz clic para ganar dinero, compra mejoras y abre las 42 cajas de armas reales de CS2,
