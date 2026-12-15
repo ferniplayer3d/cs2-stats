@@ -2306,3 +2306,28 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .wr-canvas { width: 100%; max-height: 56vh; object-fit: contain; border-radius: 14px; }
 .wr-end-btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .wr-end .wr-slide { align-items: stretch; }
+
+/* ---------- Replay: pizarra (dibujos y notas) ---------- */
+.rp-draw { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); display: grid; gap: 4px; z-index: 2; padding: 5px; border-radius: 10px;
+  background: rgba(21, 16, 31, .82); border: 1px solid var(--border); }
+.rp-draw button { width: 30px; height: 30px; border-radius: 7px; border: 1px solid transparent; background: none; color: var(--text); cursor: pointer; font-size: calc(15px * var(--fs)); line-height: 1; }
+.rp-draw button:hover { border-color: var(--border); background: rgb(var(--acc-rgb) / .12); }
+.rp-draw button.on { border-color: var(--neon); background: rgb(var(--acc-rgb) / .25); box-shadow: var(--glow-soft); }
+.rp-draw button.ink { width: 30px; height: 22px; }
+.rp-draw button.ink::before { content: ""; display: block; width: 16px; height: 16px; margin: auto; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 2px rgba(0, 0, 0, .5); }
+.rp-draw button.ink.on::before { box-shadow: 0 0 0 2px #fff, 0 0 8px var(--c); }
+.rp-draw-sep { height: 1px; background: var(--border); margin: 2px 3px; }
+#rpCanvas.drawing { cursor: crosshair; }
+.rp-note-ed { position: absolute; z-index: 4; display: flex; gap: 6px; align-items: center; width: 280px; padding: 6px; border-radius: 10px;
+  background: rgba(11, 7, 18, .95); border: 1px solid var(--neon); box-shadow: var(--glow); }
+.rp-note-ed input { flex: 1; min-width: 0; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 6px 8px; font: inherit; }
+.rp-marks { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-top: 8px; font-size: calc(13px * var(--fs)); min-height: 26px; }
+.rp-marks-h { color: var(--text-2); font-weight: 700; margin-right: 2px; }
+.rp-mk { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 8px; border-radius: 8px; border: 1px solid var(--border); border-left: 3px solid var(--c, var(--accent)); background: var(--surface-2); }
+.rp-mk-go { background: none; border: 0; color: var(--text); cursor: pointer; font: inherit; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 2px; }
+.rp-mk-go:hover { color: var(--neon); }
+.rp-mk-b { background: none; border: 0; color: var(--text-2); cursor: pointer; padding: 2px 5px; border-radius: 5px; }
+.rp-mk-b:hover { color: var(--text); background: rgb(255 255 255 / .08); }
+.rp-tl-marks .mk.note { width: 4px; height: 18px; margin: -9px 0 0 -2px; border-radius: 2px; background: var(--c, #fed700); box-shadow: 0 0 6px var(--c, #fed700); }
+.rp-rounds .hr.noted::after { content: ""; position: absolute; bottom: 1px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #fed700; }
+.bs-note { margin: 2px 0 4px; font-size: calc(12.5px * var(--fs)); color: #fed700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

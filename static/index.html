@@ -329,6 +329,7 @@ window.cs2Look = (() => {
         <canvas id="rpCanvas" width="1024" height="1024" aria-label="Repetición 2D de la ronda" tabindex="0"></canvas>
         <div id="rpFeed" class="rp-feed" aria-live="polite"></div>
         <div id="rpLayer" class="seg rp-layer" hidden></div>
+        <div id="rpDraw" class="rp-draw" role="toolbar" aria-label="Pizarra: dibujos y notas"></div>
         <div class="rp-zoom">
           <button id="rpZoomIn" title="Acercar (rueda)">+</button><button id="rpZoomOut" title="Alejar">−</button>
           <button id="rpZoomReset" title="Ver todo el mapa (doble clic)">⤢</button>
@@ -351,7 +352,9 @@ window.cs2Look = (() => {
         <div id="rpSpeed" class="seg rp-speed" title="Velocidad (↑ ↓)"></div>
         <div class="rp-toggles" id="rpToggles"></div>
       </div>
-      <p class="aim-note rp-help">Espacio: pausa · ← →: 5 s (Mayús: 1 s) · ↑ ↓: velocidad · N / P: ronda · rueda: zoom · arrastra: mover · clic en un jugador: seguirlo · doble clic: ver todo</p>
+      <div id="rpMarks" class="rp-marks">
+      </div>
+      <p class="aim-note rp-help">Espacio: pausa · ← →: 5 s (Mayús: 1 s) · ↑ ↓: velocidad · N / P: ronda · rueda: zoom · arrastra: mover · clic en un jugador: seguirlo · doble clic: ver todo · D lápiz · F flecha · C círculo · T nota · M o Esc: mover · Ctrl+Z: deshacer</p>
     </div>
   </section>
 </main>

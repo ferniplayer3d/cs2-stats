@@ -38,7 +38,7 @@ CAT_NAME = {"rifle": "Rifles", "sniper": "Francotirador", "smg": "Subfusiles", "
 # Tipos (se elige uno) y detalles (se pueden combinar; tienen que cumplirse todos)
 TIPOS = ("ace", "4k", "3k", "2k", "clutch", "clutch_lost", "opening", "opening_lost")
 DETALLES = ("hs", "fast", "smoke", "wall", "long", "knife", "zeus", "postplant", "retake", "defuse", "ninja",
-            "eco_win", "comeback", "pistol")
+            "eco_win", "comeback", "pistol", "nota")
 _lock = threading.Lock()
 _tables = []
 _mem = {}                    # match_id -> (versión, rp, sver, jugadas)
@@ -333,6 +333,11 @@ def search(where="1=1", args=(), f=None):
         for r in db.q_all(f"""SELECT match_id, steamid, name FROM match_players
                               WHERE match_id IN ({','.join(str(int(r['id'])) for r in rows)})"""):
             names[r["match_id"]][r["steamid"]] = r["name"]
+    from . import notas
+    marks = notas.by_round([r["id"] for r in rows])   # rondas con dibujos o notas tuyas en la Replay
+
+    def kk(m, x):
+        return x["k"] + ["nota"] if (m["id"], x["r"]) in marks else x["k"]
     who, tipo, det = f.get("who") or "me", f.get("tipo") or "", [x for x in (f.get("det") or []) if x in DETALLES]
     weapon, q = (f.get("weapon") or "").lower(), (f.get("q") or "").strip().lower()
     base, n_matches = [], 0
@@ -367,8 +372,8 @@ def search(where="1=1", args=(), f=None):
     # Recuentos de cada tipo y detalle (con los demás filtros puestos), para los botones
     counts = defaultdict(int)
     weapons = defaultdict(int)
-    for _, x, _, _ in base:
-        for k in x["k"]:
+    for m, x, _, _ in base:
+        for k in kk(m, x):
             counts[k] += 1
         if x["n"] >= 3:
             counts["3k+"] += 1
@@ -385,7 +390,7 @@ def search(where="1=1", args=(), f=None):
         if tipo == "2k+":
             return x["n"] >= 2
         return tipo in x["k"]
-    sel = [(m, x, w, nm) for m, x, w, nm in base if tipo_ok(x) and all(d in x["k"] for d in det)]
+    sel = [(m, x, w, nm) for m, x, w, nm in base if tipo_ok(x) and all(d in kk(m, x) for d in det)]
     if f.get("sort") == "recent":
         sel.sort(key=lambda t: (t[0]["played_at"] or "", -t[1]["r"]), reverse=True)
     else:   # estable: a igual puntuación, la más reciente primero (las partidas ya vienen así)
@@ -400,7 +405,7 @@ def search(where="1=1", args=(), f=None):
                       "me": w == "me", "kills": x["n"], "hs": x["hs"], "weapons": x["w"], "kinds": x["k"],
                       "tags": _tags(x), "big": _big(x), "score": x["sc"], "tick": x["t"], "econ": x["e"],
                       "econ_them": x["eo"], "damage": x["dmg"], "clutch": x["cl"],
-                      "death_tick": x["dt"] if not x["n"] else None})
+                      "death_tick": x["dt"] if not x["n"] else None, "note": marks.get((m["id"], x["r"]))})
     return {"items": items, "total": len(sel), "matches": n_matches, "counts": dict(counts),
             "weapons": sorted(weapons.items(), key=lambda kv: -kv[1]),
             "building": status["building"] - status["done"] if status["building"] else 0}

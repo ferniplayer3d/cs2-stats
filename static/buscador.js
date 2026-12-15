@@ -11,7 +11,7 @@ const BS_TIPO = [["", "Todas"], ["ace", "ACE"], ["4k", "4K"], ["3k+", "3K o más
   ["clutch", "Clutch ganado"], ["clutch_lost", "Clutch perdido"], ["opening", "Primera baja"], ["opening_lost", "Primer muerto"]];
 const BS_DET = [["hs", "Todo a la cabeza"], ["fast", "Rápidas"], ["smoke", "A través de humo"], ["wall", "A través de pared"],
   ["long", "Desde lejos"], ["knife", "Cuchillo"], ["zeus", "Zeus"], ["postplant", "Con la bomba puesta"], ["retake", "Retake"],
-  ["defuse", "Desactivó la bomba"], ["ninja", "Defusa ninja"], ["eco_win", "Ganada en eco"], ["comeback", "Remontada"],
+  ["defuse", "Desactivó la bomba"], ["ninja", "Defusa ninja"], ["eco_win", "Ganada en eco"], ["comeback", "Remontada"], ["nota", "📝 Con nota tuya"],
   ["pistol", "Ronda de pistolas"]];
 const BS_CAT = [["cat:rifle", "Rifles"], ["cat:sniper", "Francotirador"], ["cat:pistol", "Pistolas"], ["cat:smg", "Subfusiles"],
   ["cat:heavy", "Escopetas y ametralladoras"], ["cat:knife", "Cuchillo"], ["cat:grenade", "Granadas"]];
@@ -71,6 +71,7 @@ function bsCard(h, i) {
       <div class="mom-t">${who}${esc(MAPS(h.map))} · ronda ${h.round} <span class="side-${h.side}">${h.side || ""}</span>
         <span class="bs-res ${h.won ? "up" : "down"}">${h.won ? "ganada" : "perdida"}</span></div>
       <div class="mom-tags">${h.tags.map(t => `<span class="chip imp">${esc(t)}</span>`).join("")}</div>
+      ${h.note ? `<div class="bs-note" title="Lo que marcaste en la Replay en esta ronda">📝 ${h.note.text ? esc(h.note.text) : `${h.note.n} dibujo${h.note.n > 1 ? "s" : ""} en la Replay`}</div>` : ""}
       <div class="mom-w">${h.weapons.map(w => wIcon(w)).join("")}<span class="muted">${shortDate(h.played_at)} · ${h.score_line} ${resWord(h.result).toLowerCase()}${h.econ ? " · " : ""}</span>${econ}</div>
       <div class="bs-go">
         <button class="btn sm" data-a="rp" title="Abrir esta ronda en la Replay siguiendo a ${h.me ? "tu jugador" : "este jugador"}">▶ Replay</button>

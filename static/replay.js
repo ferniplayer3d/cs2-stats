@@ -23,13 +23,18 @@
     target_saved: "Se acabó el tiempo", t_surrender: "Los T se rindieron", ct_surrender: "Los CT se rindieron",
   };
   const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
-  const TOGGLES = [["names", "Nombres"], ["cones", "Visión"], ["tracers", "Disparos"], ["nades", "Granadas"], ["deaths", "Muertes"], ["auto", "Ronda siguiente sola"]];
+  const TOGGLES = [["names", "Nombres"], ["cones", "Visión"], ["tracers", "Disparos"], ["nades", "Granadas"], ["deaths", "Muertes"], ["marks", "Dibujos y notas"], ["auto", "Ronda siguiente sola"]];
+  // Pizarra: dibujos y notas por ronda (se guardan en la app y salen también en los clips 2D)
+  const INK = [["#c77dff", "Morado"], ["#fed700", "Amarillo"], ["#ff4d4d", "Rojo"], ["#4dd8ff", "Azul"], ["#ffffff", "Blanco"]];
+  const TOOLS = [["move", "✋", "Mover y seguir jugadores (M)"], ["pen", "✏️", "Lápiz (D)"], ["arrow", "➚", "Flecha (F)"], ["circle", "◯", "Círculo (C)"], ["note", "📝", "Nota de texto en este momento (T)"]];
+  const NOTE_BEFORE = 1, NOTE_AFTER = 6;   // segundos que se ve una nota alrededor de su momento
   const OPT_KEY = "cs2fp.replayOpts";
 
   const S = {
     list: [], meta: null, mid: null, n: null, rd: null, cache: new Map(), tick: 0, playing: false, speed: 1,
     cam: { x: 512, y: 512, z: 1 }, follow: null, layer: "", imgs: {}, lastT: 0, lastPanel: 0, inited: false, visible: false,
-    opts: Object.assign({ names: true, cones: true, tracers: true, nades: true, deaths: true, auto: true },
+    notes: [], marks: [], noteRounds: new Set(), tool: "move", ink: INK[0][0], drawing: null, undo: [],
+    opts: Object.assign({ names: true, cones: true, tracers: true, nades: true, deaths: true, marks: true, auto: true },
       (() => { try { return JSON.parse(localStorage.getItem(OPT_KEY) || "{}"); } catch { return {}; } })()),
   };
   const $ = s => document.querySelector(s);
@@ -69,6 +74,8 @@
     if (!m.ready) { msg(m.error ? `No se pudo crear la repetición: ${esc(m.error)}` : "La repetición tarda más de lo normal; vuelve a intentarlo en un momento."); return; }
     S.meta = m;
     loadImages(m);
+    await loadMarks(id);
+    if (S.mid !== id) return;
     msg("");
     $("#rpStage").hidden = false; $("#rpControls").hidden = false;
     renderRounds();
@@ -113,7 +120,9 @@
     S.rd = await getRound(n);
     if (S.n !== n) return;
     S.tick = S.rd.start;
+    S.marks = S.notes.filter(x => x.round === n); S.undo = []; S.drawing = null; closeNoteEditor();
     buildTimeline();
+    renderMarkList();
     updatePanels(true);
     draw();
     if (n < S.meta.rounds.length) getRound(n + 1);   // precarga la siguiente
@@ -309,7 +318,60 @@
       g.globalAlpha = 1;
     }
 
+    // Pizarra: dibujos y notas de la ronda (y el trazo que se está haciendo)
+    if (V.opts.marks !== false && V.marks && V.marks.length) drawMarks(g, V, k, V.marks);
+    if (V.drawing) drawMarks(g, V, k, [V.drawing]);
   }
+
+  function drawMarks(g, V, k, list) {
+    const t = V.tick, multi = V.meta.layers.length > 1;
+    g.save(); g.lineCap = "round"; g.lineJoin = "round";
+    for (const m of list) {
+      const d = m.data, c = d.c || "#c77dff";
+      g.globalAlpha = multi && (d.l || "") !== V.layer ? 0.28 : 1;
+      g.strokeStyle = c; g.fillStyle = c; g.lineWidth = 3.4 * k; g.shadowColor = c; g.shadowBlur = 8 * k;
+      if (m.kind === "pen" && d.pts.length > 1) {
+        g.beginPath(); g.moveTo(d.pts[0][0], d.pts[0][1]); for (const p of d.pts) g.lineTo(p[0], p[1]); g.stroke();
+      } else if (m.kind === "arrow") {
+        const [ax, ay] = d.a, [bx, by] = d.b, an = Math.atan2(by - ay, bx - ax), h = Math.min(18 * k, Math.hypot(bx - ax, by - ay) * 0.5);
+        g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx - Math.cos(an) * h * 0.6, by - Math.sin(an) * h * 0.6); g.stroke();
+        g.beginPath(); g.moveTo(bx, by); g.lineTo(bx - h * Math.cos(an - 0.45), by - h * Math.sin(an - 0.45)); g.lineTo(bx - h * Math.cos(an + 0.45), by - h * Math.sin(an + 0.45)); g.closePath(); g.fill();
+      } else if (m.kind === "circle" && d.r > 0) {
+        g.beginPath(); g.arc(d.x, d.y, d.r, 0, 7); g.stroke();
+        g.shadowBlur = 0; g.globalAlpha *= 0.13; g.fill();
+      } else if (m.kind === "note") {
+        g.shadowBlur = 0;
+        const dt = m.tick == null ? 0 : (t - m.tick) / TR, on = dt >= -NOTE_BEFORE && dt <= NOTE_AFTER;
+        if (!on) {   // fuera de su momento: solo un punto, para saber que ahí hay una nota
+          g.globalAlpha *= 0.55; g.beginPath(); g.arc(d.x, d.y, 4.5 * k, 0, 7); g.fill();
+          g.strokeStyle = "#0b0712"; g.lineWidth = 1.5 * k; g.stroke(); continue;
+        }
+        const fade = Math.min(1, (NOTE_AFTER - dt) / 0.8, (dt + NOTE_BEFORE) / 0.4);
+        g.globalAlpha *= Math.max(0, fade);
+        const fs = 19 * k, pad = 9 * k, maxW = 320 * k;
+        g.font = `600 ${fs}px "Segoe UI", system-ui, sans-serif`;
+        const lines = wrapText(g, d.text, maxW), w = Math.max(...lines.map(l => g.measureText(l).width)) + pad * 2, hgt = lines.length * fs * 1.3 + pad * 1.6;
+        const x = Math.max(4, Math.min(1020 - w, d.x - w / 2)), y = d.y - hgt - 10 * k;
+        g.beginPath(); g.arc(d.x, d.y, 4.5 * k, 0, 7); g.fill();
+        g.beginPath(); g.moveTo(d.x, d.y - 4 * k); g.lineTo(d.x, y + hgt); g.lineWidth = 2 * k; g.stroke();
+        g.fillStyle = "rgba(11,7,18,.9)"; rrect(g, x, y, w, hgt, 6 * k); g.fill(); g.lineWidth = 1.8 * k; g.stroke();
+        g.fillStyle = "#fff"; g.textAlign = "left"; g.textBaseline = "top";
+        lines.forEach((l, i) => g.fillText(l, x + pad, y + pad * 0.8 + i * fs * 1.3));
+        g.textBaseline = "alphabetic";
+      }
+    }
+    g.restore();
+  }
+  function wrapText(g, text, maxW) {
+    const out = []; let cur = "";
+    for (const w of String(text).split(/\s+/)) {
+      const t = cur ? cur + " " + w : w;
+      if (g.measureText(t).width > maxW && cur) { out.push(cur); cur = w; } else cur = t;
+    }
+    if (cur) out.push(cur);
+    return out.slice(0, 5);
+  }
+  function rrect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 
   function draw() {
     const c = cv(); if (!c || !S.rd) return;
@@ -456,7 +518,8 @@
         const A = rd.byId[k.a], V = rd.byId[k.v], mine = A && A.me, died = V && V.me;
         return `<i class="mk ${A ? (A.side === "T" ? "t" : "ct") : ""}${mine ? " mine" : ""}${died ? " died" : ""}" style="left:${pos(k.t)}" title="${esc(A ? A.name : "?")} ➜ ${esc(V ? V.name : "?")} (${fmtT((k.t - rd.start) / TR)})"></i>`;
       }).join("") +
-      rd.bomb.filter(b => ["plant", "defuse", "explode"].includes(b.k)).map(b => `<i class="mk bomb ${b.k}" style="left:${pos(b.t)}" title="${{ plant: "Bomba plantada", defuse: "Bomba desactivada", explode: "Explosión" }[b.k]}"></i>`).join("");
+      rd.bomb.filter(b => ["plant", "defuse", "explode"].includes(b.k)).map(b => `<i class="mk bomb ${b.k}" style="left:${pos(b.t)}" title="${{ plant: "Bomba plantada", defuse: "Bomba desactivada", explode: "Explosión" }[b.k]}"></i>`).join("") +
+      S.marks.filter(x => x.kind === "note" && x.tick != null).map(x => `<i class="mk note" style="left:${pos(x.tick)};--c:${x.data.c}"></i>`).join("");
     tl.querySelector(".rp-tl-end")?.remove();
     tl.insertAdjacentHTML("beforeend", `<div class="rp-tl-end" style="left:${pos(rd.end_tick)}"></div>`);
   }
@@ -492,6 +555,136 @@
   function toggle() { S.playing ? pause() : play(); }
   function setSpeed(v) { S.speed = v; $("#rpSpeed").querySelectorAll("button").forEach(b => b.classList.toggle("on", +b.dataset.s === v)); }
 
+  // ---------------------------------------------------------- pizarra (dibujos y notas)
+  const jfetch = (u, method, body) => fetch(u, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) })
+    .then(r => r.json().then(j => { if (!r.ok) throw new Error(j.error || r.status); return j; }));
+  async function loadMarks(mid) {
+    try { S.notes = await api(`/api/replay/${mid}/notes`); } catch { S.notes = []; }
+    if (S.mid !== mid) return;
+    syncMarks();
+  }
+  // Tras cualquier cambio: ronda actual, rondas marcadas, línea de tiempo y lista
+  function syncMarks() {
+    S.marks = S.notes.filter(x => x.round === S.n);
+    S.noteRounds = new Set(S.notes.map(x => x.round));
+    if (S.meta) renderRounds();
+    if (S.rd) { buildTimeline(); moveHead(); }
+    renderMarkList(); draw();
+  }
+  async function saveMark(kind, data, tick) {
+    try {
+      const m = await jfetch(`/api/replay/${S.mid}/notes`, "POST", { round: S.n, kind, tick: Math.round(tick), data });
+      S.notes.push(m); S.undo.push(m.id); syncMarks();
+      return m;
+    } catch (e) { toast("No se pudo guardar: " + e.message); draw(); }
+  }
+  async function delMark(id) {
+    await jfetch(`/api/replay/notes/${id}`, "DELETE").catch(() => { });
+    S.notes = S.notes.filter(x => x.id !== id); S.undo = S.undo.filter(x => x !== id); syncMarks();
+  }
+  async function undoMark() {
+    const id = S.undo.pop() ?? [...S.marks].filter(x => x.kind !== "note").pop()?.id;
+    if (id != null) delMark(id);
+  }
+  async function clearDrawings() {
+    const n = S.marks.filter(x => x.kind !== "note").length; if (!n) return;
+    if (!confirm(`¿Borrar los ${n} dibujos de la ronda ${S.n}? Las notas de texto se quedan.`)) return;
+    await jfetch(`/api/replay/${S.mid}/notes?round=${S.n}&drawings=1`, "DELETE").catch(() => { });
+    S.notes = S.notes.filter(x => !(x.round === S.n && x.kind !== "note")); S.undo = []; syncMarks();
+  }
+  function setTool(t) {
+    S.tool = t; closeNoteEditor();
+    const c = cv(); if (c) c.classList.toggle("drawing", t !== "move");
+    renderDrawBar();
+  }
+  function renderDrawBar() {
+    const el = $("#rpDraw"); if (!el) return;
+    el.innerHTML = TOOLS.map(([k, ic, tt]) => `<button data-t="${k}" class="${S.tool === k ? "on" : ""}" title="${tt}" aria-label="${tt}" aria-pressed="${S.tool === k}">${ic}</button>`).join("") +
+      `<span class="rp-draw-sep"></span>` +
+      INK.map(([c, n]) => `<button data-c="${c}" class="ink${S.ink === c ? " on" : ""}" style="--c:${c}" title="Color: ${n}" aria-label="Color ${n}" aria-pressed="${S.ink === c}"></button>`).join("") +
+      `<span class="rp-draw-sep"></span><button data-a="undo" title="Deshacer el último dibujo (Ctrl+Z)" aria-label="Deshacer">↶</button>`;
+    el.onclick = e => {
+      const b = e.target.closest("button"); if (!b) return;
+      if (b.dataset.t) setTool(b.dataset.t);
+      else if (b.dataset.c) { S.ink = b.dataset.c; if (S.tool === "move") S.tool = "pen"; setTool(S.tool); }
+      else if (b.dataset.a === "undo") undoMark();
+    };
+  }
+  function renderMarkList() {
+    const el = $("#rpMarks"); if (!el) return;
+    const notes = S.marks.filter(x => x.kind === "note").sort((a, b) => (a.tick ?? 0) - (b.tick ?? 0));
+    const draws = S.marks.length - notes.length, rd = S.rd;
+    const at = x => rd && x.tick != null ? fmtT((x.tick - (rd.freeze_end ?? rd.start)) / TR) : "";
+    el.innerHTML = !S.marks.length
+      ? `<span class="muted">Pizarra: dibuja sobre el mapa con ✏️ ➚ ◯ o deja una nota 📝 en el momento que quieras. Se guardan en esta ronda, se marcan en la línea de tiempo y salen en los clips 2D y en el Buscador de jugadas («Con nota»).</span>`
+      : `<span class="rp-marks-h">Ronda ${S.n}</span>` + notes.map(x => `<span class="rp-mk" style="--c:${x.data.c}">
+          <button class="rp-mk-go" data-go="${x.id}" title="Ir a este momento">📝 <b>${at(x)}</b> ${esc(x.data.text)}</button>
+          <button class="rp-mk-b" data-ed="${x.id}" title="Editar la nota" aria-label="Editar">✎</button><button class="rp-mk-b" data-del="${x.id}" title="Borrar la nota" aria-label="Borrar">✕</button></span>`).join("") +
+        (draws ? `<span class="rp-mk">✏️ ${draws} dibujo${draws > 1 ? "s" : ""}<button class="rp-mk-b" data-clear="1" title="Borrar los dibujos de esta ronda" aria-label="Borrar dibujos">✕</button></span>` : "");
+    el.onclick = e => {
+      const b = e.target.closest("button"); if (!b) return;
+      const find = id => S.notes.find(x => x.id === +id);
+      if (b.dataset.go) { const x = find(b.dataset.go); if (x) { pause(); seekTo(x.tick - 0.5 * TR); } }
+      else if (b.dataset.ed) { const x = find(b.dataset.ed); if (x) { pause(); seekTo(x.tick - 0.5 * TR); openNoteEditor(x.data, x); } }
+      else if (b.dataset.del) delMark(+b.dataset.del);
+      else if (b.dataset.clear) clearDrawings();
+    };
+  }
+  // Editor de notas: una caja sobre el mapa, en el punto donde se hizo clic
+  function openNoteEditor(w, existing) {
+    closeNoteEditor();
+    const wrap = document.querySelector(".rp-mapwrap"), c = cv(), r = c.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+    const px = ((w.x - S.cam.x) * S.cam.z + 512) * r.width / 1024 + r.left - wr.left, py = ((w.y - S.cam.y) * S.cam.z + 512) * r.height / 1024 + r.top - wr.top;
+    const f = document.createElement("form");
+    f.className = "rp-note-ed"; f.id = "rpNoteEd";
+    f.style.left = Math.max(6, Math.min(wr.width - 290, px - 140)) + "px"; f.style.top = Math.max(6, Math.min(wr.height - 60, py + 12)) + "px";
+    f.innerHTML = `<input maxlength="160" placeholder="Nota en ${fmtT((S.tick - (S.rd.freeze_end ?? S.rd.start)) / TR)} (Intro para guardar)" aria-label="Texto de la nota" value="${existing ? esc(existing.data.text) : ""}">
+      <button class="btn sm" type="submit">Guardar</button><button class="rp-mk-b" type="button" title="Cancelar (Esc)" aria-label="Cancelar">✕</button>`;
+    wrap.appendChild(f);
+    const inp = f.querySelector("input"); inp.focus(); inp.select();
+    f.querySelector("button[type=button]").onclick = closeNoteEditor;
+    inp.onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); closeNoteEditor(); } };
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const text = inp.value.trim(); if (!text) { closeNoteEditor(); return; }
+      if (existing) {
+        try {
+          const m = await jfetch(`/api/replay/notes/${existing.id}`, "PATCH", { data: Object.assign({}, existing.data, { text }) });
+          Object.assign(existing, m); syncMarks();
+        } catch (err) { toast("No se pudo guardar: " + err.message); }
+      } else await saveMark("note", { x: w.x, y: w.y, text, c: S.ink, l: S.layer }, S.tick);
+      closeNoteEditor();
+    };
+  }
+  function closeNoteEditor() { $("#rpNoteEd")?.remove(); }
+  // Trazos con el ratón (en coordenadas del radar)
+  function startMark(e) {
+    if (!S.rd) return;
+    pause();
+    const w = toWorld(e);
+    if (S.tool === "note") { openNoteEditor(w); return; }
+    const base = { c: S.ink, l: S.layer };
+    S.drawing = S.tool === "pen" ? { kind: "pen", data: { ...base, pts: [[w.x, w.y]] } }
+      : S.tool === "arrow" ? { kind: "arrow", data: { ...base, a: [w.x, w.y], b: [w.x, w.y] } }
+      : { kind: "circle", data: { ...base, x: w.x, y: w.y, r: 0 } };
+    cv().setPointerCapture(e.pointerId);
+  }
+  function moveMark(e) {
+    const d = S.drawing.data, w = toWorld(e);
+    if (S.drawing.kind === "pen") { const l = d.pts[d.pts.length - 1]; if (Math.hypot(w.x - l[0], w.y - l[1]) * S.cam.z > 2.5) d.pts.push([w.x, w.y]); }
+    else if (S.drawing.kind === "arrow") d.b = [w.x, w.y];
+    else d.r = Math.hypot(w.x - d.x, w.y - d.y);
+    draw();
+  }
+  function endMark() {
+    const m = S.drawing; S.drawing = null; if (!m) return;
+    const d = m.data, z = S.cam.z;
+    const big = m.kind === "pen" ? d.pts.length > 2 : m.kind === "arrow" ? Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]) * z > 10 : d.r * z > 5;
+    if (!big) { draw(); return; }
+    if (m.kind === "pen") d.pts = d.pts.map(p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]);
+    saveMark(m.kind, d, S.tick);
+  }
+
   // ---------------------------------------------------------- cámara
   function clampCam(cam = S.cam) {
     const half = 512 / cam.z;
@@ -519,7 +712,7 @@
     const el = $("#rpRounds"); if (!S.meta) return;
     el.innerHTML = S.meta.rounds.map(r => {
       const won = r.my_side && r.winner === r.my_side;
-      return `<button class="hr ${won ? "W" : "L"}${r.n === S.n ? " on" : ""}${r.n === 13 ? " half" : ""}" data-n="${r.n}" title="Ronda ${r.n} · ${won ? "ganada" : "perdida"} · ${REASON[r.reason] || r.reason || ""} · ${r.my_kills} kills tuyas · eras ${r.my_side || "?"}">${r.n}${r.my_kills ? `<sup>${r.my_kills}</sup>` : ""}</button>`;
+      return `<button class="hr ${won ? "W" : "L"}${r.n === S.n ? " on" : ""}${r.n === 13 ? " half" : ""}${S.noteRounds.has(r.n) ? " noted" : ""}" data-n="${r.n}" title="Ronda ${r.n} · ${won ? "ganada" : "perdida"} · ${REASON[r.reason] || r.reason || ""} · ${r.my_kills} kills tuyas · eras ${r.my_side || "?"}${S.noteRounds.has(r.n) ? " · con dibujos o notas" : ""}">${r.n}${r.my_kills ? `<sup>${r.my_kills}</sup>` : ""}</button>`;
     }).join("");
     el.onclick = e => { const b = e.target.closest("button[data-n]"); if (b) openRound(+b.dataset.n); };
     const on = el.querySelector(".on");
@@ -554,14 +747,16 @@
     const c = cv();
     c.addEventListener("wheel", e => { e.preventDefault(); zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, toWorld(e)); }, { passive: false });
     let drag = null;
-    c.addEventListener("pointerdown", e => { c.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, cx: S.cam.x, cy: S.cam.y, moved: false }; });
+    c.addEventListener("pointerdown", e => { if (S.tool !== "move") { if (e.button === 0) startMark(e); return; } c.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, cx: S.cam.x, cy: S.cam.y, moved: false }; });
     c.addEventListener("pointermove", e => {
+      if (S.drawing) { moveMark(e); return; }
       if (!drag) return;
       const r = c.getBoundingClientRect(), dx = (e.clientX - drag.x) * 1024 / r.width / S.cam.z, dy = (e.clientY - drag.y) * 1024 / r.height / S.cam.z;
       if (Math.abs(dx) + Math.abs(dy) > 2) { drag.moved = true; S.follow = null; }
       if (drag.moved) { S.cam.x = drag.cx - dx; S.cam.y = drag.cy - dy; clampCam(); draw(); }
     });
     c.addEventListener("pointerup", e => {
+      if (S.drawing) { endMark(); return; }
       if (drag && !drag.moved && S.rd) {
         const w = toWorld(e); let best = null, bd = 1e9;
         for (const p of S.rd.players) {
@@ -572,7 +767,9 @@
       }
       drag = null;
     });
-    c.addEventListener("dblclick", () => { S.cam = { x: 512, y: 512, z: 1 }; S.follow = null; draw(); });
+    c.addEventListener("pointercancel", () => { S.drawing = null; drag = null; draw(); });
+    renderDrawBar();
+    c.addEventListener("dblclick", () => { if (S.tool !== "move") return; S.cam = { x: 512, y: 512, z: 1 }; S.follow = null; draw(); });
 
     // Teclado
     addEventListener("keydown", e => {
@@ -583,8 +780,16 @@
       else if (k === "ArrowRight") { e.preventDefault(); seekTo(S.tick + (e.shiftKey ? 1 : 5) * TR); }
       else if (k === "ArrowUp") { e.preventDefault(); setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(S.speed) + 1)]); }
       else if (k === "ArrowDown") { e.preventDefault(); setSpeed(SPEEDS[Math.max(0, SPEEDS.indexOf(S.speed) - 1)]); }
+      else if ((e.ctrlKey || e.metaKey) && (k === "z" || k === "Z")) { e.preventDefault(); undoMark(); }
+      else if (e.ctrlKey || e.metaKey || e.altKey) return;
+      else if (k === "m" || k === "M") setTool("move");
+      else if (k === "d" || k === "D") setTool("pen");
+      else if (k === "f" || k === "F") setTool("arrow");
+      else if (k === "c" || k === "C") setTool("circle");
+      else if (k === "t" || k === "T") setTool("note");
       else if (k === "n" || k === "N") openRound(S.n + 1);
       else if (k === "p" || k === "P") openRound(S.n - 1);
+      else if (k === "Escape" && S.tool !== "move") setTool("move");
       else if (k === "Escape") { S.follow = null; S.cam = { x: 512, y: 512, z: 1 }; draw(); }
     });
   }

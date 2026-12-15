@@ -595,6 +595,49 @@ def analysis_advantage():
     return jsonify(nivel.advantage(where, args))
 
 
+@app.get("/api/replay/<int:mid>/notes")
+def replay_notes_get(mid):
+    """Dibujos y notas de la Replay 2D de una partida (todas las rondas)."""
+    from cs2stats import notas
+    return jsonify(notas.for_match(mid))
+
+
+@app.post("/api/replay/<int:mid>/notes")
+def replay_notes_add(mid):
+    from cs2stats import notas
+    b = request.get_json(silent=True) or {}
+    try:
+        return jsonify(notas.add(mid, b.get("round"), b.get("kind"), b.get("tick"), b.get("data")))
+    except (ValueError, KeyError, TypeError, IndexError) as e:
+        return jsonify({"error": str(e) or "datos no válidos"}), 400
+
+
+@app.patch("/api/replay/notes/<int:nid>")
+def replay_notes_edit(nid):
+    from cs2stats import notas
+    b = request.get_json(silent=True) or {}
+    try:
+        r = notas.edit(nid, b.get("data"), b.get("tick"))
+    except (ValueError, KeyError, TypeError, IndexError) as e:
+        return jsonify({"error": str(e) or "datos no válidos"}), 400
+    return (jsonify(r), 200) if r else (jsonify({"error": "no existe"}), 404)
+
+
+@app.delete("/api/replay/notes/<int:nid>")
+def replay_notes_del(nid):
+    from cs2stats import notas
+    notas.delete(nid)
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/replay/<int:mid>/notes")
+def replay_notes_clear(mid):
+    """Borra las marcas de una ronda (?round=N; &drawings=1 deja las notas de texto)."""
+    from cs2stats import notas
+    notas.clear(mid, request.args.get("round", type=int) or 0, request.args.get("drawings") == "1")
+    return jsonify({"ok": True})
+
+
 @app.get("/api/wrapped")
 def wrapped_get():
     """Resumen del año (Extras → Tu año en CS2)."""

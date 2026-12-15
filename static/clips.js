@@ -5,7 +5,7 @@
 // marcador, contador de bajas, cámara lenta en cada baja y tarjetas de título. Todo en tu PC.
 // =====================================================================
 const CLIP_KEY = "cs2fp.clipOpts";
-const clipOpts = Object.assign({ fmt: "16:9", q: "2160", cam: "follow", slow: true, title: true, names: true, n: 5,
+const clipOpts = Object.assign({ fmt: "16:9", q: "2160", cam: "follow", slow: true, title: true, names: true, marks: true, n: 5,
   enc: "auto", rc: "qp", qp: 16, mbps: 0, gop: "1", chroma: "444", order: "best" },
   (() => { try { return JSON.parse(localStorage.getItem(CLIP_KEY) || "{}"); } catch { return {}; } })());
 const saveClipOpts = () => { try { localStorage.setItem(CLIP_KEY, JSON.stringify(clipOpts)); } catch { } };
@@ -55,7 +55,7 @@ async function clipSource(mid, onWait) {
   if (!m.ready) throw new Error(m.error || "La repetición de esta partida no está lista");
   const imgs = {};
   await Promise.all(m.layers.map(async l => { imgs[l] = await loadImg(`/api/radar/${m.map}${l ? "?layer=" + l : ""}`); }));
-  const src = { meta: m, imgs, rounds: new Map() };
+  const src = { meta: m, imgs, rounds: new Map(), notes: api(`/api/replay/${mid}/notes`).catch(() => []) };   // dibujos y notas de la Replay
   src.round = n => {
     if (!src.rounds.has(n)) src.rounds.set(n, api(`/api/replay/${mid}/round/${n}`).then(rd => Replay.engine.prep(rd, m)));
     return src.rounds.get(n);
@@ -68,7 +68,8 @@ async function clipSource(mid, onWait) {
 async function clipSegment(h, onWait) {
   const E = Replay.engine, TR = E.TR, src = await clipSource(h.match_id, onWait);
   const hit = src.meta.rounds.find(r => r.start != null && r.start <= h.tick && h.tick <= r.end);
-  const rd = await src.round(hit ? hit.n : h.round);
+  const rn = hit ? hit.n : h.round, rd = await src.round(rn);
+  const marks = (await src.notes).filter(x => x.round === rn);
   // el jugador de la jugada: tú, o el que se eligió en el Buscador de jugadas (compañero o rival)
   const me = (h.sid && rd.players.find(p => p.id === h.sid)) || rd.players.find(p => p.me);
   const mine = rd.kills.filter(k => me && k.a === me.id && !k.tk);
@@ -82,7 +83,7 @@ async function clipSegment(h, onWait) {
   const t1full = Math.min(rd.end, t1);   // sin el tope de 60 s (los clips 3D con cortes llegan hasta el final)
   t1 = Math.min(rd.end, t1, t0 + 60 * TR);
   const W = await Promise.all([...new Set(rd.kills.map(k => k.w))].map(async w => [w, await weaponImg(w)]));
-  return { h, src, rd, me, mine, t0, t1, t1full, icons: Object.fromEntries(W) };
+  return { h, src, rd, me, mine, t0, t1, t1full, marks, icons: Object.fromEntries(W) };
 }
 
 // Clips 3D «con cortes»: solo lo importante de la jugada. Cada baja tuya, con 3 s antes y 2 s después (tu muerte
@@ -319,7 +320,7 @@ async function renderClips(moments, { canvas, onProgress, onStatus, isCancelled 
     const follow = clipOpts.cam === "follow" && seg.me ? seg.me.id : null;
     const V = { rd: seg.rd, tick: seg.t0, meta: seg.src.meta, imgs: seg.src.imgs, layer: meS && meS.lower ? "lower" : "", autoLayer: true,
       follow, cam: follow && meS ? { x: meS.x, y: meS.y, z: 2.2 } : { x: 512, y: 512, z: 1 },
-      opts: { names: clipOpts.names, cones: true, tracers: true, nades: true, deaths: true } };
+      marks: seg.marks, opts: { names: clipOpts.names, cones: true, tracers: true, nades: true, deaths: true, marks: clipOpts.marks } };
     return { V, mc, mg, slow: false };
   };
 
@@ -733,6 +734,7 @@ function renderClipsUI() {
         <label class="switch"><input type="checkbox" id="coSlow"${clipOpts.slow ? " checked" : ""}> Cámara lenta en cada baja</label>
         <label class="switch"><input type="checkbox" id="coTitle"${clipOpts.title ? " checked" : ""}> Tarjeta de título antes de cada jugada</label>
         <label class="switch"><input type="checkbox" id="coNames"${clipOpts.names ? " checked" : ""}> Nombres de los jugadores</label>
+        <label class="switch" title="Lo que dibujaste o anotaste en esa ronda de la Replay"><input type="checkbox" id="coMarks"${clipOpts.marks ? " checked" : ""}> Tus dibujos y notas de la Replay</label>
       </div>
     </div>
     <div class="clip-opts clip-enc">
@@ -793,7 +795,7 @@ function renderClipsUI() {
     saveClipOpts(); syncEncUI(true);
   };
   syncEncUI();
-  [["coSlow", "slow"], ["coTitle", "title"], ["coNames", "names"]].forEach(([id, key]) => $("#" + id).onchange = e => { clipOpts[key] = e.target.checked; saveClipOpts(); });
+  [["coSlow", "slow"], ["coTitle", "title"], ["coNames", "names"], ["coMarks", "marks"]].forEach(([id, key]) => $("#" + id).onchange = e => { clipOpts[key] = e.target.checked; saveClipOpts(); });
   box.querySelectorAll(".clip-it input").forEach(cb => cb.onchange = () => {
     const k = cb.closest(".clip-it").dataset.k; cb.checked ? clipSel.add(k) : clipSel.delete(k); renderClipsUI();
   });
