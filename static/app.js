@@ -1,7 +1,9 @@
 "use strict";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const fmt = (v, d = 0) => v == null || Number.isNaN(v) ? "—" : Number(v).toFixed(d);
+// Cifras con el separador elegido en Apariencia → Números (1.234,5 o 1,234.5)
+const THS = () => window.NUMLOC === "en-US" ? "," : ".", DSEP = () => window.NUMLOC === "en-US" ? "." : ",";
+const fmt = (v, d = 0) => v == null || Number.isNaN(v) ? "—" : Number(v).toLocaleString(window.NUMLOC || "es-ES", { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: Math.abs(v) >= 10000 ? "always" : false });
 const MAPS = m => (m || "?").replace(/^(de|cs|ar)_/, "").replace(/^./, c => c.toUpperCase());
 const MODES = { premier: "Premier", competitive: "Competitivo", wingman: "Wingman", casual: "Casual", deathmatch: "Deathmatch", unknown: "Otro", gungameprogressive: "Carrera de armas", faceit: "FACEIT", unranked: "Sin rango" };
 const SKILL = ["", "Plata I", "Plata II", "Plata III", "Plata IV", "Plata Élite", "Plata Élite Maestro", "Nova de Oro I", "Nova de Oro II", "Nova de Oro III", "Nova de Oro Maestro", "Guardián Maestro I", "Guardián Maestro II", "Guardián Maestro Élite", "Guardián Maestro Distinguido", "Águila Legendaria", "Águila Legendaria Maestra", "Maestro Supremo de Primera Clase", "Élite Global"];
@@ -114,7 +116,7 @@ async function renderExportPage() {
   let d;
   try { d = await api("/api/exportar?" + qs()); } catch { el.innerHTML = `<div class="item err">No se pudo preparar la exportación.</div>`; return; }
   if (!EXP.sets) EXP.sets = [...d.sets];
-  const c = EXP.filtered ? d.filtered : d.all, n = v => v == null ? "" : ` <small class="muted">${v.toLocaleString("es-ES")} filas</small>`;
+  const c = EXP.filtered ? d.filtered : d.all, n = v => v == null ? "" : ` <small class="muted">${v.toLocaleString(window.NUMLOC || "es-ES")} filas</small>`;
   const anyFilter = $("#fMode")?.value || $("#fMap")?.value || $("#fLast")?.value;
   el.innerHTML = `
     <div class="item"><b>Qué exportar</b>
@@ -198,8 +200,8 @@ function renderPremier(p) {
   el.style.setProperty("--tier", tier.color);
   el.title = `Premier ${tier.range} · ${tier.name}${diff != null ? ` · última partida ${diff >= 0 ? "+" : ""}${diff}` : ""}`;
   el.innerHTML = `<span class="prem-label">Premier</span>` +
-    `<span class="prem-badge"><i class="prem-stripes"></i><b>${String(Math.round(p.premier_new)).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}</b></span>` +
-    (diff != null ? `<small class="prem-diff ${diff >= 0 ? "up" : "down"}">${diff >= 0 ? "▲ +" : "▼ "}${Math.abs(diff).toLocaleString("es-ES")}</small>` : "");
+    `<span class="prem-badge"><i class="prem-stripes"></i><b>${String(Math.round(p.premier_new)).replace(/\B(?=(\d{3})+(?!\d))/g, THS())}</b></span>` +
+    (diff != null ? `<small class="prem-diff ${diff >= 0 ? "up" : "down"}">${diff >= 0 ? "▲ +" : "▼ "}${Math.abs(diff).toLocaleString(window.NUMLOC || "es-ES")}</small>` : "");
 }
 // Franjas de Premier con los colores del juego (cada 5.000 puntos)
 const PREMIER_TIERS = [
@@ -215,15 +217,15 @@ function premierTier(v) {
   let i = 0;
   PREMIER_TIERS.forEach((t, j) => { if (v >= t.min) i = j; });
   const t = PREMIER_TIERS[i], next = PREMIER_TIERS[i + 1];
-  const fmtN = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const fmtN = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, THS());
   return { n: i, color: t.color, name: t.name, range: next ? `${fmtN(t.min)}–${fmtN(next.min - 1)}` : `${fmtN(t.min)}+` };
 }
 function renderKpis(k) {
   const tiles = [
     ["Partidas", k.matches, `${k.wins}${RL.W} · ${k.losses}${RL.L}${k.ties ? ` · ${k.ties}${RL.T}` : ""}`],
     ["% Victorias", k.winrate != null ? fmt(k.winrate, 1) + "%" : "—", ""],
-    ["Rating", fmt(k.rating, 2), "3.0 (como HLTV): de la demo o estimado con el marcador"],
-    ["K/D", fmt(k.kd, 2), `${k.kills ?? 0} / ${k.deaths ?? 0}`],
+    ["Rating", fmt(k.rating, 2), "3.0, como HLTV"],
+    ["K/D", fmt(k.kd, 2), `${thou(k.kills ?? 0)} / ${thou(k.deaths ?? 0)}`],
     ["ADR", fmt(k.adr, 1), "daño medio por ronda"],
     ["HS %", k.hs != null ? fmt(k.hs, 1) + "%" : "—", ""],
     ["KAST", k.kast != null ? fmt(k.kast, 1) + "%" : "—", `solo tus ${k.detail_n} partidas con demo`],
@@ -236,7 +238,7 @@ function renderKpis(k) {
 }
 
 // Dinero del juego: $ con punto en los miles desde 1.000
-const cash = v => (v < 0 ? "-" : "") + "$" + String(Math.abs(Math.round(v || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+const cash = v => (v < 0 ? "-" : "") + "$" + String(Math.abs(Math.round(v || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, THS());
 // Acumulado de todas tus partidas en vivo (no depende de los filtros); se actualiza durante la partida
 async function loadMoney() {
   try { renderMoney(await api("/api/money")); } catch { }
@@ -263,7 +265,7 @@ const METRICS = {
 let chartView = null, chartKey = "";
 // En Premier, miles con punto: 1.000, 17.946
 const cfmt = (v, d) => metric === "premier_new" && v != null && !Number.isNaN(v)
-  ? (v < 0 ? "-" : "") + String(Math.round(Math.abs(v))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")
+  ? (v < 0 ? "-" : "") + String(Math.round(Math.abs(v))).replace(/\B(?=(\d{3})+(?!\d))/g, THS())
   : fmt(v, d);
 const MIN_SPAN = 4;  // como mucho, 5 partidas en pantalla
 function setChartView(a, b, n) {
@@ -1070,113 +1072,9 @@ function setupSettingsNav(prevScroll) {
   });
 }
 
-// ---------- Configuración → Apariencia (color con selector X/Y y tamaño de letra) ----------
-const LOOK_FS = [11, 12, 13, 14, 15, 16, 18, 20];
-const LOOK_PRESETS = [["Morado neón", 272, 100], ["Azul eléctrico", 215, 100], ["Cian", 188, 100], ["Verde ácido", 120, 85], ["Dorado", 45, 100], ["Naranja", 24, 100], ["Rojo", 355, 95], ["Rosa", 320, 100], ["Grafito", 230, 12]];
-const lookHex = (h, s) => "#" + cs2Look.hsl(h, s, 68).split(" ").map(n => (+n).toString(16).padStart(2, "0")).join("").toUpperCase();
-function lookPageHTML() {
-  const o = cs2Look.get(), fi = Math.max(0, LOOK_FS.indexOf(o.fs));
-  return `
-    <div class="item"><b>Color de la app</b>
-      <div class="look-row">
-        <div class="look-pad" id="lookPad" tabindex="0" role="slider" aria-label="Color de la app: tono (izquierda-derecha) e intensidad (arriba-abajo)">
-          <div class="look-thumb" id="lookThumb"></div>
-        </div>
-        <div class="look-side">
-          <div class="look-prev">
-            <div class="look-prev-top"><span class="neon">CS2 STATS</span><span class="look-hex" id="lookHex"></span></div>
-            <div class="look-prev-bar"><i></i></div>
-            <div class="look-prev-row"><span class="btn primary">Botón</span><label class="switch" style="margin:0"><input type="checkbox" checked tabindex="-1"></label><span class="chip imp">Etiqueta</span></div>
-          </div>
-          <div class="look-presets">${LOOK_PRESETS.map(([n, h, s]) => `<button class="look-sw" data-h="${h}" data-s="${s}" title="${n}" aria-label="${n}" style="--c:rgb(${cs2Look.hsl(h, s, 68)})"></button>`).join("")}</div>
-        </div>
-      </div>
-      <p class="aim-note">Arrastra el punto: de izquierda a derecha cambias el tono y de arriba abajo la intensidad (abajo del todo, gris). También funcionan las flechas del teclado. Se guarda al soltar.</p>
-    </div>
-    <div class="item"><b>Tamaño de la letra</b>
-      <div class="look-fs">
-        <input type="range" id="lookFs" min="0" max="${LOOK_FS.length - 1}" step="1" value="${fi}" aria-label="Tamaño de la letra">
-        <div class="look-ticks">${LOOK_FS.map((v, i) => `<span class="${i === fi ? "on" : ""}${v === 14 ? " def" : ""}">${v}px</span>`).join("")}</div>
-      </div>
-      <div class="look-sample">Así se lee el texto: 24 bajas · 1.250 € ganados · rating <span class="up" style="font-weight:700">1,32</span></div>
-    </div>
-    <div class="item"><b>Tema</b>
-      <div class="seg look-theme" id="lookTheme">${[["auto", "Como Windows"], ["dark", "Oscuro"], ["light", "Claro"]].map(([k, l]) => `<button data-t="${k}"${o.theme === k ? ' class="on"' : ""}>${l}</button>`).join("")}</div>
-      <p class="aim-note">«Como Windows» cambia solo cuando cambias el modo claro u oscuro del sistema.</p>
-    </div>
-    <div class="item"><b>Brillo neón</b>
-      <div class="look-glow"><input type="range" id="lookGlow" min="0" max="200" step="10" value="${o.glow}" aria-label="Brillo neón"><output id="lookGlowV">${o.glow} %</output></div>
-      <p class="aim-note">0 % quita los resplandores (más sobrio y algo más ligero); 100 % es el de siempre; 200 %, neón a tope.</p>
-    </div>
-    <div class="item"><b>Comodidad</b>
-      <label class="switch"><input type="checkbox" id="lookCompact"${o.compact ? " checked" : ""}> Modo compacto: menos espacio entre elementos para ver más de un vistazo</label>
-      <label class="switch"><input type="checkbox" id="lookMotion"${o.motion ? " checked" : ""}> Reducir animaciones: los cambios de pestaña, desplegables y ventanas aparecen al instante</label>
-    </div>
-    <div class="item"><b>Orden de las secciones</b>
-      <p class="aim-note">Arrastra la cabecera de cualquier sección para moverla dentro de su pestaña (o enfócala y pulsa Alt+↑ / Alt+↓). El orden se guarda solo.</p>
-      <button class="btn ghost sm" id="panelsReset"${Panels.custom() ? "" : " disabled"}>Volver al orden original</button>
-    </div>
-    <div class="item look-reset"><b>Volver a lo de siempre</b>
-      <button class="btn ghost" id="lookReset">Restablecer apariencia</button>
-      <span class="aim-note" style="margin:0">Morado neón, letra de 14px, tema como Windows, brillo 100 % y animaciones normales.</span>
-    </div>`;
-}
-function setupLookPage() {
-  const pad = $("#lookPad"); if (!pad) return;
-  const thumb = $("#lookThumb"), fs = $("#lookFs");
-  let cur = cs2Look.get(), raf = 0;
-  const show = () => {
-    thumb.style.left = (cur.h / 360 * 100) + "%"; thumb.style.top = (100 - cur.s) + "%";
-    thumb.style.background = `rgb(${cs2Look.hsl(cur.h, cur.s, 68)})`;
-    $("#lookHex").textContent = lookHex(cur.h, cur.s);
-    pad.setAttribute("aria-valuetext", `tono ${cur.h}°, intensidad ${cur.s}%`);
-    document.querySelectorAll(".look-sw").forEach(b => b.classList.toggle("on", +b.dataset.h === cur.h && +b.dataset.s === cur.s));
-  };
-  const live = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => cs2Look.apply(cur)); show(); };
-  const commit = () => { cs2Look.save(cur); show(); };
-  const fromEvent = e => {
-    const r = pad.getBoundingClientRect();
-    cur.h = Math.round(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * 360) % 361;
-    cur.s = Math.round(100 - Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) * 100);
-    live();
-  };
-  pad.onpointerdown = e => { pad.setPointerCapture(e.pointerId); pad.classList.add("drag"); fromEvent(e); };
-  pad.onpointermove = e => { if (pad.hasPointerCapture(e.pointerId)) fromEvent(e); };
-  pad.onpointerup = pad.onpointercancel = e => { if (!pad.classList.contains("drag")) return; pad.classList.remove("drag"); commit(); };
-  pad.onkeydown = e => {
-    const st = e.shiftKey ? 10 : 2, k = e.key;
-    if (k === "ArrowLeft") cur.h = (cur.h - st + 360) % 360; else if (k === "ArrowRight") cur.h = (cur.h + st) % 360;
-    else if (k === "ArrowUp") cur.s = Math.min(100, cur.s + st); else if (k === "ArrowDown") cur.s = Math.max(0, cur.s - st);
-    else return;
-    e.preventDefault(); commit();
-  };
-  document.querySelectorAll(".look-sw").forEach(b => b.onclick = () => { cur.h = +b.dataset.h; cur.s = +b.dataset.s; commit(); });
-  fs.oninput = () => {
-    cur.fs = LOOK_FS[+fs.value]; commit();
-    document.querySelectorAll(".look-ticks span").forEach((t, i) => t.classList.toggle("on", i === +fs.value));
-  };
-  $("#lookTheme").onclick = e => {
-    const b = e.target.closest("button"); if (!b) return;
-    cur.theme = b.dataset.t; commit();
-    $("#lookTheme").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
-  };
-  const glow = $("#lookGlow");
-  glow.oninput = () => { cur.glow = +glow.value; $("#lookGlowV").textContent = glow.value + " %"; live(); };
-  glow.onchange = commit;
-  $("#lookCompact").onchange = e => { cur.compact = e.target.checked; commit(); syncAllPills(false); };
-  $("#lookMotion").onchange = e => { cur.motion = e.target.checked; commit(); };
-  $("#panelsReset").onclick = e => { Panels.reset(); e.currentTarget.disabled = true; toast("Las secciones vuelven a su orden original"); };
-  $("#lookReset").onclick = () => {
-    cur = { ...cs2Look.DEF }; commit(); fs.value = LOOK_FS.indexOf(cur.fs);
-    document.querySelectorAll(".look-ticks span").forEach((t, i) => t.classList.toggle("on", i === +fs.value));
-    glow.value = cur.glow; $("#lookGlowV").textContent = cur.glow + " %";
-    $("#lookCompact").checked = false; $("#lookMotion").checked = false;
-    $("#lookTheme").querySelectorAll("button").forEach(x => x.classList.toggle("on", x.dataset.t === "auto"));
-    syncAllPills(false);
-    toast("Apariencia restablecida");
-  };
-  show();
-}
+// ---------- Configuración → Apariencia: la página y el modo streamer están en apariencia.js ----------
+function lookPageHTML() { return Look.pageHTML(); }
+function setupLookPage() { Look.setup(); }
 
 // Configuración → Ver en el móvil: abre la app en la WiFi de casa con un enlace secreto (cs2stats/remote.py)
 async function loadMobilePage(r) {
@@ -1257,7 +1155,7 @@ async function openSettings() {
       </div>${E}
       ${P("actualizaciones")}${updPageHTML(upd)}${E}
       ${P("acerca")}${aboutPageHTML(upd)}${E}
-      ${P("movil")}<div id="mobPage"><div class="empty">Cargando…</div></div>${E}
+      ${P("movil")}<div id="mobPage"><div class="empty loading">Cargando…</div></div>${E}
       ${P("descanso")}
       <div class="item"><b>Aviso de descanso (tilt)</b>
         <label class="switch"><input type="checkbox" id="tiltOn" ${tilt.enabled ? "checked" : ""}> Avisarme con una notificación de Windows cuando lleve una mala racha</label>
@@ -1340,7 +1238,7 @@ async function openSettings() {
       </div>${E}
       ${P("niveles")}
       <div class="item" id="xpReset"><b>Progreso de los niveles</b>
-        <div class="mr-now">${lv ? `Ahora: ${lv.prestige ? `prestigio ${lv.prestige} · ` : ""}nivel ${lv.level} · ${lv.total.toLocaleString("es-ES")} XP en ${lv.matches} ${lv.matches === 1 ? "partida" : "partidas"}` : "No se pudo leer tu nivel"}
+        <div class="mr-now">${lv ? `Ahora: ${lv.prestige ? `prestigio ${lv.prestige} · ` : ""}nivel ${lv.level} · ${lv.total.toLocaleString(window.NUMLOC || "es-ES")} XP en ${lv.matches} ${lv.matches === 1 ? "partida" : "partidas"}` : "No se pudo leer tu nivel"}
           ${lv && lv.reset_at ? `<span class="mr-since">· contando desde el ${date(lv.reset_at)}</span>` : ""}</div>
         <div class="mr-step" data-step="0">${lv && lv.total ? `<button class="btn danger" id="xrStart">Reiniciar los niveles</button>` : ""}
           ${lv && lv.can_undo ? `<button class="btn ghost" id="xrUndo">Deshacer el último reinicio</button>` : ""}</div>
@@ -1348,7 +1246,7 @@ async function openSettings() {
       </div>${E}
       ${P("logros")}
       <div class="item" id="lgReset"><b>Logros conseguidos</b>
-        <div class="mr-now">${lg ? `Ahora: ${lg.got} de ${lg.total} logros · ${lg.points.toLocaleString("es-ES")} puntos en ${lg.matches} ${lg.matches === 1 ? "partida" : "partidas"}` : "No se pudieron leer tus logros"}
+        <div class="mr-now">${lg ? `Ahora: ${lg.got} de ${lg.total} logros · ${lg.points.toLocaleString(window.NUMLOC || "es-ES")} puntos en ${lg.matches} ${lg.matches === 1 ? "partida" : "partidas"}` : "No se pudieron leer tus logros"}
           ${lg && lg.reset_at ? `<span class="mr-since">· contando desde el ${date(lg.reset_at)}</span>` : ""}</div>
         <div class="mr-step" data-step="0">${lg && lg.got ? `<button class="btn danger" id="lgStart">Reiniciar los logros</button>` : ""}
           ${lg && lg.can_undo ? `<button class="btn ghost" id="lgUndo">Deshacer el último reinicio</button>` : ""}</div>
@@ -1393,11 +1291,11 @@ async function openSettings() {
             <div class="acc-card-h"><span class="acc-radio" aria-hidden="true"></span><span class="acc-name" translate="no">${esc(n)}</span>${on ? `<span class="tag">la que ves ahora</span>` : ""}</div>
             <code>${id}</code>
             <div class="acc-stats">
-              <span><b>${(i.matches || 0).toLocaleString("es-ES")}</b> partidas</span>
+              <span><b>${(i.matches || 0).toLocaleString(window.NUMLOC || "es-ES")}</b> partidas</span>
               <span><b>${i.winrate != null ? fmt(i.winrate, 1) + "%" : "—"}</b> victorias</span>
               <span><b>${i.kd != null ? fmt(i.kd, 2) : "—"}</b> K/D</span>
               <span><b>${i.rating != null ? fmt(i.rating, 2) : "—"}</b> rating</span>
-              ${i.premier ? `<span><b>${Number(i.premier).toLocaleString("es-ES")}</b> Premier</span>` : ""}
+              ${i.premier ? `<span><b>${Number(i.premier).toLocaleString(window.NUMLOC || "es-ES")}</b> Premier</span>` : ""}
             </div>
             <small class="muted">${i.last ? "Última partida: " + date(i.last) : "Sin partidas todavía"}${i.csstats ? " · con perfil de csstats" : ""}</small>
             ${Object.keys(s.accounts).length > 1 ? `<div class="acc-card-f"><button class="btn ghost sm" data-acc-ex="${id}" data-acc-n="${esc(n)}">Quitar de la app</button></div>` : ""}
@@ -1411,10 +1309,10 @@ async function openSettings() {
       ${Object.keys(s.excluded || {}).length ? `<div class="item"><b>Quitadas de la app (sus partidas nuevas no se cuentan)</b>${Object.entries(s.excluded).map(([id, n]) => `<div class="acc-row muted"><span translate="no">${esc(n)}</span> <code>${id}</code> <button class="btn ghost sm" data-acc-in="${id}">Volver a añadir</button></div>`).join("")}
         <p class="aim-note">Si alguna no es tuya, quítala: se ignoran sus partidas nuevas en vivo y en las demos. Las que ya estaban importadas no se borran.</p></div>` : ""}
       ${E}
-      ${P("guardado")}<div id="savesPage"><div class="item muted">Cargando…</div></div>${E}
-      ${P("exportar")}<div id="exportPage"><div class="item muted">Cargando…</div></div>${E}
-      ${P("clips")}<div id="clipsOptsPage"><div class="item muted">Cargando…</div></div>${E}
-      ${P("discord")}<div id="discordPage"><div class="item muted">Cargando…</div></div>${E}
+      ${P("guardado")}<div id="savesPage"><div class="item muted loading">Cargando…</div></div>${E}
+      ${P("exportar")}<div id="exportPage"><div class="item muted loading">Cargando…</div></div>${E}
+      ${P("clips")}<div id="clipsOptsPage"><div class="item muted loading">Cargando…</div></div>${E}
+      ${P("discord")}<div id="discordPage"><div class="item muted loading">Cargando…</div></div>${E}
       ${P("carpetas")}
       <div class="item"><b>Carpetas donde busco demos (cada 10 minutos)</b>${s.demo_folders.map(f => `<code>${esc(f)}</code> <small class="muted">${f === s.upload_dir ? "carpeta de la app (demos importadas y descargadas)" : "de tu CS2, detectada automáticamente"}</small>`).join("<br>")}
         <p class="aim-note">Se buscan solas en cada PC a partir de la carpeta de CS2: no hace falta configurarlas.</p></div>
@@ -1577,9 +1475,9 @@ async function loadCsProfile() {
     ["Partidas", s.Played, `${s.Won}${RL.W} · ${s.Lost}${RL.L} · ${s.Tied}${RL.T}`], ["% Victorias", s["Win Rate"], ""],
     ["Rating csstats", s["HLTV Rating"], ""], ["K/D", s["K/D"], `${s.Kills} / ${s.Deaths}`],
     ["ADR", s.ADR, ""], ["HS %", s["HS%"], `${s.Headshots} headshots`], ["KAST", s.KAST, ""],
-    ["Rondas", s.Rounds, `${Number(s.Damage || 0).toLocaleString("es-ES")} de daño`],
+    ["Rondas", s.Rounds, `${Number(s.Damage || 0).toLocaleString(window.NUMLOC || "es-ES")} de daño`],
   ];
-  if (p.premier) tiles.unshift(["Premier " + (p.premier.season || "").replace("Season", "T."), Number(p.premier.current).toLocaleString("es-ES"), `máx. ${Number(p.premier.best).toLocaleString("es-ES")} · ${p.premier.wins} victorias`]);
+  if (p.premier) tiles.unshift(["Premier " + (p.premier.season || "").replace("Season", "T."), Number(p.premier.current).toLocaleString(window.NUMLOC || "es-ES"), `máx. ${Number(p.premier.best).toLocaleString(window.NUMLOC || "es-ES")} · ${p.premier.wins} victorias`]);
   const clutch = Object.entries(p.clutch || {}).filter(([k]) => k !== "1vX");
   const ws = (p.weapons || []).slice(0, 15);
   el.innerHTML = `
@@ -1597,7 +1495,7 @@ async function loadCsProfile() {
       <div class="table-wrap">
         <h2>Armas</h2>
         <table><thead><tr><th>Arma</th><th class="n">Kills</th><th class="n">HS%</th><th class="n">Precisión</th><th class="n">A la cabeza</th><th class="n">Daño</th></tr></thead><tbody>
-        ${ws.map(w => `<tr><td>${esc(w.Weapon)}</td><td class="n">${esc(w.Kills)}</td><td class="n">${esc(w["HS%"])}</td><td class="n">${esc(w.Accuracy)}</td><td class="n">${esc(w.Head)}</td><td class="n">${Number(w.Damage || 0).toLocaleString("es-ES")}</td></tr>`).join("")}
+        ${ws.map(w => `<tr><td>${esc(w.Weapon)}</td><td class="n">${esc(w.Kills)}</td><td class="n">${esc(w["HS%"])}</td><td class="n">${esc(w.Accuracy)}</td><td class="n">${esc(w.Head)}</td><td class="n">${Number(w.Damage || 0).toLocaleString(window.NUMLOC || "es-ES")}</td></tr>`).join("")}
         </tbody></table>
       </div>
     </div>
@@ -1704,7 +1602,7 @@ async function loadGoals() {
   try { goalsData = await api("/api/goals"); } catch { $("#goals").innerHTML = `<div class="empty">No se pudieron cargar los objetivos.</div>`; return; }
   renderGoals();
 }
-function goalVal(v, m) { return v == null ? "—" : fmt(v, m.dec).replace(".", ",") + (m.pct ? "%" : ""); }
+function goalVal(v, m) { return v == null ? "—" : fmt(v, m.dec) + (m.pct ? "%" : ""); }
 function renderGoals() {
   const d = goalsData, M = d.metrics;
   const first = Object.keys(M)[0];
@@ -1755,9 +1653,9 @@ async function loadAimTrend() {
     const avg = v.reduce((a, b) => a + b, 0) / v.length, half = Math.floor(v.length / 2);
     const a1 = v.slice(0, half).reduce((a, b) => a + b, 0) / half, a2 = v.slice(half).reduce((a, b) => a + b, 0) / (v.length - half);
     const better = higher ? a2 > a1 : a2 < a1, delta = a2 - a1;
-    return `<div class="trend"><div class="l">${l}</div><div class="trend-v">${fmt(v[v.length - 1], u === " ms" ? 0 : 1).replace(".", ",")}${u}
-      <small class="${Math.abs(delta) < 0.05 ? "muted" : better ? "up" : "down"}">${delta >= 0 ? "▲" : "▼"} ${fmt(Math.abs(delta), u === " ms" ? 0 : 1).replace(".", ",")}${u}</small></div>
-      ${sparkline(rows.filter(r => r[k] != null), k, higher)}<div class="s">media ${fmt(avg, u === " ms" ? 0 : 1).replace(".", ",")}${u} · ${sub}</div></div>`;
+    return `<div class="trend"><div class="l">${l}</div><div class="trend-v">${fmt(v[v.length - 1], u === " ms" ? 0 : 1)}${u}
+      <small class="${Math.abs(delta) < 0.05 ? "muted" : better ? "up" : "down"}">${delta >= 0 ? "▲" : "▼"} ${fmt(Math.abs(delta), u === " ms" ? 0 : 1)}${u}</small></div>
+      ${sparkline(rows.filter(r => r[k] != null), k, higher)}<div class="s">media ${fmt(avg, u === " ms" ? 0 : 1)}${u} · ${sub}</div></div>`;
   }).join("")}</div><p class="aim-note">La flecha compara tus partidas más recientes con las primeras: verde si mejoras (en mira y tiempo para matar, menos es mejor).</p>`;
 }
 function sparkline(rows, k, higher) {
@@ -1773,8 +1671,8 @@ function sparkline(rows, k, higher) {
 async function loadUtils() {
   let u;
   try { u = await api("/api/utils"); } catch { $("#utils").innerHTML = `<div class="empty">No se pudo cargar.</div>`; return; }
-  const kb = n => n > 1048576 ? (n / 1048576).toFixed(1).replace(".", ",") + " MB" : Math.round(n / 1024) + " KB";
-  const euro = v => v == null ? "—" : v.toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".") + " €";
+  const kb = n => n > 1048576 ? dec(n / 1048576, 1) + " MB" : Math.round(n / 1024) + " KB";
+  const euro = v => v == null ? "—" : v.toFixed(2).replace(".", DSEP()).replace(/\B(?=(\d{3})+(?!\d))/g, THS()) + " €";
   const post = (url, b) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b || {}) }).then(r => r.json());
   $("#utils").innerHTML = `
     <div class="util-grid">
@@ -1907,7 +1805,7 @@ async function loadEconomy() {
           <div class="kpi"><div class="l">Antieco (completa vs eco)</div><div class="v ${rateCls(e.anti_eco.rate, 85)}">${pctTxt(e.anti_eco.rate)}</div><div class="s">${e.anti_eco.n - e.anti_eco.won} rondas regaladas de ${e.anti_eco.n}</div></div>
           <div class="kpi"><div class="l">Rondas robadas</div><div class="v ${rateCls(e.upset.rate, 30)}">${pctTxt(e.upset.rate)}</div><div class="s">eco/force contra compra completa · ${e.upset.won} de ${e.upset.n}</div></div>
         </div>
-        <p class="aim-note">Tu equipo medio vale $${String(e.avg_equip.T).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} como T y $${String(e.avg_equip.CT).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} como CT.
+        <p class="aim-note">Tu equipo medio vale $${String(e.avg_equip.T).replace(/\B(?=(\d{3})+(?!\d))/g, THS())} como T y $${String(e.avg_equip.CT).replace(/\B(?=(\d{3})+(?!\d))/g, THS())} como CT.
           ${e.desync.n ? `${e.desync.n} ${e.desync.n === 1 ? "vez" : "veces"} no compraste mientras tu equipo hacía compra completa (ganasteis ${e.desync.won}).` : "Siempre compras a la vez que tu equipo."}</p>
       </div>
     </div>`;
@@ -1947,7 +1845,7 @@ async function loadSessions() {
     <div class="sess-advice ${d.advice.level}">${esc(d.advice.text)}</div>
     <div class="kpis sess-kpis">
       <div class="kpi"><div class="l">Sesiones</div><div class="v">${s.sessions}</div><div class="s">${s.matches} partidas · pausa de más de ${d.gap_min} min = sesión nueva</div></div>
-      <div class="kpi"><div class="l">Partidas por sesión</div><div class="v">${fmt(s.avg_len, 1).replace(".", ",")}</div><div class="s">la más larga: ${s.longest}</div></div>
+      <div class="kpi"><div class="l">Partidas por sesión</div><div class="v">${fmt(s.avg_len, 1)}</div><div class="s">la más larga: ${s.longest}</div></div>
       <div class="kpi"><div class="l">Sesiones en positivo</div><div class="v">${pctTxt(s.positive)}</div><div class="s">más victorias que derrotas</div></div>
       <div class="kpi"><div class="l">Racha actual</div><div class="v ${cur?.result === "W" ? "up" : cur?.result === "L" ? "down" : ""}">${curTxt}</div><div class="s">${cur ? "desde el " + fd(cur.from) : ""}</div></div>
     </div>
@@ -1983,14 +1881,14 @@ async function loadSessions() {
     </tbody></table></div>
     <p class="aim-note">Las columnas atenuadas tienen menos de ${min} partidas: tómalas con cautela. Los filtros de arriba (modo, mapa, últimas N) se aplican aquí también, pero el número de partida de la sesión cuenta todas las que jugaste ese día.</p>`;
 }
-const cfmtPremier = v => String(Math.abs(Math.round(v))).replace(/\B(?=(\d{3})+(?!\d))/g, ".").replace(/^/, v < 0 ? "-" : "");
+const cfmtPremier = v => String(Math.abs(Math.round(v))).replace(/\B(?=(\d{3})+(?!\d))/g, THS()).replace(/^/, v < 0 ? "-" : "");
 
 // ---------- Inventario de Steam valorado con CSFloat ----------
 // Euros con punto en los miles desde 1.000 (Intl es-ES no agrupa los números de 4 cifras)
 function eur(v) {
   if (v == null || isNaN(v)) return "—";
   const [i, d] = Math.abs(v).toFixed(2).split(".");
-  return (v < 0 ? "-" : "") + i.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "," + d + " €";
+  return (v < 0 ? "-" : "") + i.replace(/\B(?=(\d{3})+(?!\d))/g, THS()) + DSEP() + d + " €";
 }
 const STEAM_IMG = "https://community.cloudflare.steamstatic.com/economy/image/";
 let invShowAll = false, invPoll = null;
@@ -2010,7 +1908,7 @@ async function loadInventory() {
           <div class="s">${diff != null ? `<span class="${diff >= 0 ? "up" : "down"}">${diff >= 0 ? "▲ +" : "▼ "}${eur(diff)}</span> desde la última vez · ` : ""}actualizado ${date(s.at)}</div></div>
         <div class="kpi"><div class="l">Objetos</div><div class="v">${s.items}</div><div class="s">${s.priced} con precio</div></div>
         <div class="kpi"><div class="l">Objeto más caro</div><div class="v" style="font-size:calc(18px * var(--fs))">${priced[0] ? eur(priced[0].unit_eur) : "—"}</div><div class="s">${priced[0] ? esc(priced[0].name) : ""}</div></div>
-        <div class="kpi"><div class="l">Cambio CSFloat</div><div class="v" style="font-size:calc(18px * var(--fs))">1 $ = ${fmt(s.eur_rate, 4).replace(".", ",")} €</div><div class="s">precio más bajo publicado</div></div>
+        <div class="kpi"><div class="l">Cambio CSFloat</div><div class="v" style="font-size:calc(18px * var(--fs))">1 $ = ${fmt(s.eur_rate, 4)} €</div><div class="s">precio más bajo publicado</div></div>
       </div>
       ${h.length > 1 ? `<div class="inv-hist" id="invHist"></div>` : ""}
       ${head}
@@ -2018,7 +1916,7 @@ async function loadInventory() {
       ${shown.map(i => `<tr><td class="inv-ico">${i.icon ? `<img src="${STEAM_IMG}${esc(i.icon)}/64fx48f" alt="" loading="lazy">` : ""}</td>
         <td><span style="color:${esc(i.color || "inherit")}">${esc(i.name)}</span>${i.tradable ? "" : ' <span class="tag" title="Aún no se puede intercambiar">bloqueado</span>'}<div class="inv-type">${esc(i.type || "")}</div></td>
         <td class="n">${i.qty}</td><td class="n">${eur(i.unit_eur)}</td><td class="n"><b>${eur(i.total_eur)}</b></td>
-        <td class="n">${s.total_eur ? fmt(100 * i.total_eur / s.total_eur, 1).replace(".", ",") + " %" : "—"}</td></tr>`).join("")}
+        <td class="n">${s.total_eur ? fmt(100 * i.total_eur / s.total_eur, 1) + " %" : "—"}</td></tr>`).join("")}
       </tbody></table></div>
       ${priced.length > 25 ? `<button class="linkbtn" id="invAll" style="margin-top:8px">${invShowAll ? "Ver solo los 25 más valiosos" : `Ver los ${priced.length} objetos con precio`}</button>` : ""}
       ${unpriced.length ? `<p class="aim-note">Sin precio en CSFloat (no se venden): ${unpriced.map(i => esc(i.name) + (i.qty > 1 ? " ×" + i.qty : "")).join(", ")}.</p>` : ""}
@@ -2058,7 +1956,8 @@ setInterval(() => {
   }
 }, 3000);
 function updateToggleAll() {
-  $("#btnToggleAll").textContent = folds.some(d => d.open && !d.hidden) ? "Plegar todo" : "Desplegar todo";
+  const b = $("#btnToggleAll"), open = folds.some(d => d.open && !d.hidden), t = I18N.t(open ? "Plegar todas las secciones" : "Desplegar todas las secciones");
+  b.title = t; b.setAttribute("aria-label", t); b.classList.toggle("closed", !open);
 }
 $("#btnToggleAll").onclick = () => {
   const open = !folds.some(d => d.open && !d.hidden);
@@ -2680,8 +2579,8 @@ let capData = null, capRange = "30d", capSource = null, capLog = false;
 const CAP_RANGES = { "24h": 1, "7d": 7, "30d": 30, "90d": 90, "1a": 365, "5a": 1826, Todo: 1e5 };
 const bigEur = v => {
   const a = Math.abs(v), s = v < 0 ? "-" : "";
-  const dot = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  if (a >= 1e9) return `${s}${(a / 1e9).toFixed(2).replace(".", ",")} mil M €`;
+  const dot = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, THS());
+  if (a >= 1e9) return `${s}${dec(a / 1e9, 2)} mil M €`;
   if (a >= 1e6) return `${s}${dot(Math.round(a / 1e6))} M €`;
   return `${s}${dot(Math.round(a))} €`;
 };
@@ -2709,9 +2608,9 @@ function renderMarketCap() {
   if (!d?.points?.length) { el.innerHTML = `<div class="empty">${esc(d?.error || "Sin datos del mercado.")}</div>`; return; }
   const rate = d.eur_rate || 1, cur = d.eur_rate ? "€" : "$";
   const money = v => d.eur_rate ? bigEur(v * rate) : "$" + (v / 1e9).toFixed(2) + "B";
-  const full = v => String(Math.round(v * rate)).replace(/\B(?=(\d{3})+(?!\d))/g, ".") + " " + cur;
+  const full = v => String(Math.round(v * rate)).replace(/\B(?=(\d{3})+(?!\d))/g, THS()) + " " + cur;
   const tile = (lbl, c) => c ? `<div class="cap-tile ${c.pct >= 0 ? "up" : "down"}"><span>${lbl}</span>` +
-    `<b>${c.pct >= 0 ? "▲ +" : "▼ "}${c.pct.toFixed(2).replace(".", ",")}%</b><small>${c.abs >= 0 ? "+" : ""}${money(c.abs)}</small></div>`
+    `<b>${c.pct >= 0 ? "▲ +" : "▼ "}${dec(c.pct, 2)}%</b><small>${c.abs >= 0 ? "+" : ""}${money(c.abs)}</small></div>`
     : `<div class="cap-tile"><span>${lbl}</span><b>—</b></div>`;
   const ch = d.changes || {};
   const fdate = s => new Date(s).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
@@ -2721,7 +2620,7 @@ function renderMarketCap() {
   el.innerHTML = `
     <div class="cap-head">
       <div><div class="ver-label">Valor total del mercado · ${esc(d.source_name)}</div><div class="cap-val">${full(d.last.cap)}</div>
-        <div class="ver-meta">${d.eur_rate ? `$${(d.last.cap / 1e9).toFixed(3).replace(".", ",")} mil M · ` : ""}${d.last.vol ? `volumen 24h ${money(d.last.vol)} · ` : ""}máximo histórico ${money(d.ath.cap)} (${fdate(d.ath.t)})</div></div>
+        <div class="ver-meta">${d.eur_rate ? `$${dec(d.last.cap / 1e9, 3)} mil M · ` : ""}${d.last.vol ? `volumen 24h ${money(d.last.vol)} · ` : ""}máximo histórico ${money(d.ath.cap)} (${fdate(d.ath.t)})</div></div>
       <div class="cap-tiles">${tile("Día", ch.day)}${tile("Semana", ch.week)}${tile("Mes", ch.month)}</div>
     </div>
     <div class="card-head">
@@ -2801,9 +2700,9 @@ function drawCapChart(money) {
     const xh = el.querySelector("#capXh"); xh.setAttribute("x1", cx); xh.setAttribute("x2", cx); xh.setAttribute("visibility", "visible");
     const diff = 100 * (vals[i] - vals[0]) / vals[0];
     tip.hidden = false;
-    tip.innerHTML = `<b>${String(Math.round(vals[i])).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} ${capData.eur_rate ? "€" : "$"}</b><br>` +
+    tip.innerHTML = `<b>${String(Math.round(vals[i])).replace(/\B(?=(\d{3})+(?!\d))/g, THS())} ${capData.eur_rate ? "€" : "$"}</b><br>` +
       `${new Date(p.t).toLocaleString("es-ES", { day: "numeric", month: "short", year: "numeric", ...(short || CAP_RANGES[capRange] <= 7 ? { hour: "2-digit", minute: "2-digit" } : {}) })}<br>` +
-      `<span class="${diff >= 0 ? "pos" : "neg"}">${diff >= 0 ? "+" : ""}${diff.toFixed(2).replace(".", ",")}%</span> desde el inicio del rango${p.vol ? ` · vol. ${money(p.vol)}` : ""}`;
+      `<span class="${diff >= 0 ? "pos" : "neg"}">${diff >= 0 ? "+" : ""}${dec(diff, 2)}%</span> desde el inicio del rango${p.vol ? ` · vol. ${money(p.vol)}` : ""}`;
     tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px";
     tip.style.top = (e.clientY - tip.offsetHeight - 10) + "px";
   });

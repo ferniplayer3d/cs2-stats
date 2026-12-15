@@ -211,7 +211,7 @@ Minijuegos.register((() => {
     spinning = false;
     save(); render();
     el.querySelector(".cc-won").innerHTML = `<div class="cc-drop" style="--rc:${rar(win.r).col}">${tile(win, "big")}
-      <div><b>${E(rar(win.r).name)}</b> · float ${win.f.toFixed(4).replace(".", ",")}<br>Valor: <b>${eur(win.v * sellMult())}</b> <small class="muted">(${E(c.name)}: ${eur(c.price)})</small></div></div>`;
+      <div><b>${E(rar(win.r).name)}</b> · float ${dec(win.f, 4)}<br>Valor: <b>${eur(win.v * sellMult())}</b> <small class="muted">(${E(c.name)}: ${eur(c.price)})</small></div></div>`;
   }
 
   function bindOpen() { const o = el.querySelector(".cc-open"); if (o) o.onclick = () => open(selCase()); }
@@ -257,7 +257,7 @@ Minijuegos.register((() => {
     icon: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="2"/><path d="M3 12h18M10 12v3h4v-3M8 8V5.5A1.5 1.5 0 0 1 9.5 4h5A1.5 1.5 0 0 1 16 5.5V8"/></svg>`,
     async mount(host) {
       el = host; S = load(); const me = ++alive;
-      el.innerHTML = `<section class="card cc"><div class="empty">Cargando las cajas…</div></section>`;
+      el.innerHTML = `<section class="card cc"><div class="empty loading">Cargando las cajas…</div></section>`;
       try { await loadData(); } catch { if (me === alive) el.innerHTML = `<section class="card cc"><div class="empty">No se pudieron cargar las cajas.</div></section>`; return; }
       if (me !== alive) return;   // te fuiste del juego mientras cargaba
       const away = Math.min(OFFLINE_MAX, Math.max(0, (Date.now() - (S.t || Date.now())) / 1000));

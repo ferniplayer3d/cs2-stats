@@ -52,9 +52,9 @@
         <div class="lg-ring" style="--p:${pct.toFixed(1)}"><b>${Math.round(pct)} %</b><small>completado</small></div>
         <div class="lg-sum">
           <div class="lg-big"><b>${s.got}</b> de ${s.total} niveles</div>
-          <div class="lg-pts">${s.points.toLocaleString("es-ES")} / ${s.max_points.toLocaleString("es-ES")} puntos</div>
+          <div class="lg-pts">${s.points.toLocaleString(window.NUMLOC || "es-ES")} / ${s.max_points.toLocaleString(window.NUMLOC || "es-ES")} puntos</div>
           <div class="lg-medals"><span class="bronce">🥉 ${medals[0]}</span><span class="plata">🥈 ${medals[1]}</span><span class="oro">🥇 ${medals[2]}</span><span>🏅 ${singles} únicos</span></div>
-          <p class="aim-note">Con tus ${s.matches.toLocaleString("es-ES")} partidas (${s.demo_matches} con demo). Los clutches y las jugadas especiales solo salen de las partidas con demo: cuantas más demos tengas, más podrás desbloquear.</p>
+          <p class="aim-note">Con tus ${s.matches.toLocaleString(window.NUMLOC || "es-ES")} partidas (${s.demo_matches} con demo). Los clutches y las jugadas especiales solo salen de las partidas con demo: cuantas más demos tengas, más podrás desbloquear.</p>
         </div>
         <label class="switch lg-notify"><input type="checkbox" id="lgNotify" ${data.notify ? "checked" : ""}> Avisarme con una notificación de Windows al conseguir uno</label>
       </section>
@@ -81,7 +81,7 @@
 
   async function load() {
     const box = $("#logrosBody");
-    if (!data) box.innerHTML = `<div class="card empty">Calculando tus logros…</div>`;
+    if (!data) box.innerHTML = `<div class="card empty loading">Calculando tus logros…</div>`;
     try { data = await api("/api/achievements"); } catch { box.innerHTML = `<div class="card empty">No se pudieron calcular los logros.</div>`; return; }
     render();
     // Lo nuevo se da por visto al abrir la pestaña (la etiqueta «Nuevo» se queda hasta salir)

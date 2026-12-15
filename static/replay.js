@@ -23,7 +23,7 @@
     target_saved: "Se acabó el tiempo", t_surrender: "Los T se rindieron", ct_surrender: "Los CT se rindieron",
   };
   const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
-  const TOGGLES = [["names", "Nombres"], ["cones", "Visión"], ["tracers", "Disparos"], ["nades", "Granadas"], ["deaths", "Muertes"], ["marks", "Dibujos y notas"], ["auto", "Ronda siguiente sola"]];
+  const TOGGLES = [["names", "Nombres"], ["cones", "Visión"], ["tracers", "Disparos"], ["nades", "Granadas"], ["deaths", "Muertes"], ["marks", "Dibujos y notas"], ["wp", "Probabilidad de victoria"], ["auto", "Ronda siguiente sola"]];
   // Pizarra: dibujos y notas por ronda (se guardan en la app y salen también en los clips 2D)
   const INK = [["#c77dff", "Morado"], ["#fed700", "Amarillo"], ["#ff4d4d", "Rojo"], ["#4dd8ff", "Azul"], ["#ffffff", "Blanco"]];
   const TOOLS = [["move", "✋", "Mover y seguir jugadores (M)"], ["pen", "✏️", "Lápiz (D)"], ["arrow", "➚", "Flecha (F)"], ["circle", "◯", "Círculo (C)"], ["note", "📝", "Nota de texto en este momento (T)"]];
@@ -34,7 +34,7 @@
     list: [], meta: null, mid: null, n: null, rd: null, cache: new Map(), tick: 0, playing: false, speed: 1,
     cam: { x: 512, y: 512, z: 1 }, follow: null, layer: "", imgs: {}, lastT: 0, lastPanel: 0, inited: false, visible: false,
     notes: [], marks: [], noteRounds: new Set(), tool: "move", ink: INK[0][0], drawing: null, undo: [],
-    opts: Object.assign({ names: true, cones: true, tracers: true, nades: true, deaths: true, marks: true, auto: true },
+    opts: Object.assign({ names: true, cones: true, tracers: true, nades: true, deaths: true, marks: true, wp: true, auto: true },
       (() => { try { return JSON.parse(localStorage.getItem(OPT_KEY) || "{}"); } catch { return {}; } })()),
   };
   const $ = s => document.querySelector(s);
@@ -312,7 +312,7 @@
       if (s.f & 8) { g.fillStyle = "#5aa2ff"; g.font = `bold ${10 * k}px system-ui`; g.textAlign = "center"; g.fillText("DESACTIVANDO", s.x, s.y + R + 14 * k); }
       if (V.opts.names) {
         g.font = `600 ${11 * k}px system-ui`; g.textAlign = "center"; g.lineWidth = 3 * k; g.strokeStyle = "rgba(0,0,0,.85)";
-        const nm = (p.name || "?").slice(0, 14);
+        const nm = (!p.me && window.Streamer ? Streamer.alias(p.name || "?") : (p.name || "?")).slice(0, 14);
         g.strokeText(nm, s.x, s.y - R - 6 * k); g.fillStyle = p.me ? "#e2c2ff" : "#fff"; g.fillText(nm, s.x, s.y - R - 6 * k);
       }
       g.globalAlpha = 1;
@@ -394,6 +394,15 @@
     const mySide = (rd.players.find(p => p.me) || {}).side;
     const score = `<b class="ct">CT ${sb.CT}</b> : <b class="t">${sb.T} T</b> · Ronda ${rd.n}${mySide ? ` · tú eres <span class="${mySide === "T" ? "t" : "ct"}">${mySide}</span>` : ""}`;
     if (S.lastScore !== score) { $("#rpScore").innerHTML = score; S.lastScore = score; }
+    // Probabilidad de victoria de tu equipo (o del CT si no jugaste) en este momento
+    const wpEl = $("#rpWp"), wp = S.opts.wp && rd.wp && rd.wp.length ? rd.wp : null;
+    if (wpEl.hidden !== !wp) wpEl.hidden = !wp;
+    if (wp) {
+      let p = wp[0][1]; for (const x of wp) { if (x[0] > t) break; p = x[1]; }
+      const mine = mySide === "T" ? 100 - p : p, v = Math.round(mine);
+      const html = `<small>${I18N.t(mySide ? "Victoria" : "Victoria CT")}</small><b class="${v >= 60 ? "up" : v <= 40 ? "down" : ""}">${v}%</b>`;
+      if (S.lastWp !== html) { wpEl.innerHTML = html; S.lastWp = html; }
+    }
     const clock = $("#rpClock");
     let ct, cls = "rp-clock";
     if (t < rd.freeze_end) { ct = "Compra " + fmtT((rd.freeze_end - t) / TR); cls += " buy"; }
@@ -479,7 +488,7 @@
       row.classList.toggle("fol", S.follow === p.id);
       setText(row.querySelector(".rp-k"), kc ? kc + "K" : "");
       row.querySelector(".rp-k").classList.toggle("on", !!kc);
-      setText(row.querySelector(".rp-money"), "$" + String(s.money).replace(/\B(?=(\d{3})+(?!\d))/g, "."));
+      setText(row.querySelector(".rp-money"), "$" + String(s.money).replace(/\B(?=(\d{3})+(?!\d))/g, window.NUMLOC === "en-US" ? "," : "."));
       const hp = row.querySelector(".hp"), ar = row.querySelector(".ar");
       setText(hp.querySelector(".num"), s.alive ? s.hp : "✝");
       const hi = hp.querySelector("i"); hi.style.width = (s.alive ? s.hp : 0) + "%"; hi.className = s.hp > 60 ? "hi" : s.hp > 25 ? "mid" : "lo";
@@ -522,6 +531,19 @@
       S.marks.filter(x => x.kind === "note" && x.tick != null).map(x => `<i class="mk note" style="left:${pos(x.tick)};--c:${x.data.c}"></i>`).join("");
     tl.querySelector(".rp-tl-end")?.remove();
     tl.insertAdjacentHTML("beforeend", `<div class="rp-tl-end" style="left:${pos(rd.end_tick)}"></div>`);
+    // Cinta de probabilidad de victoria de tu equipo: escalones en cada baja, plantado o desactivado
+    tl.querySelector(".rp-tl-wp")?.remove();
+    if (S.opts.wp && rd.wp && rd.wp.length) {
+      const mySide = (rd.players.find(p => p.me) || {}).side;
+      const X = t => ((t - rd.start) / len * 1000).toFixed(1), Y = p => (100 - (mySide === "T" ? 100 - p : p)).toFixed(1);
+      let d = `M${X(rd.wp[0][0])} ${Y(rd.wp[0][1])}`;
+      for (const [t, p] of rd.wp.slice(1)) d += `H${X(t)}V${Y(p)}`;
+      d += `H${X(rd.end_tick)}`;
+      const col = mySide === "T" ? "var(--t-side)" : "var(--ct-side)";
+      tl.querySelector(".rp-tl-fill").insertAdjacentHTML("afterend", `<svg class="rp-tl-wp" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+        <line x1="0" x2="1000" y1="50" y2="50" class="mid"/><path d="${d}V100H${X(rd.wp[0][0])}Z" style="fill:${col}" class="area"/>
+        <path d="${d}" style="stroke:${col}" class="ln"/></svg>`);
+    }
   }
   function moveHead() {
     const rd = S.rd; if (!rd) return;
@@ -729,7 +751,7 @@
     $("#rpSpeed").innerHTML = SPEEDS.map(v => `<button data-s="${v}"${v === S.speed ? ' class="on"' : ""}>${v}×</button>`).join("");
     $("#rpSpeed").onclick = e => { const b = e.target.closest("button"); if (b) setSpeed(+b.dataset.s); };
     $("#rpToggles").innerHTML = TOGGLES.map(([k, l]) => `<label class="switch"><input type="checkbox" data-o="${k}"${S.opts[k] ? " checked" : ""}> ${l}</label>`).join("");
-    $("#rpToggles").onchange = e => { const k = e.target.dataset.o; if (!k) return; S.opts[k] = e.target.checked; try { localStorage.setItem(OPT_KEY, JSON.stringify(S.opts)); } catch { } draw(); };
+    $("#rpToggles").onchange = e => { const k = e.target.dataset.o; if (!k) return; S.opts[k] = e.target.checked; try { localStorage.setItem(OPT_KEY, JSON.stringify(S.opts)); } catch { } if (k === "wp" && S.rd) { buildTimeline(); S.lastWp = null; } draw(); updatePanels(true); };
     $("#rpPlay").onclick = toggle;
     $("#rpBack").onclick = () => seekTo(S.tick - 5 * TR);
     $("#rpFwd").onclick = () => seekTo(S.tick + 5 * TR);

@@ -78,7 +78,7 @@ window.Baneos = (() => {
 
   async function load(box) {
     if (!box) return;
-    if (!box.innerHTML.trim()) box.innerHTML = `<div class="empty">Cargando…</div>`;
+    if (!box.innerHTML.trim()) box.innerHTML = `<div class="empty loading">Cargando…</div>`;
     const d = await fetch("/api/baneos").then(r => r.json()).catch(() => null);
     if (d) render(box, d); else box.innerHTML = `<div class="empty">No se pudo cargar</div>`;
   }

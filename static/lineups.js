@@ -16,7 +16,7 @@
   const MAP_NAME = m => (m || "").replace(/^de_|^cs_/, "").replace(/^./, c => c.toUpperCase()).replace("Dust2", "Dust II").replace("Cbble", "Cobblestone");
   const OPT_KEY = "cs2fp.lineups";
   const fmt1 = v => Number(v).toLocaleString("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  const nf = v => Number(v).toLocaleString("es-ES");
+  const nf = v => Number(v).toLocaleString(window.NUMLOC || "es-ES");
   const post = (u, b) => fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b || {}) }).then(r => r.json());
 
   const saved = (() => { try { return JSON.parse(localStorage.getItem(OPT_KEY)) || {}; } catch { return {}; } })();

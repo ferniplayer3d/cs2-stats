@@ -36,32 +36,91 @@
   Storage.prototype.removeItem = function (k) { rm0.call(this, k); if (this === ls && String(k).startsWith(P)) queue(String(k), null); };
   addEventListener("pagehide", () => { if (t) flush(); });
 })();
-// Apariencia (Configuración → Apariencia): color, tamaño de letra, tema, modo compacto, brillo neón y animaciones.
-// Se aplica aquí, antes de pintar, para que no parpadee el morado por defecto.
+// Apariencia (Configuración → Apariencia): todo lo que se puede personalizar de la interfaz. Se aplica aquí,
+// antes de pintar, para que no parpadee. Lo que no cambia el usuario se queda como en style.css.
 window.cs2Look = (() => {
-  const KEY = "cs2fp.look", DEF = { h: 272, s: 100, fs: 14, theme: "auto", compact: false, glow: 100, motion: false };
+  const KEY = "cs2fp.look";
+  const DEF = { h: 272, s: 100, fs: 14, theme: "auto", density: "normal", glow: 100, motion: false,
+    tint: 100, depth: 0, font: "system", head: "same", rk: 100, card: "solid", bars: true,
+    bg: "glow", bgOp: 35, bgBlur: 0, width: "normal", side: "full", sideLvl: true, prem: true,
+    ct: "#5598e7", t: "#e0a33a", wl: "classic", num: "es", streamer: false, hideTabs: [], hideSec: [] };
+  const FONTS = { system: 'system-ui, -apple-system, "Segoe UI", sans-serif', bahn: 'Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif',
+    verdana: 'Verdana, Geneva, sans-serif', trebuchet: '"Trebuchet MS", "Segoe UI", sans-serif', mono: '"Cascadia Code", Consolas, ui-monospace, monospace',
+    georgia: 'Georgia, "Times New Roman", serif' };
+  const HEADS = { bahncond: '"Bahnschrift SemiBold Condensed", "Bahnschrift Condensed", Bahnschrift, "Segoe UI", sans-serif',
+    black: '"Segoe UI Black", "Arial Black", system-ui, sans-serif', mono: '"Cascadia Code", Consolas, ui-monospace, monospace', bahn: FONTS.bahn };
+  const WL = { classic: null, cb: ["#3b9eff", "#ff8a1f"], cm: ["#22d3c5", "#ff4fa3"] };
+  const WIDTH = { normal: "1280px", wide: "1600px", full: "none" };
   const hsl = (h, s, l) => { s /= 100; l /= 100; const k = n => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
     return [0, 8, 4].map(n => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))))).join(" "); };
-  const get = () => { try { return Object.assign({}, DEF, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch { return { ...DEF }; } };
+  const rgb = (h, s, l) => `rgb(${hsl(h, s, l)})`;
+  const get = () => {
+    let o; try { o = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch { o = {}; }
+    if (o.compact === true && !o.density) o.density = "compact";   // opción antigua
+    delete o.compact;
+    return Object.assign({}, DEF, o);
+  };
   const isDefColor = o => o.h === DEF.h && o.s === DEF.s;
+  const clamp = (v, a, b, d) => { v = +v; return Number.isFinite(v) ? Math.max(a, Math.min(b, v)) : d; };
+  const hex = v => /^#[0-9a-f]{6}$/i.test(v || "") ? v : null;
+  // Superficies oscuras y claras del tono elegido (el fondo acompaña al color de la app)
+  function surfaces(o) {
+    const h = o.h, t = clamp(o.tint, 0, 100, 100) / 100, d = clamp(o.depth, 0, 1, 0);
+    const dark = `--page: ${rgb(h, 44 * t, 5 - 3.8 * d)}; --surface: ${rgb(h, 32 * t, 9 - 3.5 * d)}; --surface-2: ${rgb(h, 34 * t, 14 - 4 * d)};
+      --text: ${rgb(h, 60 * t, 95)}; --text-2: ${rgb(h, 28 * t, 80)}; --muted: ${rgb(h, 13 * t, 58)};
+      --grid: ${rgb(h, 27 * t, 18 - 3 * d)}; --axis: ${rgb(h, 25 * t, 26)};`;
+    const light = `--page: ${rgb(h, 64 * t, 97)}; --surface: ${rgb(h, 100 * t, 99.5)}; --surface-2: ${rgb(h, 62 * t, 94)};
+      --text: ${rgb(h, 41 * t, 9)}; --text-2: ${rgb(h, 18 * t, 33)}; --muted: ${rgb(h, 12 * t, 53)};
+      --grid: ${rgb(h, 50 * t, 91)}; --axis: ${rgb(h, 37 * t, 81)};`;
+    return { dark, light };
+  }
   function apply(o) {
+    o = Object.assign({}, DEF, o);
     let st = document.getElementById("lookVars");
     if (!st) { st = document.createElement("style"); st.id = "lookVars"; document.head.appendChild(st); }
-    const root = document.documentElement;
-    if (o.theme === "dark" || o.theme === "light") root.dataset.theme = o.theme; else delete root.dataset.theme;
-    root.classList.toggle("compact", !!o.compact);
+    const root = document.documentElement, ds = root.dataset;
+    if (o.theme === "dark" || o.theme === "light") ds.theme = o.theme; else delete ds.theme;
+    root.classList.toggle("compact", o.density === "compact");
+    root.classList.toggle("airy", o.density === "airy");
     root.classList.toggle("rm", !!o.motion);   // reducir animaciones
-    const fs = `--fs: ${(o.fs / 14).toFixed(4)}; --nk: ${(Math.max(0, Math.min(200, +o.glow || 0)) / 100).toFixed(2)};`;
+    root.classList.toggle("no-bars", !o.bars);
+    root.classList.toggle("side-mini", o.side === "mini");
+    root.classList.toggle("no-sidelvl", !o.sideLvl);
+    root.classList.toggle("no-prem", !o.prem);
+    root.classList.toggle("streamer", !!o.streamer);
+    ds.card = ["glass", "outline", "flat"].includes(o.card) ? o.card : "solid";
+    ds.bg = ["plain", "grid", "dots", "image"].includes(o.bg) ? o.bg : "glow";
+    const dk = { compact: .72, normal: 1, airy: 1.25 }[o.density] || 1;
+    let base = `--fs: ${(clamp(o.fs, 10, 22, 14) / 14).toFixed(4)}; --nk: ${(clamp(o.glow, 0, 200, 100) / 100).toFixed(2)};
+      --rk: ${(clamp(o.rk, 0, 200, 100) / 100).toFixed(2)}; --dk: ${dk}; --content-w: ${WIDTH[o.width] || WIDTH.normal};
+      --bg-op: ${clamp(o.bgOp, 5, 90, 35) / 100}; --bg-blur: ${clamp(o.bgBlur, 0, 30, 0)}px;`;
+    if (o.font !== "system" && FONTS[o.font]) base += ` --font-ui: ${FONTS[o.font]};`;
+    if (o.head !== "same" && HEADS[o.head]) base += ` --font-head: ${HEADS[o.head]};`;
+    const ct = hex(o.ct), tt = hex(o.t);
+    if (ct && ct.toLowerCase() !== DEF.ct) base += ` --ct-side: ${ct};`;
+    if (tt && tt.toLowerCase() !== DEF.t) base += ` --t-side: ${tt};`;
+    const wl = WL[o.wl];
+    if (wl) base += ` --good: ${wl[0]}; --bad: ${wl[1]};`;
+    if (o.bg === "image") base += ` --bg-img: url("/api/ui-bg?v=${encodeURIComponent(o.bgV || "")}");`;
+    const sf = surfaces(o), plainSurf = isDefColor(o) && +o.tint === 100 && !+o.depth;
     const light = `--acc-rgb: ${hsl(o.h, o.s * .76, 50)}; --acc2-rgb: ${hsl(o.h, o.s * .72, 42)}; --neon-rgb: ${hsl(o.h, o.s * .76, 50)};`;
-    st.textContent = isDefColor(o) ? `:root { ${fs} }` :
-      `:root { ${fs} --acc-rgb: ${hsl(o.h, o.s, 68)}; --acc2-rgb: ${hsl(o.h, o.s * .76, 53)}; --neon-rgb: ${hsl(o.h, o.s, 75)}; }
-       @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { ${light} } }
-       :root[data-theme="light"] { ${light} }`;
+    const acc = isDefColor(o) ? "" : `--acc-rgb: ${hsl(o.h, o.s, 68)}; --acc2-rgb: ${hsl(o.h, o.s * .76, 53)}; --neon-rgb: ${hsl(o.h, o.s, 75)};`;
+    const lightAll = (isDefColor(o) ? "" : light) + (plainSurf ? "" : sf.light);
+    let css = `:root { ${base} ${acc} ${plainSurf ? "" : sf.dark} }`;
+    if (lightAll) css += `\n@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { ${lightAll} } }\n:root[data-theme="light"] { ${lightAll} }`;
+    if (wl) css += `\n:root[data-theme="light"], :root:not([data-theme="dark"]) { --good: ${wl[0]}; --bad: ${wl[1]}; }`;
+    // Pestañas del menú y secciones que el usuario ha ocultado
+    const tabs = (o.hideTabs || []).filter(v => /^[a-z0-9]+$/.test(v) && v !== "stats");
+    if (tabs.length) css += `\n${tabs.map(v => `.side-tabs a[data-view="${v}"]`).join(", ")} { display: none !important; }`;
+    const secs = (o.hideSec || []).filter(v => /^[\w-]+$/.test(v));
+    if (secs.length) css += `\n${secs.map(v => `details.fold[data-key="${v}"], .side-sub a[data-sub="${v}"]`).join(", ")} { display: none !important; }`;
+    st.textContent = css;
+    window.NUMLOC = o.num === "en" ? "en-US" : "es-ES";
     window.dispatchEvent(new Event("cs2fp:theme"));
   }
   function save(o) { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch { } apply(o); }
   apply(get());
-  return { DEF, get, save, apply, hsl };
+  return { DEF, FONTS, HEADS, get, save, apply, hsl };
 })();
 </script>
 <script src="/static/i18n.js"></script>
@@ -114,6 +173,7 @@ window.cs2Look = (() => {
 <header class="top">
   <div class="top-left">
     <h1 class="page-title" id="pageTitle">Estadísticas</h1>
+    <button class="streamer-pill" title="Modo streamer: nombres ocultos. Pulsa para quitarlo">STREAMER</button>
   </div>
   <div class="top-center">
     <div id="accPick" class="acc-pick" hidden></div>
@@ -126,10 +186,10 @@ window.cs2Look = (() => {
   <div class="top-right">
   <div id="procBar" class="proc" hidden role="status" aria-live="polite"></div>
   <div class="actions">
-    <button id="btnScan" class="btn">Buscar demos nuevas</button>
-    <label class="btn primary">Importar .dem<input id="fileIn" type="file" accept=".dem" hidden></label>
-    <button id="btnCs" class="btn" title="Tu historial de partidas desde csstats.gg (te explica cómo guardarlo)">Importar csstats</button><input id="csIn" type="file" accept=".html,.htm" hidden>
-    <button id="btnToggleAll" class="btn ghost" title="Plegar o desplegar todas las secciones">Plegar todo</button>
+    <button id="btnScan" class="btn" title="Buscar demos nuevas en tus carpetas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg><span>Buscar demos</span></button>
+    <label class="btn primary" title="Importar una demo .dem de tu PC"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0-4.5 4.5M12 3l4.5 4.5M4 15v3.5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V15"/></svg><span>Importar .dem</span><input id="fileIn" type="file" accept=".dem" hidden></label>
+    <button id="btnCs" class="btn" title="Tu historial de partidas desde csstats.gg (te explica cómo guardarlo)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3.5 2"/></svg><span>csstats</span></button><input id="csIn" type="file" accept=".html,.htm" hidden>
+    <button id="btnToggleAll" class="btn icon ghost" title="Plegar todas las secciones" aria-label="Plegar todas las secciones"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11l5-5 5 5M7 18l5-5 5 5"/></svg></button>
   </div>
   </div>
 </header>
@@ -324,6 +384,7 @@ window.cs2Look = (() => {
         <div class="rp-hud">
           <span id="rpScore" class="rp-score"></span>
           <span id="rpClock" class="rp-clock">0:00</span>
+          <span id="rpWp" class="rp-wp" hidden title="Probabilidad de que gane tu equipo en este momento: jugadores vivos, equipo de cada bando y bomba (el modelo del Rating 3.0)"></span>
           <span id="rpBomb" class="rp-bombtimer" style="visibility:hidden"></span>
         </div>
         <canvas id="rpCanvas" width="1024" height="1024" aria-label="Repetición 2D de la ronda" tabindex="0"></canvas>
@@ -510,6 +571,7 @@ window.cs2Look = (() => {
 <script src="/static/estilo.js"></script>
 <script src="/static/wrapped.js"></script>
 <script src="/static/discord.js"></script>
+<script src="/static/apariencia.js"></script>
 <script src="/static/replay.js"></script>
 <script src="/static/lineups.js"></script>
 </body>

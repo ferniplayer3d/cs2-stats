@@ -96,7 +96,7 @@
           <div><small>Racha</small><b class="${s.kind === "W" ? "up" : s.kind === "L" ? "down" : ""}">${s.n ? `${s.n} ${s.kind === "W" ? (s.n === 1 ? "victoria" : "victorias") : s.kind === "L" ? (s.n === 1 ? "derrota" : "derrotas") : (s.n === 1 ? "empate" : "empates")}` : "—"}</b><span>mejor: ${s.best_win} seguidas</span></div>
         </div>
         <div class="fc-form" aria-label="Últimas partidas">${(x.form || []).map(r => `<i class="${(RES[r] || ["", ""])[1]}" title="${(RES[r] || ["", "", "?"])[2]}">${(RES[r] || ["?"])[0]}</i>`).join("")}</div>
-        ${lifeItems.length ? `<p class="aim-note"><span>Según FACEIT (toda tu carrera en CS2):</span> ${lifeItems.map(i => `<span>${i[0]}</span> <b>${esc(String(i[1]))}${i[2] || ""}</b>`).join(" · ")}</p>` : ""}
+        ${lifeItems.length ? `<p class="aim-note"><span>Según FACEIT (toda tu carrera en CS2):</span> ${lifeItems.map(i => `<span>${i[0]}</span> <b>${esc(/^-?\d+\.\d+$/.test(String(i[1])) ? dec(+i[1], String(i[1]).split(".")[1].length) : String(i[1]))}${i[2] || ""}</b>`).join(" · ")}</p>` : ""}
       </section>` : `<section class="card"><h2>Tus números en FACEIT</h2><p class="aim-note">${st.running ? "Bajando tus partidas…" : "Aún no hay partidas de FACEIT en la app."}</p></section>`}
       <div class="fc-cols">
         <section class="card"><h2>Evolución del ELO</h2>${eloChart(x)}</section>
@@ -157,7 +157,7 @@
 
   async function load(auto = true) {
     const box = $("#faceitBody"); if (!box) return;
-    if (!data) box.innerHTML = `<div class="card empty">Cargando FACEIT…</div>`;
+    if (!data) box.innerHTML = `<div class="card empty loading">Cargando FACEIT…</div>`;
     try { data = await api("/api/faceit" + (auto ? "?auto=1" : "")); } catch { box.innerHTML = `<div class="card empty">No se pudo leer FACEIT.</div>`; return; }
     if (curView() !== "faceit") { setBadge(data.profile && data.profile.level); return; }
     render();

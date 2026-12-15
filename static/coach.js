@@ -94,7 +94,7 @@ async function loadEconomyRounds() {
   try { e = await api("/api/analysis/economy-rounds?" + qs() + (ecoMatch ? "&id=" + ecoMatch : "")); } catch { box.innerHTML = `<div class="empty">No se pudo analizar la economía.</div>`; return; }
   if (!e.matches.length) { box.innerHTML = `<div class="empty">Hace falta alguna demo analizada con la compra de cada ronda.</div>`; return; }
   const T = e.totals, M = e.match, L = e.labels;
-  const money = v => (v || 0).toLocaleString("es-ES") + " $";
+  const money = v => (v || 0).toLocaleString(window.NUMLOC || "es-ES") + " $";
   $("#anEcoTag").textContent = `${T.n} partidas · ${T.rounds} rondas`;
   const chip = k => k ? `<span class="eco-c" style="--c:${ECO_COL[k]}">${L[k]}</span>` : "";
   box.innerHTML = `

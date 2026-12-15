@@ -92,7 +92,7 @@ function bsSeg(id, opts, cur, counts) {
 
 function renderBuscador() {
   const box = $("#bsBox"), d = bsData; if (!box || !d) return;
-  if (!d.matches) { box.innerHTML = `<div class="empty">${d.building ? "Preparando el índice de jugadas de tus demos…" : "Necesitas partidas con demo. La app las descarga sola al cerrar CS2."}</div>`; return; }
+  if (!d.matches) { box.innerHTML = `<div class="empty${d.building ? " loading" : ""}">${d.building ? "Preparando el índice de jugadas de tus demos…" : "Necesitas partidas con demo. La app las descarga sola al cerrar CS2."}</div>`; return; }
   const c = d.counts || {};
   const wopts = [["", "Todas las armas"], ...BS_CAT, ...d.weapons.filter(([w]) => w).map(([w, n]) => [w, `${WNAME(w)} (${n})`])];
   if (BS.weapon && !wopts.some(([k]) => k === BS.weapon)) wopts.push([BS.weapon, WNAME(BS.weapon)]);

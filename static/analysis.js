@@ -5,8 +5,8 @@
 // aviso de descanso, tarjetas PNG, historial del inventario y búsqueda Ctrl+K.
 // Usa las utilidades de app.js ($, api, esc, fmt, MAPS, date, qs, toast…).
 // =====================================================================
-const thou = v => (v < 0 ? "-" : "") + String(Math.round(Math.abs(v))).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-const dec = (v, d = 1) => v == null || Number.isNaN(v) ? "—" : Number(v).toFixed(d).replace(".", ",");
+const thou = v => (v < 0 ? "-" : "") + Math.round(Math.abs(v)).toLocaleString(window.NUMLOC || "es-ES", { useGrouping: "always" });
+const dec = (v, d = 1) => v == null || Number.isNaN(v) ? "—" : Number(v).toLocaleString(window.NUMLOC || "es-ES", { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: false });
 const sgn = (v, d = 0, f = x => dec(x, d)) => v == null ? "—" : (v > 0 ? "+" : v < 0 ? "−" : "±") + f(Math.abs(v));
 const shortDate = s => s ? new Date(s).toLocaleDateString("es-ES", { day: "numeric", month: "short" }) : "—";
 const resWord = r => ({ W: "Victoria", L: "Derrota", T: "Empate" }[r] || "");
@@ -694,7 +694,9 @@ function palBase() {
   act("Exportar datos a Excel, CSV o JSON", "exportar excel csv json descargar datos", () => { settingsPage = "exportar"; openSettings(); });
   act("Hacer copia de seguridad", "backup", async () => { const r = await postJSON("/api/utils/backup"); toast(r.message, 5000); });
   act("Cambiar tema claro / oscuro", "apariencia modo noche dia", () => { const o = cs2Look.get(); const dark = o.theme === "dark" || (o.theme === "auto" && !matchMedia("(prefers-color-scheme: light)").matches); cs2Look.save({ ...o, theme: dark ? "light" : "dark" }); });
-  act("Modo compacto sí / no", "apariencia densidad", () => { const o = cs2Look.get(); cs2Look.save({ ...o, compact: !o.compact }); toast(o.compact ? "Modo compacto desactivado" : "Modo compacto activado"); });
+  act("Modo compacto sí / no", "apariencia densidad", () => { const o = cs2Look.get(), on = o.density === "compact"; cs2Look.save({ ...o, density: on ? "normal" : "compact" }); toast(on ? "Modo compacto desactivado" : "Modo compacto activado"); });
+  act("Modo streamer sí / no (ocultar nombres)", "privacidad streamer nombres ocultar directo", () => { const o = cs2Look.get(); cs2Look.save({ ...o, streamer: !o.streamer }); toast(o.streamer ? "Modo streamer desactivado" : "Modo streamer: los nombres de los demás jugadores quedan ocultos"); });
+  act("Personalizar la apariencia (temas, colores, letra)", "apariencia tema color fuente letra fondo personalizar", () => { settingsPage = "apariencia"; openSettings(); });
   (palMatches || []).forEach(m => {
     const lab = `${MAPS(m.map)} ${m.my_score}–${m.enemy_score} · ${shortDate(m.played_at)}`;
     it.push({ g: "Partidas", l: lab, sub: resWord(m.result) + (m.rating != null ? ` · rating ${dec(m.rating, 2)}` : ""), k: `partida ${m.map} ${MAPS(m.map)} ${shortDate(m.played_at)} ${resWord(m.result)}`, run: () => openMatch(m.id) });

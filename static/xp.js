@@ -45,7 +45,7 @@
       document.body.appendChild(d);
       d.addEventListener("click", e => { if (e.target === d) d.close(); });
     }
-    d.innerHTML = `<div class="empty">Cargando…</div>`;
+    d.innerHTML = `<div class="empty loading">Cargando…</div>`;
     if (!d.open) d.showModal();
     const x = await api("/api/xp");
     const pct = Math.min(100, 100 * x.xp / x.need);

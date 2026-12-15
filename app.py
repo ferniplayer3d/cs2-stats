@@ -522,9 +522,19 @@ def replay_round(mid, n):
     if not replay.available(mid):
         abort(404)
     try:
-        return jsonify(replay.round_data(mid, n))
+        rd = replay.round_data(mid, n)
     except KeyError:
         abort(404)
+    # Probabilidad de que gane el CT en cada momento (el modelo del Rating 3.0): la cinta de la línea de tiempo
+    out = dict(rd)
+    try:
+        from cs2stats import winprob
+        d = replay.load(mid)
+        pts, _, _ = winprob.round_states(rd, d["weapons"], winprob.MAP_D.get(d.get("map"), 0.0))
+        out["wp"] = [[p["t"], round(100 * p["p"], 1)] for p in pts]
+    except Exception as e:
+        print("[replay] sin probabilidad de victoria:", e)
+    return jsonify(out)
 
 
 # ---------- Análisis (mejores momentos, post-partida, granadas) y estadísticas nuevas ----------
@@ -1790,6 +1800,64 @@ def ui_prefs_set():
                 prefs[k] = v
         db.set_setting("ui_prefs", json.dumps(prefs, ensure_ascii=False))
     return jsonify(ok=True)
+
+
+# ---------- Apariencia: imagen de fondo propia y nombres para el modo streamer ----------
+_BG_TYPES = {b"\xff\xd8\xff": ("jpg", "image/jpeg"), b"\x89PNG": ("png", "image/png"), b"RIFF": ("webp", "image/webp"), b"GIF8": ("gif", "image/gif")}
+
+
+def _ui_bg_file():
+    for ext in ("jpg", "png", "webp", "gif"):
+        f = config.DATA_DIR / f"ui-fondo.{ext}"
+        if f.exists():
+            return f
+    return None
+
+
+@app.get("/api/ui-bg")
+def ui_bg_get():
+    f = _ui_bg_file()
+    if not f:
+        abort(404)
+    r = send_from_directory(f.parent, f.name, max_age=0)
+    r.headers["Cache-Control"] = "no-cache"
+    return r
+
+
+@app.post("/api/ui-bg")
+def ui_bg_set():
+    up = request.files.get("file")
+    data = up.read(12 * 1024 * 1024 + 1) if up else b""
+    if not data:
+        return jsonify(ok=False, message="No llegó ninguna imagen"), 400
+    if len(data) > 12 * 1024 * 1024:
+        return jsonify(ok=False, message="La imagen pasa de 12 MB"), 400
+    kind = next((v for k, v in _BG_TYPES.items() if data.startswith(k)), None)
+    if not kind or (kind[0] == "webp" and data[8:12] != b"WEBP"):
+        return jsonify(ok=False, message="Usa una imagen JPG, PNG, WEBP o GIF"), 400
+    old = _ui_bg_file()
+    if old:
+        old.unlink(missing_ok=True)
+    (config.DATA_DIR / f"ui-fondo.{kind[0]}").write_bytes(data)
+    return jsonify(ok=True, v=str(int(time.time())))
+
+
+@app.delete("/api/ui-bg")
+def ui_bg_del():
+    f = _ui_bg_file()
+    if f:
+        f.unlink(missing_ok=True)
+    return jsonify(ok=True)
+
+
+@app.get("/api/streamer-names")
+def streamer_names():
+    """Nombres de los demás jugadores de tus partidas (para cambiarlos por alias) y los tuyos (que se quedan)."""
+    mine = set(importer.my_ids())
+    rows = db.q_all("SELECT steamid, name FROM match_players WHERE name IS NOT NULL AND name != '' GROUP BY steamid, name")
+    me = sorted({r["name"] for r in rows if r["steamid"] in mine})
+    others = sorted({r["name"] for r in rows if r["steamid"] not in mine and len(r["name"].strip()) >= 2} - set(me), key=len, reverse=True)
+    return jsonify(me=me, others=others[:6000])
 
 
 @app.get("/api/csstats-profile")

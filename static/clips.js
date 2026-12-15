@@ -251,7 +251,7 @@ function drawGameFrame(g, L, T, seg, st, frac) {
     if (mineRow) { g.strokeStyle = T.rgb(T.neon, .9); g.lineWidth = 2; g.stroke(); }
     g.font = "700 25px 'Segoe UI', system-ui, sans-serif"; g.textBaseline = "middle";
     let x = F.x + 18;
-    const nm = (p, w) => { const s = (p?.name || "?").slice(0, 16); g.fillStyle = E.COL[p?.side] || "#ccc"; g.fillText(s, x, y + 27); x += g.measureText(s).width + 14; };
+    const nm = (p, w) => { const s = (p && !p.me && window.Streamer ? Streamer.alias(p.name || "?") : (p?.name || "?")).slice(0, 16); g.fillStyle = E.COL[p?.side] || "#ccc"; g.fillText(s, x, y + 27); x += g.measureText(s).width + 14; };
     if (A && k.a !== k.v) nm(A);
     const ic = seg.icons[k.w];
     if (ic) { const ih = 26, iw = ic.width * ih / ic.height; g.drawImage(ic, x, y + 27 - ih / 2, iw, ih); x += iw + 12; }
@@ -785,7 +785,7 @@ function renderClipsUI() {
       <div class="clip-bar-l">${clipOrderSeg()}<span><b>${sel.length}</b> ${sel.length === 1 ? "jugada elegida" : "jugadas elegidas"} <span class="muted">· ${d.items.length} disponibles</span></span></div>
       <div class="clip-actions">
         <span class="clip-auto" title="Elige tus mejores jugadas de ese periodo (de todas tus partidas con demo) y crea el montaje">Montaje automático:
-          ${AUTO_MONT.map(([k, l]) => `<button class="chip" data-auto="${k}">${l}</button>`).join("")}</span>
+          ${AUTO_MONT.map(([k, l]) => `<button class="btn sm ghost" data-auto="${k}">${l}</button>`).join("")}</span>
         <button class="btn ghost" id="clTop">Elegir las 5 mejores</button>
         <button class="btn ghost" id="clNone">Quitar todas</button>
         <button class="btn primary" id="clMontage"${sel.length ? "" : " disabled"}>${sel.length > 1 ? `Crear montaje (${sel.length})` : "Crear clip"}</button>
@@ -1012,7 +1012,7 @@ async function startClipJob(moments) {
     } catch { }
   }
   if (res.savedPath) res.url = savedUrl(res.savedPath);
-  const mb = (res.size / 1048576).toFixed(1).replace(".", ",");
+  const mb = dec(res.size / 1048576, 1);
   studio.innerHTML = `
     <div class="cs-head"><h3>¡Listo! <small class="muted">${res.seconds} s · ${mb} MB · ${res.ext.toUpperCase()}${res.enc ? ` · ${esc(res.enc)} · ${res.qp != null ? `QP ${res.qp}` : `${res.mbps} Mbps`} · ${res.keys} puntos de salto` : ""}</small></h3>
       <button class="btn ghost" id="csClose">Cerrar</button></div>
@@ -1178,7 +1178,7 @@ function c3Watch() {
     if (s.state === "running") return;
     clearInterval(c3Poll);
     if (s.state === "done") {
-      const mb = (s.size / 1048576).toFixed(1).replace(".", ",");
+      const mb = dec(s.size / 1048576, 1);
       studio.innerHTML = `<div class="cs-head"><h3>¡Listo! <small class="muted">${s.seconds} s de trabajo · ${mb} MB</small></h3><button class="btn ghost" id="c3Close">Cerrar</button></div>
         <div class="cs-stage h"><video src="${savedUrl(s.path)}" controls muted playsinline></video></div>
         <p class="aim-note" id="c3NoPrev" hidden>Este vídeo no se puede ver aquí, pero VLC sí: ábrelo desde la carpeta.</p>
