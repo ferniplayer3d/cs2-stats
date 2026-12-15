@@ -101,11 +101,22 @@ def enrich(out):
     ids = [str(p["steamid"]) for p in ps]
     fc, pending = faceit_of(ids)
     hist = history(ids, (out.get("match") or {}).get("id"))
+    # Cómo le va a cada uno en el mapa de la partida (FACEIT, Leetify o tus demos; ver scouting.py)
+    onmap = {}
+    mp = (out.get("match") or {}).get("map")
+    if mp and ids:
+        try:
+            from . import scouting
+            onmap = scouting.on_map(ids, mp)
+        except Exception:
+            import traceback
+            traceback.print_exc()
     for p in ps:
         s = str(p["steamid"])
         f = fc.get(s)
         p["faceit"] = None if not f or f.get("none") else f
         p["history"] = hist.get(s)
+        p["on_map"] = {**onmap[s], "map": mp} if s in onmap else None
     out["faceit_key"] = bool(faceit.api_key())
     out["faceit_pending"] = pending
     return out

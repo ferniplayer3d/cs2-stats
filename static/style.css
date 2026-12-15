@@ -2124,3 +2124,28 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .bn-old summary { cursor: pointer; color: var(--text-2); }
 .bn-oldl { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: calc(13px * var(--fs)); }
 .bn-oldl li { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.jg-map.strong { color: var(--neon); font-weight: 600; }
+.jg-map.weak { color: var(--muted); }
+
+/* Tarjeta Veto */
+.vt-sec + .vt-sec { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+.vt-sec h3 { margin: 0 0 6px; font-size: calc(14px * var(--fs)); display: flex; gap: 8px; align-items: center; }
+.vt-sec h3 a { font-weight: 400; font-size: calc(12px * var(--fs)); }
+.vt-teams { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; margin-bottom: 8px; font-size: calc(13px * var(--fs)); }
+.vt-p { display: inline-block; margin: 2px 4px 0 0; padding: 1px 8px; border-radius: 999px; background: rgb(var(--acc-rgb) / .12); }
+.vt-p.riv { background: rgb(224 70 75 / .14); }
+.vt-verdict { margin: 4px 0 8px; }
+.vt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.vt-row { border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px; background: rgb(var(--acc-rgb) / .03); }
+.vt-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vt-h > b { min-width: 72px; }
+.vt-bar { position: relative; flex: 1; min-width: 120px; height: 8px; border-radius: 4px; background: rgb(var(--acc-rgb) / .1); }
+.vt-mid { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--text-2); }
+.vt-fill { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+.vt-fill.up { background: var(--good); } .vt-fill.down { background: var(--bad); }
+.vt-n { min-width: 44px; text-align: right; font-weight: 600; } .vt-n.up { color: var(--good); } .vt-n.down { color: var(--bad); }
+.vt-d { font-size: calc(12px * var(--fs)); color: var(--text-2); margin-top: 3px; }
+.vt-who { color: var(--muted); }
+.vt-mates { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
+.vt-mate { display: inline-flex; gap: 6px; align-items: center; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; cursor: pointer; }
+

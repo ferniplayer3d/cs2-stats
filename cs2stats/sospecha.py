@@ -29,7 +29,6 @@ from concurrent.futures import ThreadPoolExecutor
 from . import db
 
 UA = {"User-Agent": "cs2stats-local"}
-LEETIFY = "https://api-public.cs-prod.leetify.com/v3/profile?steam64_id={}"
 STEAM = "https://api.steampowered.com/ISteamUser/{}/?key={}&steamids={}"
 TTL = 12 * 3600          # cada perfil se vuelve a consultar como mucho cada 12 h
 _lock = threading.Lock()
@@ -102,14 +101,12 @@ def _get(url, timeout=10):
 
 
 def _leetify(sid):
-    try:
-        return _get(LEETIFY.format(sid))
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return {"_missing": True}       # no está registrado en Leetify (o lo tiene oculto)
-        return {"_error": f"HTTP {e.code}"}
-    except Exception as e:
-        return {"_error": str(e)[:80]}
+    """Perfil de Leetify (leetify.py). Sin clave devuelve {"_error", "_nokey"}: se guarda igual (no es un fallo de red)."""
+    from . import leetify
+    d = leetify.profile(sid)
+    if d.get("_nokey"):
+        return {"_error": "sin clave", "_nokey": True}
+    return d
 
 
 def _steam(ids):
@@ -241,6 +238,8 @@ def check(steamids, force=False):
                 pct, reasons = score(st, lee, ref, jump)
                 if not has_key:
                     reasons.append("Sin clave de la Steam Web API: no se comprueban los baneos de Steam")
+                if lee.get("_nokey"):
+                    reasons.append("Sin clave de Leetify: no se miran su preaim, reacción ni cabeza (Configuración → Leetify)")
                 sm, ls = st.get("summary") or {}, lee.get("stats") or {}
                 item = {
                     "pct": pct, "reasons": reasons,
@@ -259,7 +258,7 @@ def check(steamids, force=False):
                     "checked_at": time.time(),
                 }
                 got[s] = item
-                if not lee.get("_error"):   # un fallo de red no se guarda: se reintenta la próxima vez
+                if not lee.get("_error") or lee.get("_nokey"):   # un fallo de red no se guarda: se reintenta la próxima vez
                     db.ex("INSERT OR REPLACE INTO player_checks (steamid, data, checked_at) VALUES (?,?,?)",
                           (s, json.dumps(item), item["checked_at"]))
     return got

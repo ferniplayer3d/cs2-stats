@@ -959,6 +959,7 @@ const SET_PAGES = [
   { id: "clips", group: "Juego", icon: "film", label: "Clips" },
   { id: "descarga", group: "Demos", icon: "download", label: "Descarga automática" },
   { id: "webapi", group: "Demos", icon: "key", label: "Steam Web API" },
+  { id: "leetify", group: "Demos", icon: "key", label: "Leetify" },
   { id: "carpetas", group: "Demos", icon: "folder", label: "Carpetas y errores" },
   { id: "dinero", group: "Datos", icon: "euro", label: "Dinero en partida" },
   { id: "niveles", group: "Datos", icon: "star", label: "Niveles" },
@@ -1184,6 +1185,7 @@ function aboutPageHTML(upd) {
 async function openSettings() {
   const [s, ad, money, as, tilt, upd, lv, lg] = await Promise.all([api("/api/status?cuentas=1"), api("/api/autodemo"), api("/api/money"), api("/api/autostart"), api("/api/tilt"), api("/api/update"), api("/api/xp").catch(() => null),
     api("/api/achievements").then(r => r.summary).catch(() => null)]);
+  const lk = await api("/api/leetify/key").catch(() => ({}));
   const st = ad.status, w = ad.webapi;
   const AD_ST = { ok: ["descargada", "up"], caducada: ["caducada en Valve", ""], error: ["error", "down"], pendiente: ["Valve aún la prepara", ""] };
   const errN = s.errors.length;
@@ -1271,6 +1273,16 @@ async function openSettings() {
         </div>
         <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="wSave">Guardar</button>${w.key || w.auth ? `<button class="btn ghost" id="wClear">Borrar datos de la Web API</button>` : ""}</div>
         ${w.status ? `<div style="font-size:calc(12px * var(--fs));margin-top:6px;color:var(--muted)">Último uso: ${esc(w.status)}</div>` : ""}
+      </div>${E}
+      ${P("leetify")}
+      <div class="item"><b>Clave de la API de Leetify</b>
+        <p class="aim-note" style="margin-top:2px">Leetify ya no deja consultar perfiles sin clave. Con ella, la app mira el preaim, la reacción y la puntería de cada jugador (índice de sospecha) y sus mapas de las últimas partidas (veto). Es gratis: entra en leetify.com/app/developer con tu cuenta de Steam, crea una aplicación y copia su clave. Se guarda solo en tu PC.</p>
+        <div class="form-grid">
+          <label>Clave <a href="https://leetify.com/app/developer" target="_blank" rel="noopener">conseguirla</a>
+            <input id="lkKey" type="password" autocomplete="off" spellcheck="false" placeholder="${lk.key ? esc(lk.key) + " (guardada)" : "Pega aquí la clave"}"></label>
+        </div>
+        <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="lkSave">Comprobar y guardar</button>${lk.key ? `<button class="btn ghost" id="lkClear">Borrar la clave</button>` : ""}</div>
+        ${lk.status ? `<div style="font-size:calc(12px * var(--fs));margin-top:6px;color:var(--muted)">Estado: ${esc(lk.status)}</div>` : ""}
       </div>${E}
       ${P("dinero")}
       <div class="item" id="moneyReset"><b>Contador de dinero en partida</b>
@@ -1410,6 +1422,11 @@ async function openSettings() {
     await post("/api/autodemo/run", {}); toast("Buscando tus demos en Steam…");
     const tick = setInterval(async () => { if (!$("#settings").open) return clearInterval(tick); const a = await api("/api/autodemo"); if (!a.status.running) clearInterval(tick); openSettings(); }, 2000);
   };
+  $("#lkSave").onclick = async () => {
+    const r = await post("/api/leetify/key", { key: $("#lkKey").value }).catch(() => ({ message: "No se pudo guardar" }));
+    toast(r.message, 5000); if (r.ok) openSettings();
+  };
+  const lkc = $("#lkClear"); if (lkc) lkc.onclick = async () => { if (!confirm("¿Borrar la clave de Leetify?")) return; await post("/api/leetify/key", { clear: true }); openSettings(); };
   $("#wSave").onclick = async () => {
     const r = await post("/api/autodemo/settings", { key: $("#wKey").value, auth: $("#wAuth").value, last_code: $("#wCode").value });
     toast(r.message, 5000); if (r.ok) openSettings();

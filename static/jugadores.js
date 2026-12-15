@@ -27,6 +27,20 @@ window.Jugadores = (() => {
     return `<span class="jg-hist" title="${t("Partidas tuyas con demo en las que ha salido", "Your matches with a demo where this player appeared")}">${h.matches === 1 ? t("Ya coincidisteis 1 vez", "Played together once before") : t(`Ya coincidisteis ${h.matches} veces`, `Played together ${h.matches} times before`)}: ${bits}</span>`;
   };
 
+  // Cómo le va en el mapa de esta partida (FACEIT de por vida, Leetify de los últimos meses o tus demos)
+  const MAPN = m => (m || "").replace(/^(de|cs|ar)_/, "").replace(/^./, c => c.toUpperCase());
+  const SRC = { faceit: t("FACEIT, de por vida", "FACEIT, lifetime"), leetify: t("Leetify, últimos meses", "Leetify, recent months"), demos: t("tus demos", "your demos") };
+  const onMap = o => {
+    if (!o || o.total < 5) return "";
+    const tip = t(`Fuente: ${SRC[o.src] || o.src}. Ventaja estimada en este mapa: ${o.edge > 0 ? "+" : o.edge < 0 ? "−" : ""}${N(Math.abs(o.edge), 1)} puntos de % de victorias (lo que juega cada mapa y lo que gana en él, ajustado por el azar).`,
+      `Source: ${SRC[o.src] || o.src}. Estimated edge on this map: ${o.edge > 0 ? "+" : o.edge < 0 ? "−" : ""}${N(Math.abs(o.edge), 1)} win % points (how much they play each map and how they do on it, adjusted for chance).`);
+    const cls = o.edge >= 2 ? "strong" : o.edge <= -2 ? "weak" : "";
+    const txt = !o.n ? t(`No juega ${MAPN(o.map)} (0 de ${N(o.total)} partidas)`, `Doesn't play ${MAPN(o.map)} (0 of ${N(o.total)} matches)`)
+      : t(`En ${MAPN(o.map)}: ${N(o.n)} partidas (${o.share} %), gana el ${o.wr} % (su media, ${o.overall} %)`,
+          `On ${MAPN(o.map)}: ${N(o.n)} matches (${o.share} %), wins ${o.wr} % (their average, ${o.overall} %)`);
+    return `<span class="jg-hist jg-map ${cls}" title="${E(tip)}">${txt}</span>`;
+  };
+
   // Lo medido en la demo de esta partida (comparado con todos los jugadores de tus demos) y botones a esos
   // momentos de la repetición 2D, siguiendo a ese jugador
   let curMatch = null;
@@ -53,7 +67,7 @@ window.Jugadores = (() => {
       <button class="jg-main" ${p.is_me ? "disabled" : ""} aria-expanded="false">
         ${c?.avatar ? `<img class="jg-av" src="${E(c.avatar)}" alt="" loading="lazy">` : `<span class="jg-av"></span>`}
         <span class="jg-name"><span>${fcBadge(p.faceit)}${name}${p.is_me ? ` <small class="tag">tú</small>` : ""}${priv ? ` <small class="tag jg-priv">perfil privado</small>` : ""}</span>
-          <small>${p.kills != null ? `${p.kills}/${p.deaths}/${p.assists}` : ""}${p.adr != null ? ` · ADR ${N(p.adr)}` : ""}${p.rating != null ? ` · rating ${N(p.rating, 2)}` : ""}${prem ? ` · Premier ${N(prem)}` : ""}${p.faceit && p.faceit.elo ? ` · FACEIT ${N(p.faceit.elo)} ELO` : ""}</small>${hist(p.history)}</span>
+          <small>${p.kills != null ? `${p.kills}/${p.deaths}/${p.assists}` : ""}${p.adr != null ? ` · ADR ${N(p.adr)}` : ""}${p.rating != null ? ` · rating ${N(p.rating, 2)}` : ""}${prem ? ` · Premier ${N(prem)}` : ""}${p.faceit && p.faceit.elo ? ` · FACEIT ${N(p.faceit.elo)} ELO` : ""}</small>${hist(p.history)}${p.is_me ? "" : onMap(p.on_map)}</span>
         ${p.is_me ? "" : `<span class="jg-lab" style="color:${c?.pct == null ? "var(--muted)" : color(c.pct)}">${c?.vac || c?.game_bans ? (c.pct >= 100 ? "Baneado" : "Baneo antiguo") : label(c?.pct)}</span>${ring(c)}`}
       </button>
       ${p.is_me || (!c && !p.demo) ? "" : `<div class="jg-more" hidden>

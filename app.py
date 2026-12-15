@@ -1009,6 +1009,35 @@ def baneos_notify():
     return jsonify(ok=True)
 
 
+@app.get("/api/veto")
+def veto_get():
+    """Scouting del veto: FACEIT en curso (rivales antes del veto) y plan de Premier con tu grupo."""
+    from cs2stats import scouting
+    try:
+        mates = json.loads(db.get_setting("veto_mates") or "[]")
+    except ValueError:
+        mates = []
+    cands = scouting.mates_candidates()
+    ok = {c["steamid"] for c in cands}
+    mates = [m for m in mates if m in ok]
+    return jsonify(faceit=scouting.faceit_live(force=bool(request.args.get("force"))),
+                   premier=scouting.premier_plan(mates) if mates else None,
+                   mates=cands, selected=mates, notify=db.get_setting("veto_notify", "1") == "1")
+
+
+@app.post("/api/veto/grupo")
+def veto_mates():
+    d = request.get_json(silent=True) or {}
+    db.set_setting("veto_mates", json.dumps([str(x) for x in d.get("steamids") or []][:4]))
+    return jsonify(ok=True)
+
+
+@app.post("/api/veto/avisos")
+def veto_notify():
+    db.set_setting("veto_notify", "1" if (request.get_json(silent=True) or {}).get("on") else "0")
+    return jsonify(ok=True)
+
+
 @app.get("/api/jugadores/vivo")
 def jugadores_vivo():
     """Jugadores de la partida en curso según Steam («jugadores recientes»), con su índice de sospecha."""
@@ -1279,6 +1308,36 @@ def autodemo_settings():
         for k in ("steam_webapi_key", "steam_auth_code", "steam_last_sharecode", "webapi_status"):
             db.ex("DELETE FROM settings WHERE key=?", (k,))
     return jsonify(ok=True, message="Guardado")
+
+
+@app.get("/api/leetify/key")
+def leetify_key_get():
+    from cs2stats import leetify
+    return jsonify(key=leetify.masked(), status=db.get_setting("leetify_status"))
+
+
+@app.post("/api/leetify/key")
+def leetify_key_set():
+    """Guarda la clave de la API de Leetify (comprobándola antes). Con «clear», la borra."""
+    from cs2stats import leetify
+    d = request.get_json(silent=True) or {}
+    if d.get("clear"):
+        db.ex("DELETE FROM settings WHERE key IN ('leetify_api_key', 'leetify_status')")
+        return jsonify(ok=True, message="Clave borrada")
+    k = str(d.get("key") or "").strip()
+    if not k:
+        return jsonify(ok=False, message="Pega la clave de Leetify"), 400
+    ok, msg = leetify.validate(k)
+    if not ok:
+        return jsonify(ok=False, message=msg), 400
+    db.set_setting("leetify_api_key", k)
+    db.set_setting("leetify_status", "Clave válida")
+    # Las comprobaciones hechas sin clave se repiten ya (si no, esperarían 12 h)
+    try:
+        db.ex("DELETE FROM player_checks WHERE data LIKE '%\"full\": false%'")
+    except Exception:
+        pass
+    return jsonify(ok=True, message="Clave válida y guardada")
 
 
 @app.get("/api/inventory")
@@ -1833,6 +1892,8 @@ if __name__ == "__main__":
         lineups.start_background()            # demos de profesionales en demos\pro (cada 30 s)
         from cs2stats import baneos
         baneos.start_background()             # baneos de los jugadores de tus partidas: nuevos cada 20 min, todos cada 6 h
+        from cs2stats import scouting
+        scouting.start_background()           # con CS2 abierto, mira cada 20 s si hay sala de FACEIT (aviso del veto)
         from cs2stats import updater
         updater.start_background()            # busca versión nueva al arrancar y cada 6 h (solo avisa)
         try:  # arranque con CS2: si está activado y el vigilante no corre, se pone en marcha
