@@ -39,13 +39,14 @@ const anObserver = new IntersectionObserver(es => {
     link?.parentElement.querySelectorAll("a").forEach(a => a.classList.toggle("cur", a === link));
   });
 }, { rootMargin: "-40% 0px -55% 0px" });
-["an-post", "an-momentos", "an-buscador", "an-errores", "an-plan", "an-economia", "an-granadas", "an-nivel", "an-mira", "an-impactos", "an-ventaja", "an-roles", "clips-2d", "clips-3d"].forEach(k => anObserver.observe(document.querySelector(`[data-key="${k}"]`)));
+["an-post", "an-momentos", "an-buscador", "an-errores", "an-plan", "an-economia", "an-granadas", "an-nivel", "an-mira", "an-impactos", "an-ventaja", "an-roles", "an-estilo", "clips-2d", "clips-3d"].forEach(k => anObserver.observe(document.querySelector(`[data-key="${k}"]`)));
 
 // ============================================================ ANÁLISIS
 let postId = null;
 function loadAnalysis() {
   analysisDirty = false; loadPostmatch(); loadMoments(); loadGrenades();
   if (typeof loadBuscador === "function") loadBuscador();   // buscador.js
+  if (typeof loadStyle === "function") loadStyle();         // estilo.js
   if (typeof loadCoach === "function") loadCoach();   // coach.js: errores, plan y economía
   if (typeof loadLevel === "function") { loadLevel(); loadAdvantage(); loadRoles(); }   // nivel.js (se carga después)
 }

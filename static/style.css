@@ -2189,3 +2189,44 @@ html.rm .side-lvl.lvl-up { animation: none; }
 /* ---------- Configuración → Exportar datos ---------- */
 .exp-sets { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 14px; margin-top: 8px; }
 .exp-ok { margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: rgb(var(--acc-rgb) / .12); border: 1px solid rgb(var(--acc-rgb) / .4); }
+
+/* ---------- Estilo de juego (Análisis) ---------- */
+.st-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.st-roles { display: flex; flex-direction: column; gap: 6px; }
+.st-role { display: flex; align-items: center; gap: 10px; }
+.st-role small { color: var(--text-2); }
+.st-like { font-size: calc(15px * var(--fs)); display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.st-like b { font-size: calc(20px * var(--fs)); color: var(--neon); }
+.st-score { padding: 2px 8px; border-radius: 6px; background: rgb(var(--acc-rgb) / .18); border: 1px solid rgb(var(--acc-rgb) / .45); font-weight: 700; }
+.st-grid { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 22px; }
+@media (max-width: 1100px) { .st-grid { grid-template-columns: 1fr; } }
+.st-row { display: grid; grid-template-columns: 150px minmax(120px, 1fr) 70px 70px; gap: 10px; align-items: center; padding: 4px 0; font-size: calc(13px * var(--fs)); }
+.st-row:hover:not(.st-head) { background: rgb(var(--acc-rgb) / .06); border-radius: 6px; }
+.st-head { color: var(--text-2); font-size: calc(11px * var(--fs)); text-transform: uppercase; letter-spacing: .05em; }
+.st-axis { display: flex; justify-content: space-between; text-transform: none; letter-spacing: 0; }
+.st-l { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-v { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.st-p { text-align: right; font-variant-numeric: tabular-nums; }
+.st-track { position: relative; height: 14px; border-radius: 7px; background: var(--surface-2); }
+.st-mid { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--axis); }
+.st-bar { position: absolute; top: 4px; height: 6px; border-radius: 3px; }
+.st-bar.hi { background: var(--accent); }
+.st-bar.lo { background: rgb(var(--acc-rgb) / .45); }
+.st-dot { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--neon); box-shadow: 0 0 0 2px var(--surface), var(--glow); }
+.st-pro { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--text-2); box-shadow: 0 0 0 2px var(--surface); }
+.st-legend { display: flex; gap: 16px; font-size: calc(12px * var(--fs)); color: var(--text-2); margin: 2px 0 6px 160px; }
+.st-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.st-k-me { width: 10px; height: 10px; border-radius: 50%; background: var(--neon); display: inline-block; }
+.st-k-pro { width: 3px; height: 12px; border-radius: 2px; background: var(--text-2); display: inline-block; }
+.st-h { font-weight: 700; margin-bottom: 8px; }
+.st-sim { display: grid; grid-template-columns: 1fr 70px 40px; gap: 8px; align-items: center; width: 100%; padding: 7px 9px; margin-bottom: 4px;
+  border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; text-align: left; font: inherit; }
+.st-sim:hover { border-color: var(--accent); }
+.st-sim.on { border-color: var(--neon); box-shadow: var(--glow-soft); }
+.st-sim-n { display: flex; flex-direction: column; min-width: 0; }
+.st-sim-n b, .st-sim-n small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-meter { height: 6px; border-radius: 3px; background: var(--grid); overflow: hidden; }
+.st-meter i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.st-sim-v { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+.st-diff { margin: 0 0 6px; padding-left: 18px; font-size: calc(13px * var(--fs)); }
+.st-diff li { margin-bottom: 4px; }

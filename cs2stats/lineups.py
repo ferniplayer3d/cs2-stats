@@ -326,6 +326,13 @@ def process_file(f):
                 dups.append(Path(dup.split("|")[0]).name)
             else:
                 total += len(throws)
+            try:   # rasgos de estilo de los 10 jugadores (Análisis → Estilo de juego), una vez por demo
+                from . import estilo, heat
+                key = f"{Path(dup.split('|')[0]).name}|{dup.split('|')[-1]}" if dup else f"{f.name}|{d.name}"
+                if not estilo.has(key):
+                    estilo.save_pro(key, heat.analyze(str(d), mp), mp, d)
+            except Exception as e:
+                print("[estilo]", d.name, e)
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)

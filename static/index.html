@@ -86,6 +86,7 @@ window.cs2Look = (() => {
       <a href="#analisis" data-sub="an-mira">Mira y rapidez</a>
       <a href="#analisis" data-sub="an-impactos">Zonas de impacto</a>
       <a href="#analisis" data-sub="an-ventaja">Ventaja numérica</a>
+      <a href="#analisis" data-sub="an-estilo">Estilo y pros</a>
       <a href="#analisis" data-sub="an-roles">Rol por mapa</a>
     </div>
     <a href="#faceit" data-view="faceit" title="FACEIT"><svg class="fc-logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M23.999 2.705a.167.167 0 0 0-.312-.1 1141.27 1141.27 0 0 0-6.053 9.375H.218c-.221 0-.301.282-.11.352 7.227 2.73 17.667 6.836 23.5 9.134.15.06.39-.08.39-.18z"/></svg><span>FACEIT</span><em class="fc-side-lv" id="faceitBadge" hidden></em></a>
@@ -278,6 +279,11 @@ window.cs2Look = (() => {
   <details class="card fold" data-key="an-ventaja" id="an-ventaja" open>
     <summary><h2>Rendimiento según la ventaja <small class="tag" id="anAdvTag">jugadores vivos</small></h2></summary>
     <div id="anAdv"><div class="empty">Repasando tus rondas…</div></div>
+  </details>
+
+  <details class="card fold" data-key="an-estilo" id="an-estilo" open>
+    <summary><h2>Estilo de juego <small class="tag" id="anStyleTag">frente a los profesionales</small></h2></summary>
+    <div id="anStyle"><div class="empty">Midiendo tu estilo…</div></div>
   </details>
 
   <details class="card fold" data-key="an-roles" id="an-roles" open>
@@ -493,6 +499,7 @@ window.cs2Look = (() => {
 <script src="/static/xp.js"></script>
 <script src="/static/clips.js"></script>
 <script src="/static/buscador.js"></script>
+<script src="/static/estilo.js"></script>
 <script src="/static/replay.js"></script>
 <script src="/static/lineups.js"></script>
 </body>

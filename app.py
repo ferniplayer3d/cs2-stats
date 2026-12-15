@@ -595,6 +595,14 @@ def analysis_advantage():
     return jsonify(nivel.advantage(where, args))
 
 
+@app.get("/api/analysis/estilo")
+def analysis_estilo():
+    """Estilo de juego: tus 14 rasgos frente a los profesionales de demos\\pro y a quién te pareces."""
+    from cs2stats import estilo
+    where, args = _where()
+    return jsonify(estilo.profile(where, args))
+
+
 @app.get("/api/analysis/roles")
 def analysis_roles():
     from cs2stats import nivel
