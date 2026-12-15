@@ -8,6 +8,7 @@ por minuto, y un 429 deja la API en pausa el tiempo que diga.
 - /v3/profile?steam64_id=…          perfil (rangos, puntería, preaim, reacción, últimas partidas)
 - /v3/profile/matches?steam64_id=…  historial de partidas (mapa, resultado, origen: Premier, FACEIT…)
 """
+import collections
 import json
 import threading
 import time
@@ -19,9 +20,9 @@ from . import db
 
 BASE = "https://api-public.cs-prod.leetify.com"
 UA = "cs2stats-local"
-MIN_GAP = 1.05               # 60 por minuto como mucho
+PER_MIN = 55                 # su límite es 60 por minuto: se deja margen
 _lock = threading.Lock()
-_state = {"last": 0.0, "pause_until": 0.0}
+_state = {"calls": collections.deque(), "pause_until": 0.0}
 
 
 class NoKey(Exception):
@@ -42,18 +43,25 @@ def _request(path, params=None, k=None, timeout=12):
     if not k:
         raise NoKey()
     url = BASE + path + ("?" + urllib.parse.urlencode(params) if params else "")
-    with _lock:                                   # espaciado entre consultas (todas las hebras)
+    with _lock:                                   # como mucho PER_MIN consultas en 60 s (todas las hebras)
         now = time.time()
         if now < _state["pause_until"]:
             raise urllib.error.HTTPError(url, 429, "Límite de Leetify", {}, None)
-        wait = _state["last"] + MIN_GAP - now
-        if wait > 0:
-            time.sleep(wait)
-        _state["last"] = time.time()
+        calls = _state["calls"]
+        while calls and now - calls[0] > 60:
+            calls.popleft()
+        if len(calls) >= PER_MIN:
+            time.sleep(max(0.0, 60 - (now - calls[0]) + 0.05))
+            calls.popleft()
+        calls.append(time.time())
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Authorization": f"Bearer {k}", "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode())
+            body = r.read().decode()
+            # /api-key/validate responde «OK» en texto, no JSON
+            if "json" not in (r.headers.get("Content-Type") or ""):
+                return body
+            return json.loads(body)
     except urllib.error.HTTPError as e:
         if e.code == 429:
             try:
@@ -92,7 +100,8 @@ def profile(sid):
 
 
 def matches(sid):
-    """Historial de partidas: [{finished_at, data_source, outcome, map_name, rank, rank_type, …}] o None."""
+    """Historial de partidas con los 10 jugadores (pesado: ~180 KB por 100 partidas). Sin «outcome»: el resultado sale
+    de team_scores y del initial_team_number de cada jugador. Para mapa y resultado basta el perfil (recent_matches)."""
     try:
         d = _request("/v3/profile/matches", {"steam64_id": sid})
     except NoKey:

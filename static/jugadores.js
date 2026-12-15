@@ -140,8 +140,8 @@ window.Jugadores = (() => {
   // Los niveles de FACEIT que faltan se buscan por detrás: se vuelve a pedir la lista unas pocas veces
   function retryFaceit(el, d, again) {
     const n = +(el.dataset.fcr || 0);
-    if (!d || !d.faceit_pending) { el.dataset.fcr = 0; return; }
-    if (n >= 4) return;
+    if (!d || !(d.faceit_pending || d.map_pending)) { el.dataset.fcr = 0; return; }
+    if (n >= 6) return;
     el.dataset.fcr = n + 1;
     setTimeout(again, 3500);
   }

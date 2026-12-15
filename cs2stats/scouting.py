@@ -112,24 +112,27 @@ def from_faceit(pid=None, sid=None):
 
 
 def from_leetify(sid):
-    """Historial de Leetify (Premier, competitivo y FACEIT de los últimos meses)."""
+    """Últimas 100 partidas del perfil de Leetify (recent_matches: mapa, resultado y origen).
+    «matchmaking» es Premier y «matchmaking_competitive», competitivo; las de wingman no cuentan."""
     from . import leetify
     if not sid or not leetify.key():
         return None
     def fetch():
-        ms = leetify.matches(sid)
-        if ms is None:
-            return None
+        d = leetify.profile(sid)
+        if d.get("_missing"):
+            return {"none": True}
+        if d.get("_error") or d.get("_nokey"):
+            return None                       # fallo de red o sin clave: no se guarda
         maps = defaultdict(lambda: {"n": 0, "w": 0})
-        for m in ms:
+        for m in d.get("recent_matches") or []:
             mp = norm_map(m.get("map_name"))
             out = str(m.get("outcome") or "").lower()
-            if not mp or out not in ("win", "loss", "tie", "won", "lost", "draw"):
+            if not mp or "wingman" in str(m.get("data_source") or "") or out not in ("win", "loss", "tie"):
                 continue
             maps[mp]["n"] += 1
-            maps[mp]["w"] += out in ("win", "won")
+            maps[mp]["w"] += out == "win"
         return _rec(dict(maps), "leetify") or {"none": True}
-    d = _cached(f"leetify:{sid}", fetch)
+    d = _cached(f"leetify2:{sid}", fetch)
     return None if not d or d.get("none") else d
 
 
@@ -410,15 +413,36 @@ def premier_plan(mates=()):
             "sources": sorted({r["source"] for r in recs if r}), "leetify_key": bool(__import__("cs2stats.leetify", fromlist=["key"]).key())}
 
 
+_mem = {}            # steamid → (mapas del jugador, cuándo): lo ya buscado en esta sesión
+_busy = set()
+
+
+def _fill(sids):
+    for sid in sids:
+        try:
+            _mem[sid] = (player(sid, None, "leetify"), time.time())
+        except Exception:
+            traceback.print_exc()
+        finally:
+            _busy.discard(sid)
+
+
 def on_map(steamids, mp):
-    """Historial de cada jugador en el mapa (para la lista de jugadores al cargar el mapa)."""
+    """Historial de cada jugador en el mapa (lista de jugadores al cargar el mapa). No hace esperar: lo que no está
+    aún se busca en segundo plano y sale en la siguiente actualización de la tarjeta (cada pocos segundos)."""
     mp = norm_map(mp)
     if not mp:
         return {}
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        recs = dict(zip(steamids, ex.map(lambda s: player(s, None, "leetify"), steamids)))
+    todo = [s for s in steamids if (s not in _mem or time.time() - _mem[s][1] > TTL) and s not in _busy]
+    if todo:
+        _busy.update(todo)
+        # De 4 en 4, como el resto de consultas (Leetify y FACEIT tienen límites por minuto)
+        groups = [todo[i::4] for i in range(min(4, len(todo)))]
+        for g in groups:
+            threading.Thread(target=_fill, args=(g,), daemon=True, name="scouting-mapa").start()
     out = {}
-    for s, rec in recs.items():
+    for s in steamids:
+        rec = (_mem.get(s) or (None,))[0]
         if not rec:
             continue
         x = rec["maps"].get(mp) or {"n": 0, "w": 0}

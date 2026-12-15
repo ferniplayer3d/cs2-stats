@@ -119,4 +119,9 @@ def enrich(out):
         p["on_map"] = {**onmap[s], "map": mp} if s in onmap else None
     out["faceit_key"] = bool(faceit.api_key())
     out["faceit_pending"] = pending
+    try:
+        from . import scouting
+        out["map_pending"] = bool(scouting._busy & set(ids))     # el mapa de algunos aún se está buscando
+    except Exception:
+        out["map_pending"] = False
     return out
