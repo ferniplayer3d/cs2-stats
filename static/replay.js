@@ -712,7 +712,10 @@
     const el = $("#rpRounds"); if (!S.meta) return;
     el.innerHTML = S.meta.rounds.map(r => {
       const won = r.my_side && r.winner === r.my_side;
-      return `<button class="hr ${won ? "W" : "L"}${r.n === S.n ? " on" : ""}${r.n === 13 ? " half" : ""}${S.noteRounds.has(r.n) ? " noted" : ""}" data-n="${r.n}" title="Ronda ${r.n} · ${won ? "ganada" : "perdida"} · ${REASON[r.reason] || r.reason || ""} · ${r.my_kills} kills tuyas · eras ${r.my_side || "?"}${S.noteRounds.has(r.n) ? " · con dibujos o notas" : ""}">${r.n}${r.my_kills ? `<sup>${r.my_kills}</sup>` : ""}</button>`;
+      const tt = `Ronda ${r.n} · ${won ? "ganada" : "perdida"} · ${REASON[r.reason] || r.reason || ""} · ${r.my_kills} kills tuyas · eras ${r.my_side || "?"}`;
+      // con notas: el título ya traducido + el aviso (el traductor no conoce la frase completa)
+      const title = S.noteRounds.has(r.n) ? `${I18N.t(tt)} · ${I18N.lang === "en" ? "has drawings or notes" : "con dibujos o notas"}` : tt;
+      return `<button class="hr ${won ? "W" : "L"}${r.n === S.n ? " on" : ""}${r.n === 13 ? " half" : ""}${S.noteRounds.has(r.n) ? " noted" : ""}" data-n="${r.n}" title="${esc(title)}">${r.n}${r.my_kills ? `<sup>${r.my_kills}</sup>` : ""}</button>`;
     }).join("");
     el.onclick = e => { const b = e.target.closest("button[data-n]"); if (b) openRound(+b.dataset.n); };
     const on = el.querySelector(".on");

@@ -9,8 +9,12 @@ const Wrapped = (() => {
   let D = null, idx = 0, timer = null, paused = false;
   const SLIDE_MS = 8000;
   const MES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-  const longDate = s => s ? new Date(s).toLocaleDateString("es-ES", { day: "numeric", month: "long" }) : "";
-  const hourTxt = h => h == null ? "" : h >= 6 && h < 13 ? "por la mañana" : h < 15 ? "a mediodía" : h < 21 ? "por la tarde" : h < 24 && h >= 21 ? "por la noche" : "de madrugada";
+  // Frases con negritas dentro: el traductor de la página va nodo a nodo, así que se escriben en los dos idiomas
+  const EN = () => window.I18N && I18N.lang === "en", wL = (es, en) => EN() ? en : es;
+  const longDate = s => s ? new Date(s).toLocaleDateString(EN() ? "en-GB" : "es-ES", { day: "numeric", month: "long" }) : "";
+  const hourTxt = h => h == null ? "" : h >= 6 && h < 13 ? wL("por la mañana", "in the morning") : h < 15 ? wL("a mediodía", "around midday") : h < 21 ? wL("por la tarde", "in the afternoon") : h < 24 && h >= 21 ? wL("por la noche", "in the evening") : wL("de madrugada", "late at night");
+  const MONTH_EN = { enero: "January", febrero: "February", marzo: "March", abril: "April", mayo: "May", junio: "June", julio: "July", agosto: "August", septiembre: "September", octubre: "October", noviembre: "November", diciembre: "December" };
+  const DAY_EN = { lunes: "Mondays", martes: "Tuesdays", "miércoles": "Wednesdays", jueves: "Thursdays", viernes: "Fridays", "sábado": "Saturdays", "sábados": "Saturdays", domingo: "Sundays", domingos: "Sundays" };
 
   async function get(year) {
     D = await api("/api/wrapped" + (year ? "?year=" + year : ""));
@@ -57,13 +61,13 @@ const Wrapped = (() => {
   function slides(d) {
     const T = d.totals, P = d.prev, S = [];
     S.push(["intro", `<div class="wr-kicker">Tu año en CS2</div><div class="wr-huge">${d.year}</div>
-      <div class="wr-line">${d.name ? `<b translate="no">${esc(d.name)}</b>, ` : ""}jugaste <b>${thou(T.matches)}</b> partidas en <b>${d.days_played}</b> días.</div>
-      <div class="wr-line">Eso son unas <b>${dec(T.hours, 0)} horas</b> dentro del servidor y <b>${thou(T.rounds)}</b> rondas.</div>`]);
+      <div class="wr-line" translate="no">${d.name ? `<b>${esc(d.name)}</b>, ` : ""}${wL(`jugaste <b>${thou(T.matches)}</b> partidas en <b>${d.days_played}</b> días.`, `you played <b>${thou(T.matches)}</b> matches on <b>${d.days_played}</b> days.`)}</div>
+      <div class="wr-line" translate="no">${wL(`Eso son unas <b>${dec(T.hours, 0)} horas</b> dentro del servidor y <b>${thou(T.rounds)}</b> rondas.`, `That's about <b>${dec(T.hours, 0)} hours</b> in game and <b>${thou(T.rounds)}</b> rounds.`)}</div>`]);
     const wrDiff = P ? T.winrate - P.winrate : null;
     S.push(["win", `<div class="wr-kicker">Victorias</div><div class="wr-huge">${thou(T.wins)}</div>
-      <div class="wr-line">Ganaste el <b>${dec(T.winrate, 1)} %</b> de tus partidas: ${T.wins} victorias, ${T.losses} derrotas${T.ties ? ` y ${T.ties} empates` : ""}.</div>
+      <div class="wr-line" translate="no">${wL(`Ganaste el <b>${dec(T.winrate, 1)} %</b> de tus partidas: ${T.wins} victorias, ${T.losses} derrotas${T.ties ? ` y ${T.ties} empates` : ""}.`, `You won <b>${dec(T.winrate, 1)}%</b> of your matches: ${T.wins} wins, ${T.losses} losses${T.ties ? ` and ${T.ties} draws` : ""}.`)}</div>
       <div class="wr-bar3"><i class="w" style="flex:${T.wins}"></i><i class="t" style="flex:${T.ties}"></i><i class="l" style="flex:${T.losses}"></i></div>
-      ${wrDiff != null ? `<div class="wr-line muted">${Math.abs(wrDiff) < 0.5 ? `Igual que en ${d.year - 1}` : `${sgn(wrDiff, 1)} puntos que en ${d.year - 1} (${dec(P.winrate, 1)} %)`}.</div>` : ""}`]);
+      ${wrDiff != null ? `<div class="wr-line muted" translate="no">${Math.abs(wrDiff) < 0.5 ? wL(`Igual que en ${d.year - 1}`, `Same as in ${d.year - 1}`) : wL(`${sgn(wrDiff, 1)} puntos que en ${d.year - 1} (${dec(P.winrate, 1)} %)`, `${sgn(wrDiff, 1)} points vs ${d.year - 1} (${dec(P.winrate, 1)}%)`)}.</div>` : ""}`]);
     S.push(["nums", `<div class="wr-kicker">Tus números</div>
       <div class="wr-tiles">
         <div><b>${thou(T.kills)}</b><span>bajas</span></div><div><b>${T.kd != null ? dec(T.kd, 2) : "—"}</b><span>K/D</span></div>
@@ -76,15 +80,15 @@ const Wrapped = (() => {
       const p = d.premier, df = p.end - p.start, t = premierTier(p.peak);
       S.push(["premier", `<div class="wr-kicker">Premier</div>
         <div class="wr-prem"><span>${thou(p.start)}</span><span class="wr-arrow">→</span><span class="wr-prem-end" style="color:${premierTier(p.end).color}">${thou(p.end)}</span></div>
-        <div class="wr-line">${df >= 0 ? `Subiste <b class="up">${thou(df)}</b> puntos` : `Bajaste <b class="down">${thou(-df)}</b> puntos`} en ${p.n} partidas con Premier.</div>
-        <div class="wr-line">Tu máximo: <b style="color:${t.color}">${thou(p.peak)}</b>, el ${longDate(p.peak_at)}.${p.best_gain ? ` Tu mejor subida en una partida: <b class="up">+${thou(p.best_gain)}</b>.` : ""}</div>
+        <div class="wr-line" translate="no">${df >= 0 ? wL(`Subiste <b class="up">${thou(df)}</b> puntos`, `You climbed <b class="up">${thou(df)}</b> points`) : wL(`Bajaste <b class="down">${thou(-df)}</b> puntos`, `You dropped <b class="down">${thou(-df)}</b> points`)} ${wL(`en ${p.n} partidas con Premier.`, `over ${p.n} Premier matches.`)}</div>
+        <div class="wr-line" translate="no">${wL("Tu máximo", "Your peak")}: <b style="color:${t.color}">${thou(p.peak)}</b>, ${wL("el", "on")} ${longDate(p.peak_at)}.${p.best_gain ? ` ${wL("Tu mejor subida en una partida", "Your best gain in one match")}: <b class="up">+${thou(p.best_gain)}</b>.` : ""}</div>
         ${spark(p.line)}`]);
     }
     if (d.maps.length) {
       const fav = d.maps[0], max = fav.n;
       S.push(["maps", `<div class="wr-kicker">Mapas</div>
-        <div class="wr-line">Tu mapa: <b>${esc(MAPS(fav.map))}</b>, ${fav.n} partidas (${dec(fav.winrate, 0)} % ganadas).</div>
-        ${d.best_map && d.best_map.map !== fav.map ? `<div class="wr-line">Donde mejor te fue: <b>${esc(MAPS(d.best_map.map))}</b>, ${dec(d.best_map.winrate, 0)} % de victorias.</div>` : d.best_map ? `<div class="wr-line">Y además es donde mejor te fue.</div>` : ""}
+        <div class="wr-line" translate="no">${wL(`Tu mapa: <b>${esc(MAPS(fav.map))}</b>, ${fav.n} partidas (${dec(fav.winrate, 0)} % ganadas).`, `Your map: <b>${esc(MAPS(fav.map))}</b>, ${fav.n} matches (${dec(fav.winrate, 0)}% won).`)}</div>
+        ${d.best_map && d.best_map.map !== fav.map ? `<div class="wr-line" translate="no">${wL(`Donde mejor te fue: <b>${esc(MAPS(d.best_map.map))}</b>, ${dec(d.best_map.winrate, 0)} % de victorias.`, `Your best: <b>${esc(MAPS(d.best_map.map))}</b>, ${dec(d.best_map.winrate, 0)}% wins.`)}</div>` : d.best_map ? `<div class="wr-line">Y además es donde mejor te fue.</div>` : ""}
         <div class="wr-maps">${d.maps.slice(0, 6).map(m => `<div class="wr-map" title="${esc(MAPS(m.map))}: ${m.n} partidas, ${m.wins} ganadas (${dec(m.winrate, 0)} %)">
           <span>${esc(MAPS(m.map))}</span><span class="wr-mbar"><i style="width:${100 * m.n / max}%"></i></span><small>${m.n}</small></div>`).join("")}</div>
         ${d.worst_map ? `<div class="wr-line muted">El que se te atragantó: ${esc(MAPS(d.worst_map.map))} (${dec(d.worst_map.winrate, 0)} %).</div>` : ""}`]);
@@ -92,27 +96,27 @@ const Wrapped = (() => {
     const mx = Math.max(...d.months, 1);
     S.push(["cal", `<div class="wr-kicker">Cuándo jugaste</div>
       <div class="wr-months">${d.months.map((n, i) => `<div class="wr-mo" title="${MES[i]}: ${n} partidas"><i style="height:${Math.max(n ? 4 : 0, 100 * n / mx)}%"></i><small>${MES[i]}</small></div>`).join("")}</div>
-      <div class="wr-line">Tu mes fue <b>${esc(d.fav_month || "")}</b>. Juegas sobre todo los <b>${esc(d.fav_day || "")}</b> ${hourTxt(d.fav_hour)}.</div>
-      ${d.busiest ? `<div class="wr-line">El ${longDate(d.busiest.date)} jugaste <b>${d.busiest.n}</b> partidas seguidas.</div>` : ""}`]);
+      <div class="wr-line" translate="no">${wL(`Tu mes fue <b>${esc(d.fav_month || "")}</b>. Juegas sobre todo los <b>${esc(d.fav_day || "")}</b> ${hourTxt(d.fav_hour)}.`, `Your month was <b>${esc(MONTH_EN[d.fav_month] || d.fav_month || "")}</b>. You mostly play on <b>${esc(DAY_EN[d.fav_day] || d.fav_day || "")}</b> ${hourTxt(d.fav_hour)}.`)}</div>
+      ${d.busiest ? `<div class="wr-line" translate="no">${wL(`El ${longDate(d.busiest.date)} jugaste <b>${d.busiest.n}</b> partidas.`, `On ${longDate(d.busiest.date)} you played <b>${d.busiest.n}</b> matches.`)}</div>` : ""}`]);
     const sw = d.streaks.win, sl = d.streaks.loss;
     S.push(["streak", `<div class="wr-kicker">Rachas</div><div class="wr-huge">${sw.n}</div>
-      <div class="wr-line">victorias seguidas, tu mejor racha (${shortDate(sw.from)} – ${shortDate(sw.to)}).</div>
-      ${sl.n ? `<div class="wr-line muted">La peor: ${sl.n} derrotas seguidas (${shortDate(sl.from)} – ${shortDate(sl.to)}). Pasó.</div>` : ""}
-      ${d.longest ? `<div class="wr-line">La partida más larga: ${esc(MAPS(d.longest.map))} ${d.longest.my_score}–${d.longest.enemy_score}, el ${longDate(d.longest.played_at)}.</div>` : ""}`]);
+      <div class="wr-line" translate="no">${wL(`victorias seguidas, tu mejor racha (${shortDate(sw.from)} – ${shortDate(sw.to)}).`, `wins in a row, your best streak (${shortDate(sw.from)} – ${shortDate(sw.to)}).`)}</div>
+      ${sl.n ? `<div class="wr-line muted" translate="no">${wL(`La peor: ${sl.n} derrotas seguidas (${shortDate(sl.from)} – ${shortDate(sl.to)}). Pasó.`, `The worst: ${sl.n} losses in a row (${shortDate(sl.from)} – ${shortDate(sl.to)}). It's over.`)}</div>` : ""}
+      ${d.longest ? `<div class="wr-line" translate="no">${wL(`La partida más larga: ${esc(MAPS(d.longest.map))} ${d.longest.my_score}–${d.longest.enemy_score}, el ${longDate(d.longest.played_at)}.`, `The longest match: ${esc(MAPS(d.longest.map))} ${d.longest.my_score}–${d.longest.enemy_score}, on ${longDate(d.longest.played_at)}.`)}</div>` : ""}`]);
     if (d.nemesis || d.mates?.length || d.victim) {
       S.push(["people", `<div class="wr-kicker">La gente</div>
-        ${d.mates?.length ? `<div class="wr-person"><span class="wr-tag">Compañero</span><b translate="no">${esc(d.mates[0].name)}</b><span>${d.mates[0].n} partidas juntos, ${dec(d.mates[0].winrate, 0)} % ganadas</span></div>` : ""}
-        ${d.nemesis ? `<div class="wr-person"><span class="wr-tag bad">Némesis</span><b translate="no">${esc(d.nemesis.name)}</b><span>te mató ${d.nemesis.n} veces${d.nemesis.you_killed ? `; tú a él, ${d.nemesis.you_killed}` : ""}</span></div>` : ""}
-        ${d.victim ? `<div class="wr-person"><span class="wr-tag good">Tu víctima</span><b translate="no">${esc(d.victim.name)}</b><span>cayó ${d.victim.n} veces ante ti</span></div>` : ""}
+        ${d.mates?.length ? `<div class="wr-person"><span class="wr-tag">Compañero</span><b translate="no">${esc(d.mates[0].name)}</b><span translate="no">${wL(`${d.mates[0].n} partidas juntos, ${dec(d.mates[0].winrate, 0)} % ganadas`, `${d.mates[0].n} matches together, ${dec(d.mates[0].winrate, 0)}% won`)}</span></div>` : ""}
+        ${d.nemesis ? `<div class="wr-person"><span class="wr-tag bad">Némesis</span><b translate="no">${esc(d.nemesis.name)}</b><span translate="no">${wL(`te mató ${d.nemesis.n} veces${d.nemesis.you_killed ? `; tú a él, ${d.nemesis.you_killed}` : ""}`, `killed you ${d.nemesis.n} times${d.nemesis.you_killed ? `; you got them ${d.nemesis.you_killed}` : ""}`)}</span></div>` : ""}
+        ${d.victim ? `<div class="wr-person"><span class="wr-tag good">Tu víctima</span><b translate="no">${esc(d.victim.name)}</b><span translate="no">${wL(`cayó ${d.victim.n} veces ante ti`, `you killed them ${d.victim.n} times`)}</span></div>` : ""}
         <div class="wr-line muted">Sale de tus partidas con demo.</div>`]);
     }
     if (d.best_match || d.best_play) {
       const b = d.best_match, j = d.best_play;
       S.push(["best", `<div class="wr-kicker">Lo mejor del año</div>
         ${b ? `<div class="wr-best"><span class="wr-tag">Mejor partida</span><b>${esc(MAPS(b.map))} ${b.my_score}–${b.enemy_score}</b>
-          <span>rating <b>${dec(b.rating, 2)}</b> · ${b.kills}/${b.deaths} · ${longDate(b.played_at)}</span>
+          <span translate="no">rating <b>${dec(b.rating, 2)}</b> · ${b.kills}/${b.deaths} · ${longDate(b.played_at)}</span>
           <button class="btn sm ghost" data-go="match" data-id="${b.id}">Ver partida</button></div>` : ""}
-        ${j ? `<div class="wr-best"><span class="wr-tag gold">Mejor jugada</span><b>${esc(j.big)} en ${esc(MAPS(j.map))}</b>
+        ${j ? `<div class="wr-best"><span class="wr-tag gold">Mejor jugada</span><b translate="no">${esc(j.big)} ${wL("en", "on")} ${esc(MAPS(j.map))}</b>
           <span>ronda ${j.round} · ${esc(j.tags.join(" · "))}</span>
           <span class="wr-best-btns"><button class="btn sm" data-go="replay">▶ Replay</button><button class="btn sm ghost" data-go="clip">🎬 Clip</button></span></div>` : ""}`]);
     }

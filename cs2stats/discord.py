@@ -104,8 +104,34 @@ def _payload(text="", embeds=None):
     return p
 
 
+def _t(s):
+    try:
+        from . import i18n
+        return i18n.t(s)
+    except Exception:
+        return s
+
+
+def _en():
+    try:
+        from . import i18n
+        return i18n.lang() == "en"
+    except Exception:
+        return False
+
+
+def _dec(v, nd=2):    # 1,02 en español; 1.02 en inglés
+    s = f"{v:.{nd}f}"
+    return s if _en() else s.replace(".", ",")
+
+
+def _thou(v):         # 18.883 / 18,883
+    s = f"{v:,}"
+    return s if _en() else s.replace(",", ".")
+
+
 def test():
-    return _post(_payload("✅ **CS2 STATS** ya puede enviar a este canal: clips, tarjetas y resúmenes de tus partidas."))
+    return _post(_payload(_t("✅ **CS2 STATS** ya puede enviar a este canal: clips, tarjetas y resúmenes de tus partidas.")))
 
 
 def send_bytes(data, name, mime, text=""):
@@ -180,26 +206,27 @@ def match_embed(mid):
         raise DiscordError("Esa partida no existe")
     m = m[0]
     res = {"W": ("Victoria", 0x2ecc71), "L": ("Derrota", 0xe74c3c), "T": ("Empate", 0xf1c40f)}.get(m["result"], ("Partida", 0x9b59b6))
+    res = (_t(res[0]), res[1])
     fields = [{"name": "K / D / A", "value": f"{m['kills'] or 0} / {m['deaths'] or 0} / {m['assists'] or 0}", "inline": True}]
     if m.get("adr") is not None:
         fields.append({"name": "ADR", "value": f"{m['adr']:.0f}", "inline": True})
     if m.get("hs_pct") is not None:
         fields.append({"name": "HS", "value": f"{m['hs_pct']:.0f} %", "inline": True})
     if m.get("rating") is not None:
-        fields.append({"name": "Rating", "value": f"{m['rating']:.2f}".replace(".", ","), "inline": True})
+        fields.append({"name": "Rating", "value": _dec(m['rating']), "inline": True})
     if m.get("mvps"):
         fields.append({"name": "MVP", "value": str(m["mvps"]), "inline": True})
     if m.get("premier_new"):
         d = (m["premier_new"] or 0) - (m["premier_old"] or m["premier_new"])
-        fields.append({"name": "Premier", "value": f"{m['premier_new']:,}".replace(",", ".") + (f" ({'+' if d >= 0 else ''}{d})" if d else ""), "inline": True})
+        fields.append({"name": "Premier", "value": _thou(m['premier_new']) + (f" ({'+' if d >= 0 else ''}{d})" if d else ""), "inline": True})
     try:
         from . import jugadas
         best = jugadas.search(f"m.id = {int(mid)}", (), {"who": "me", "limit": 1}).get("items") or []
         if best and best[0]["score"] >= 3:
-            fields.append({"name": "Mejor jugada", "value": f"{best[0]['big']} en la ronda {best[0]['round']}", "inline": False})
+            fields.append({"name": _t("Mejor jugada"), "value": _t(f"{best[0]['big']} en la ronda {best[0]['round']}"), "inline": False})
     except Exception:
         pass
-    return {"title": f"{res[0]} en {MAP(m['map'])} · {m['my_score']}–{m['enemy_score']}", "color": res[1], "fields": fields,
+    return {"title": _t(f"{res[0]} en {MAP(m['map'])} · {m['my_score']}–{m['enemy_score']}"), "color": res[1], "fields": fields,
             "footer": {"text": "CS2 STATS"}, "timestamp": (m["played_at"] or datetime.now().isoformat())[:19]}
 
 

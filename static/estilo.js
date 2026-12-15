@@ -28,8 +28,9 @@ function renderStyle() {
     const vsLobby = !hasPro || a.pct == null, p = vsLobby ? a.lobby_pct : a.pct;   // «Ciega rivales»: las demos de HLTV no lo traen
     const pv = pro ? pro.attrs[a.key] : null, pp = pro ? pro.pct[a.key] : null;
     const left = p == null ? 50 : Math.min(p, 50), width = p == null ? 0 : Math.abs(p - 50);
-    const tip = `${a.label}: ${a.desc}.\nTú: ${stFmt(a.key, a.value)}${p != null ? ` · percentil ${p}${vsLobby ? " entre los jugadores de tus partidas" : " entre los pros"}` : ""}`
-      + (a.pro != null ? `\nMedia de los pros: ${stFmt(a.key, a.pro)}` : "") + (a.lobby != null ? `\nMedia de tus partidas: ${stFmt(a.key, a.lobby)}` : "")
+    const T_ = s => window.I18N ? I18N.t(s) : s;   // el título va por líneas: cada una se traduce sola
+    const tip = [`${T_(a.label)}: ${T_(a.desc)}.`, T_(`Tú: ${stFmt(a.key, a.value)}`) + (p != null ? T_(` · percentil ${p}${vsLobby ? " entre los jugadores de tus partidas" : " entre los pros"}`) : ""),
+      a.pro != null ? T_(`Media de los pros: ${stFmt(a.key, a.pro)}`) : "", a.lobby != null ? T_(`Media de tus partidas: ${stFmt(a.key, a.lobby)}`) : ""].filter(Boolean).join("\n")
       + (pv != null ? `\n${pro.name}: ${stFmt(a.key, pv)}` : "") + (a.key === "react" ? "\n(menos es mejor: la barra ya va al revés)" : "");
     return `<div class="st-row" title="${esc(tip)}">
       <span class="st-l">${esc(a.label)}${hasPro && vsLobby ? ` <small class="muted" title="Frente a los jugadores de tus partidas">*</small>` : ""}</span>
@@ -57,7 +58,7 @@ function renderStyle() {
           <span class="st-sim-n"><b translate="no">${esc(s.name)}</b><small class="muted" translate="no">${esc(s.team || "")}</small></span>
           <span class="st-meter"><i style="width:${s.score}%"></i></span><span class="st-sim-v">${dec(s.score, 0)} %</span></button>`).join("")}
         ${pro ? `<div class="st-h" style="margin-top:12px">Lo que más os separa</div>
-          <ul class="st-diff">${pro.diff.map(x => `<li><b>${esc(x.label)}</b>: tú ${stFmt(x.key, x.me)}, ${esc(pro.name)} ${stFmt(x.key, x.pro)}</li>`).join("")}</ul>
+          <ul class="st-diff">${pro.diff.map(x => `<li><b>${esc(x.label)}</b><span translate="no">: ${I18N.lang === "en" ? "you" : "tú"} ${stFmt(x.key, x.me)}, ${esc(pro.name)} ${stFmt(x.key, x.pro)}</span></li>`).join("")}</ul>
           <small class="muted">${pro.rounds} rondas suyas en ${pro.maps.map(m => MAPS(m)).join(", ")}</small>` : ""}
       </div>` : `<div class="st-side"><div class="st-h">Compárate con los profesionales</div>
         <p class="aim-note">Deja demos de HLTV (botón «GOTV Demo», el .rar tal cual) en la carpeta demos\\pro: la app saca de ellas los lineups y el estilo de sus 10 jugadores. Hacen falta al menos 10 profesionales con 2 mapas.${d.pro_demos ? ` Ahora hay ${d.pro_demos} demos y ${d.pros} profesionales con datos suficientes.` : ""}</p>

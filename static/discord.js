@@ -9,6 +9,7 @@ const Discord = (() => {
   const post = (body) => fetch("/api/discord/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
     .then(r => r.json().then(j => { if (!r.ok || j.error) throw new Error(j.error || r.status); return j; }));
   async function refresh() { try { st = await api("/api/discord"); } catch { } return st; }
+  const tx = s => (s && window.I18N ? I18N.t(s) : s);   // lo que va a Discord, en el idioma de la app
   async function run(label, fn) {
     if (!st.ready) { toast("Primero pon tu webhook en Configuración → Discord", 5000); settingsPage = "discord"; openSettings(); return; }
     if (busy) { toast("Ya se está enviando algo a Discord"); return; }
@@ -17,10 +18,10 @@ const Discord = (() => {
     catch (e) { toast("Discord: " + e.message, 7000); return false; }
     finally { busy = false; }
   }
-  const sendFile = (path, text = "") => run("Enviando a Discord (si pasa de 10 MB se comprime antes)", () => post({ path, text }));
-  const sendMatch = (id, text = "") => run("Enviando el resumen a Discord", () => post({ match: id, text }));
+  const sendFile = (path, text = "") => run("Enviando a Discord (si pasa de 10 MB se comprime antes)", () => post({ path, text: tx(text) }));
+  const sendMatch = (id, text = "") => run("Enviando el resumen a Discord", () => post({ match: id, text: tx(text) }));
   const sendImage = (blob, text = "", name = "cs2stats.png") => run("Enviando la imagen a Discord", async () => {
-    const f = new FormData(); f.append("file", blob, name); f.append("text", text);
+    const f = new FormData(); f.append("file", blob, name); f.append("text", tx(text));
     const r = await fetch("/api/discord/send", { method: "POST", body: f }); const j = await r.json();
     if (!r.ok || j.error) throw new Error(j.error || r.status); return j;
   });
