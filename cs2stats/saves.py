@@ -3,6 +3,7 @@
 - Clips 2D  (setting clips_dir; el codificador en Rust de la app la lee de data\\clips_dir.txt, ver clipenc.py)
 - Clips 3D  (setting clips3d_dir; sin elegir, la misma que los clips 2D, como antes)
 - Tarjetas PNG (setting png_dir; sin elegir, Imágenes\\CS2 FerniPlayer)
+- Exportaciones (setting export_dir; Excel, CSV o JSON de tus datos, ver exportar.py)
 
 La primera vez que se guarda algo de cada tipo (o tras «Volver a la carpeta por defecto») sale el selector
 de carpeta de Windows para elegirla; desde entonces se guarda ahí directamente.
@@ -23,16 +24,19 @@ from .i18n import t
 
 NO_WINDOW = 0x08000000
 VIDEO_EXT = (".mp4", ".webm", ".mkv")
+EXPORT_EXT = (".xlsx", ".zip", ".json")
 KINDS = {
     "clips2d": {"label": "Clips 2D", "setting": "clips_dir", "what": "los clips 2D", "ext": VIDEO_EXT},
     "clips3d": {"label": "Clips 3D", "setting": "clips3d_dir", "what": "los clips 3D", "ext": VIDEO_EXT},
     "png": {"label": "Tarjetas PNG", "setting": "png_dir", "what": "las tarjetas PNG", "ext": (".png",)},
+    "exports": {"label": "Exportaciones", "setting": "export_dir", "what": "las exportaciones de tus datos", "ext": EXPORT_EXT},
     # Copias de la base de datos (utils_extra.py): sin carpeta elegida no se hacen copias automáticas
     "backups": {"label": "Copias de seguridad", "setting": "backup_dir", "what": "las copias de seguridad",
                 "ext": (".db",)},
 }
 FILTER = {".mp4": "Vídeo MP4 (*.mp4)|*.mp4", ".webm": "Vídeo WebM (*.webm)|*.webm", ".mkv": "Vídeo MKV (*.mkv)|*.mkv",
-          ".png": "Imagen PNG (*.png)|*.png"}
+          ".png": "Imagen PNG (*.png)|*.png", ".xlsx": "Libro de Excel (*.xlsx)|*.xlsx",
+          ".zip": "Archivos CSV en un ZIP (*.zip)|*.zip", ".json": "Archivo JSON (*.json)|*.json"}
 
 
 def _shell_folder(name, fallback):
@@ -52,6 +56,8 @@ def default(kind):
         return folder("clips2d")
     if kind == "backups":
         return _shell_folder("Personal", "Documents") / "CS2 STATS copias"
+    if kind == "exports":
+        return _shell_folder("Personal", "Documents") / "CS2 STATS exportaciones"
     return _shell_folder("My Pictures", "Pictures") / "CS2 FerniPlayer"
 
 
@@ -171,9 +177,9 @@ def remember(p):
 
 
 def allowed(p):
-    """¿Puede la app enseñar/abrir este archivo? Solo vídeos e imágenes suyos."""
+    """¿Puede la app enseñar/abrir este archivo? Solo vídeos, imágenes y exportaciones suyos."""
     p = Path(p)
-    if p.suffix.lower() not in VIDEO_EXT + (".png",) or not p.is_file():
+    if p.suffix.lower() not in VIDEO_EXT + (".png",) + EXPORT_EXT or not p.is_file():
         return False
     if str(p) in _known():
         return True

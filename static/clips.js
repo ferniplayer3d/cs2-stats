@@ -69,7 +69,8 @@ async function clipSegment(h, onWait) {
   const E = Replay.engine, TR = E.TR, src = await clipSource(h.match_id, onWait);
   const hit = src.meta.rounds.find(r => r.start != null && r.start <= h.tick && h.tick <= r.end);
   const rd = await src.round(hit ? hit.n : h.round);
-  const me = rd.players.find(p => p.me);
+  // el jugador de la jugada: tú, o el que se eligió en el Buscador de jugadas (compañero o rival)
+  const me = (h.sid && rd.players.find(p => p.id === h.sid)) || rd.players.find(p => p.me);
   const mine = rd.kills.filter(k => me && k.a === me.id && !k.tk);
   let t0 = Math.max(rd.freeze_end - TR, h.tick), t1;
   if (mine.length) t0 = Math.min(t0, mine[0].t - 3 * TR);
@@ -242,7 +243,7 @@ function drawGameFrame(g, L, T, seg, st, frac) {
   const F = L.feed, feed = rd.kills.filter(k => k.t <= t && t - k.t < 6 * TR).slice(-6);
   g.font = "700 22px 'Segoe UI', system-ui, sans-serif"; g.fillStyle = "#8d82a0"; g.fillText("BAJAS", F.x, F.y - 14);
   feed.forEach((k, i) => {
-    const A = rd.byId[k.a], Vv = rd.byId[k.v], mineRow = (A && A.me) || (Vv && Vv.me), y = F.y + i * 64;
+    const A = rd.byId[k.a], Vv = rd.byId[k.v], pid = seg.me?.id, mineRow = !!pid && (k.a === pid || k.v === pid), y = F.y + i * 64;
     const age = (t - k.t) / TR, a = Math.min(1, age * 6) * (age > 5.4 ? Math.max(0, (6 - age) / 0.6) : 1);
     g.save(); g.globalAlpha = a; g.translate((1 - easeOut(age * 5)) * 40, 0);
     g.fillStyle = mineRow ? T.rgb(T.a2, .35) : "rgba(0,0,0,.42)"; rrect(g, F.x, y, F.w, 54, 10); g.fill();
@@ -1106,6 +1107,7 @@ async function startClip3D(moments) {
       const s = await clipSegment(h, () => { $("#c3Status").textContent = "Preparando la repetición de la partida…"; });
       // «Completo» llega hasta tu última baja aunque pase de 60 s (el tope del 2D dejaba fuera bajas tardías)
       items.push({ match_id: h.match_id, round: h.round, t0: Math.round(s.t0), t1: Math.round(c3Opts.cuts === "full" ? s.t1full : s.t1),
+                   pov: h.me === false && s.me ? s.me.name : null,   // otro jugador (Buscador de jugadas)
                    cuts: c3Opts.cuts === "full" ? null : clipCuts(s),   // tramos importantes (o la jugada entera)
                    title: MOM_LABEL(h), sub: (h.tags || []).join(" · ") });   // textos (Configuración → Clips)
     }

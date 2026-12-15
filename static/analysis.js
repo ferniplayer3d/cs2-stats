@@ -39,12 +39,13 @@ const anObserver = new IntersectionObserver(es => {
     link?.parentElement.querySelectorAll("a").forEach(a => a.classList.toggle("cur", a === link));
   });
 }, { rootMargin: "-40% 0px -55% 0px" });
-["an-post", "an-momentos", "an-errores", "an-plan", "an-economia", "an-granadas", "an-nivel", "an-mira", "an-impactos", "an-ventaja", "an-roles", "clips-2d", "clips-3d"].forEach(k => anObserver.observe(document.querySelector(`[data-key="${k}"]`)));
+["an-post", "an-momentos", "an-buscador", "an-errores", "an-plan", "an-economia", "an-granadas", "an-nivel", "an-mira", "an-impactos", "an-ventaja", "an-roles", "clips-2d", "clips-3d"].forEach(k => anObserver.observe(document.querySelector(`[data-key="${k}"]`)));
 
 // ============================================================ ANÁLISIS
 let postId = null;
 function loadAnalysis() {
   analysisDirty = false; loadPostmatch(); loadMoments(); loadGrenades();
+  if (typeof loadBuscador === "function") loadBuscador();   // buscador.js
   if (typeof loadCoach === "function") loadCoach();   // coach.js: errores, plan y economía
   if (typeof loadLevel === "function") { loadLevel(); loadAdvantage(); loadRoles(); }   // nivel.js (se carga después)
 }
@@ -277,7 +278,8 @@ function renderMoments() {
     </div>
     <div class="mom-grid">${items.slice(0, momShow).map(momentCard).join("")}</div>
     ${items.length > momShow ? `<button class="linkbtn" id="momMore" style="margin-top:10px">Ver ${Math.min(12, items.length - momShow)} más (${items.length - momShow} restantes)</button>` : ""}
-    <p class="aim-note">Cuentan las rondas con 3 o más bajas, los clutch ganados y las de 300 o más de daño. «▶ Replay» abre la ronda unos segundos antes de la primera baja y sigue a tu jugador.</p>`;
+    <p class="aim-note">Cuentan las rondas con 3 o más bajas, los clutch ganados y las de 300 o más de daño. «▶ Replay» abre la ronda unos segundos antes de la primera baja y sigue a tu jugador. <button class="linkbtn" id="momFind">Buscar cualquier jugada →</button></p>`;
+  $("#momFind").onclick = () => openBuscador({ tipo: momFilter === "clutch" ? "clutch" : momFilter === "ace" ? "ace" : momFilter === "4k" ? "4k" : "" });
   $("#momSeg").onclick = e => { const b = e.target.closest("button"); if (b) { momFilter = b.dataset.k; momShow = 12; renderMoments(); } };
   $("#momSort").onclick = e => { const b = e.target.closest("button"); if (b) { momSort = b.dataset.s; renderMoments(); } };
   const more = $("#momMore"); if (more) more.onclick = () => { momShow += 12; renderMoments(); };
@@ -679,6 +681,7 @@ function palBase() {
   act("Plegar o desplegar todas las secciones", "plegar desplegar todo", () => $("#btnToggleAll").click());
   act("Tarjeta PNG del resumen", "exportar imagen compartir", exportSeasonCard);
   act("Actualizar el inventario", "skins csfloat precios", async () => { await fetch("/api/inventory/refresh", { method: "POST" }); toast("Actualizando el inventario…"); loadInventory(); });
+  act("Exportar datos a Excel, CSV o JSON", "exportar excel csv json descargar datos", () => { settingsPage = "exportar"; openSettings(); });
   act("Hacer copia de seguridad", "backup", async () => { const r = await postJSON("/api/utils/backup"); toast(r.message, 5000); });
   act("Cambiar tema claro / oscuro", "apariencia modo noche dia", () => { const o = cs2Look.get(); const dark = o.theme === "dark" || (o.theme === "auto" && !matchMedia("(prefers-color-scheme: light)").matches); cs2Look.save({ ...o, theme: dark ? "light" : "dark" }); });
   act("Modo compacto sí / no", "apariencia densidad", () => { const o = cs2Look.get(); cs2Look.save({ ...o, compact: !o.compact }); toast(o.compact ? "Modo compacto desactivado" : "Modo compacto activado"); });
@@ -688,6 +691,12 @@ function palBase() {
   });
   (palReplays || []).forEach(m => it.push({ g: "Replay", l: `Replay de ${MAPS(m.map)} ${m.my_score}–${m.enemy_score}`, sub: shortDate(m.played_at), k: `replay repeticion ver ${m.map} ${MAPS(m.map)} ${shortDate(m.played_at)}`, run: () => Replay.open(m.id, 1) }));
   if (palReplays?.length) it.push({ g: "Análisis", l: "Informe post-partida de la última", k: "informe post partida ultima analisis", run: () => openPostmatch(null) });
+  if (palReplays?.length && typeof openBuscador === "function") {   // Buscador de jugadas
+    [["Buscar jugadas", "", null, "buscador jugadas rondas"], ["Tus ACE", "ace", null, "ace 5 bajas"], ["Tus clutch ganados", "clutch", null, "clutch 1v"],
+     ["Defusas ninja", "", ["ninja"], "defusa ninja bomba"], ["Bajas a través de humo", "", ["smoke"], "humo smoke"],
+     ["Bajas con cuchillo", "", ["knife"], "cuchillo knife"], ["Rondas ganadas en eco", "", ["eco_win"], "eco"]]
+      .forEach(([l, tipo, det, k]) => it.push({ g: "Jugadas", l, k: "jugadas buscador " + k, run: () => openBuscador({ tipo, det: det || [], who: "me" }) }));
+  }
   return it;
 }
 function palFilter(q) {

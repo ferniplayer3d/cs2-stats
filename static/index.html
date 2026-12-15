@@ -77,6 +77,7 @@ window.cs2Look = (() => {
     <div class="side-sub" id="sideSub" aria-label="Apartados de Análisis">
       <a href="#analisis" data-sub="an-post">Post-partida</a>
       <a href="#analisis" data-sub="an-momentos">Mejores momentos</a>
+      <a href="#analisis" data-sub="an-buscador">Buscador de jugadas</a>
       <a href="#analisis" data-sub="an-errores">Errores por ronda</a>
       <a href="#analisis" data-sub="an-plan">Plan de entrenamiento</a>
       <a href="#analisis" data-sub="an-economia">Economía</a>
@@ -232,6 +233,11 @@ window.cs2Look = (() => {
   <details class="card fold" data-key="an-momentos" id="an-momentos" open>
     <summary><h2>Mejores momentos <small class="tag" id="anMomTag">tus demos</small></h2></summary>
     <div id="anMoments"><div class="empty">Buscando tus mejores rondas…</div></div>
+  </details>
+
+  <details class="card fold" data-key="an-buscador" id="an-buscador" open>
+    <summary><h2>Buscador de jugadas <small class="tag" id="bsTag">tus demos</small></h2></summary>
+    <div id="bsBox"><div class="empty">Preparando el índice de jugadas…</div></div>
   </details>
 
   <details class="card fold" data-key="an-errores" id="an-errores" open>
@@ -486,6 +492,7 @@ window.cs2Look = (() => {
 <script type="module" src="/static/visor3d.js"></script>
 <script src="/static/xp.js"></script>
 <script src="/static/clips.js"></script>
+<script src="/static/buscador.js"></script>
 <script src="/static/replay.js"></script>
 <script src="/static/lineups.js"></script>
 </body>

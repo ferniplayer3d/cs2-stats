@@ -2149,3 +2149,43 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .vt-mates { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
 .vt-mate { display: inline-flex; gap: 6px; align-items: center; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; cursor: pointer; }
 
+
+/* ---------- Buscador de jugadas (Análisis) ---------- */
+.bs-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.bs-bar .grow, .bs-selbar .grow { flex: 1; }
+.bs-q { background: var(--surface-2); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 5px 10px; min-width: 190px; }
+.bs-mid { display: inline-flex; align-items: center; gap: 6px; }
+.bs-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.bs-row .seg small { opacity: .7; margin-left: 2px; }
+.bs-lab { width: 58px; color: var(--text-2); font-size: calc(12px * var(--fs)); text-transform: uppercase; letter-spacing: .06em; }
+.bs-dets { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
+.bs-det { cursor: pointer; font: inherit; font-size: calc(12px * var(--fs)); transition: border-color .15s, color .15s, box-shadow .15s; }
+.bs-det:hover { color: var(--text); border-color: var(--accent); }
+.bs-det.on { color: #fff; background: var(--accent-2); border-color: var(--accent); box-shadow: var(--glow-soft); }
+.bs-det small { opacity: .7; }
+.bs-sels { margin: 4px 0 14px; }
+.bs-sel { display: inline-flex; align-items: center; gap: 6px; font-size: calc(12px * var(--fs)); color: var(--text-2); }
+.bs-sel select { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; }
+.bs-grid { grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); }
+.bs-grid .mom { grid-template-columns: 18px 64px 1fr; position: relative; align-items: start; }
+.bs-grid .mom-big { height: 58px; font-size: calc(22px * var(--fs)); }
+.bs-it.sel { border-color: var(--neon); box-shadow: var(--glow-soft); }
+.bs-it.lost .mom-big { background: linear-gradient(135deg, #3a2f4a, #5d4d74); }
+.bs-ck { display: grid; place-items: center; cursor: pointer; height: 58px; }
+.bs-ck input { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+.bs-ck span { display: none; }
+.bs-go { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.bs-go .btn { white-space: nowrap; }
+.bs-who { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 5px; font-size: calc(12px * var(--fs)); background: var(--surface-2); max-width: 140px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; white-space: nowrap; }
+.bs-who.mate { color: #7fd3ff; }
+.bs-who.enemy { color: #ff8a8a; }
+.bs-res { font-size: calc(11px * var(--fs)); font-weight: 600; margin-left: 4px; }
+.bs-res.up { color: var(--good); }
+.bs-res.down { color: var(--bad); }
+.bs-selbar { position: sticky; bottom: 10px; z-index: 5; display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 10px 14px;
+  border-radius: 12px; background: var(--surface); border: 1px solid var(--accent); box-shadow: var(--glow); }
+.bs-selbar[hidden] { display: none; }
+
+/* ---------- Configuración → Exportar datos ---------- */
+.exp-sets { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 14px; margin-top: 8px; }
+.exp-ok { margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: rgb(var(--acc-rgb) / .12); border: 1px solid rgb(var(--acc-rgb) / .4); }

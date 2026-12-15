@@ -1097,15 +1097,16 @@ def _run(items, opts):
                 bad = _demo_error(nc.since(i0))
                 if bad or not nc.alive:
                     raise RuntimeError("CS2 falló al saltar a la jugada: " + (bad or "se cerró"))
-                if m["my_name"]:   # spec_lock_to_accountid ya no existe en CS2: se sigue por nombre
-                    nc.send(f'spec_player "{m["my_name"]}"')
+                pov = str(it.get("pov") or m["my_name"] or "").replace('"', "")   # tú u otro jugador (Buscador de jugadas)
+                if pov:   # spec_lock_to_accountid ya no existe en CS2: se sigue por nombre
+                    nc.send(f'spec_player "{pov}"')
                 nc.sync(5)
                 _sleep(0.8)
                 _set(step=f"{tag}: grabando…")
                 title_on = texts is not None and bool(it.get("title")) and j == 0   # el título, solo al empezar
                 if texts is not None:
                     try:
-                        lower = " · ".join(x for x in (m["my_name"], _map_name(m["map"]), f"Ronda {it.get('round')}" if it.get("round") else "",
+                        lower = " · ".join(x for x in (pov or m["my_name"], _map_name(m["map"]), f"Ronda {it.get('round')}" if it.get("round") else "",
                                                        it.get("sub")) if x)
                         texts_set(obs, texts, title=(it.get("title") or None) if title_on else None, lower=lower)
                     except ObsError as e:

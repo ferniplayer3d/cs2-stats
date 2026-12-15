@@ -535,6 +535,17 @@ def analysis_highlights():
     return jsonify(analysis.highlights(where, args))
 
 
+@app.get("/api/jugadas")
+def jugadas_buscar():
+    """Buscador de jugadas (Análisis): filtros comunes (modo, mapa, últimas N) y los suyos."""
+    from cs2stats import jugadas
+    where, args = _where()
+    a = request.args
+    f = {k: a.get(k) for k in ("who", "tipo", "weapon", "side", "econ", "res", "q", "mid", "sort", "limit", "offset")}
+    f["det"] = [x for x in (a.get("det") or "").split(",") if x]
+    return jsonify(jugadas.search(where, args, f))
+
+
 @app.get("/api/analysis/mistakes")
 def analysis_mistakes():
     from cs2stats import coach
@@ -1525,11 +1536,48 @@ def saves_file():
     from flask import send_file
     from cs2stats import saves
     p = request.args.get("path", "")
-    if not saves.allowed(p):
+    if not saves.allowed(p) or Path(p).suffix.lower() in saves.EXPORT_EXT:
         abort(404)
     ext = Path(p).suffix.lower()
     return send_file(p, mimetype={".webm": "video/webm", ".mkv": "video/x-matroska", ".png": "image/png"}.get(ext, "video/mp4"),
                      conditional=True, max_age=0)
+
+
+@app.get("/api/exportar")
+def exportar_info():
+    """Cuántas filas tiene cada cosa, con y sin los filtros de arriba (Configuración → Exportar datos)."""
+    from cs2stats import exportar, saves
+    where, args = _where()
+    return jsonify(all=exportar.counts(), filtered=exportar.counts(where, args), sets=exportar.SETS,
+                   labels=exportar.SET_LABEL, dir=str(saves.folder("exports")), custom=not saves.first_time("exports"))
+
+
+@app.post("/api/exportar")
+def exportar_hacer():
+    """Crea el Excel / CSV / JSON y lo guarda en la carpeta de exportaciones (o donde digas en «Guardar como»)."""
+    from cs2stats import exportar, saves
+    import subprocess
+    b = request.get_json(silent=True) or {}
+    where, args = _where() if b.get("filtered") else ("status='finished'", ())
+    try:
+        data, name = exportar.build(b.get("fmt") or "xlsx", b.get("sets") or [], where, args)
+        first = saves.first_time("exports")
+        if first and saves.choose_folder("exports", first=True) is None:
+            return jsonify(ok=False, cancelled=True)
+        if saves.ask_enabled() and not first:
+            p = saves.save_as("exports", name)
+            if p is None:
+                return jsonify(ok=False, cancelled=True)
+        else:
+            d = saves.folder("exports")
+            d.mkdir(parents=True, exist_ok=True)
+            p = saves.unique_path(d, name, saves.EXPORT_EXT)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        saves.remember(p)
+    except (OSError, subprocess.SubprocessError) as e:
+        return jsonify(ok=False, message=str(e)), 500
+    return jsonify(ok=True, path=str(p), name=p.name, size=len(data))
 
 
 @app.post("/api/saves/reveal")
@@ -1894,6 +1942,8 @@ if __name__ == "__main__":
         baneos.start_background()             # baneos de los jugadores de tus partidas: nuevos cada 20 min, todos cada 6 h
         from cs2stats import scouting
         scouting.start_background()           # con CS2 abierto, mira cada 20 s si hay sala de FACEIT (aviso del veto)
+        from cs2stats import jugadas
+        jugadas.warm_async()                  # índice del Buscador de jugadas (solo las partidas nuevas tardan)
         from cs2stats import updater
         updater.start_background()            # busca versión nueva al arrancar y cada 6 h (solo avisa)
         try:  # arranque con CS2: si está activado y el vigilante no corre, se pone en marcha

@@ -107,6 +107,47 @@ async function renderSavesPage(d) {
   el.querySelectorAll("[data-reset]").forEach(b => b.onclick = async () => { const r = await post("/api/saves/folder/reset", { kind: b.dataset.reset }); toast("Carpeta quitada: se preguntará la próxima vez que se guarde", 4000); renderSavesPage(r.info); });
 }
 
+// Configuración → Exportar datos: Excel, CSV o JSON de tus partidas, marcadores, rondas, armas, jugadas e inventario
+const EXP = { fmt: "xlsx", sets: null, filtered: false };
+async function renderExportPage() {
+  const el = $("#exportPage"); if (!el) return;
+  let d;
+  try { d = await api("/api/exportar?" + qs()); } catch { el.innerHTML = `<div class="item err">No se pudo preparar la exportación.</div>`; return; }
+  if (!EXP.sets) EXP.sets = [...d.sets];
+  const c = EXP.filtered ? d.filtered : d.all, n = v => v == null ? "" : ` <small class="muted">${v.toLocaleString("es-ES")} filas</small>`;
+  const anyFilter = $("#fMode")?.value || $("#fMap")?.value || $("#fLast")?.value;
+  el.innerHTML = `
+    <div class="item"><b>Qué exportar</b>
+      <div class="exp-sets">${d.sets.map(s => `<label class="switch"><input type="checkbox" data-s="${s}" ${EXP.sets.includes(s) ? "checked" : ""}> ${esc(d.labels[s])}${n(c[s])}</label>`).join("")}</div>
+      <label class="switch" style="margin-top:8px"><input type="checkbox" id="expFil" ${EXP.filtered ? "checked" : ""} ${anyFilter ? "" : "disabled"}> Solo lo que dejan ver los filtros de arriba (modo, mapa y últimas partidas)${anyFilter ? "" : ` <small class="muted">(ahora no hay ninguno puesto)</small>`}</label>
+    </div>
+    <div class="item"><b>Formato</b>
+      <div class="seg" id="expFmt">${[["xlsx", "Excel"], ["csv", "CSV"], ["json", "JSON"]].map(([k, l]) => `<button data-k="${k}"${k === EXP.fmt ? ' class="on"' : ""}>${l}</button>`).join("")}</div>
+      <p class="aim-note">${{ xlsx: "Un libro de Excel con una hoja para cada cosa, con filtros y la cabecera fija. Se abre bien en Excel, LibreOffice y Google Sheets.",
+        csv: "Un .zip con un archivo .csv por cada cosa (UTF-8, separado por comas): para otras herramientas o tus propios análisis.",
+        json: "Un solo archivo con todo y los nombres de columna de la base de datos: para programar." }[EXP.fmt]}</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn" id="expGo" ${EXP.sets.length ? "" : "disabled"}>Exportar</button>
+        <small class="muted">Se guarda en ${d.custom ? `<code>${esc(d.dir)}</code>` : "la carpeta que elijas la primera vez"} (Archivos guardados).</small></div>
+      <div id="expOut"></div>
+    </div>`;
+  el.querySelectorAll("[data-s]").forEach(i => i.onchange = () => { EXP.sets = [...el.querySelectorAll("[data-s]:checked")].map(x => x.dataset.s); renderExportPage(); });
+  $("#expFil").onchange = e => { EXP.filtered = e.target.checked; renderExportPage(); };
+  $("#expFmt").onclick = e => { const b = e.target.closest("button"); if (b) { EXP.fmt = b.dataset.k; renderExportPage(); } };
+  $("#expGo").onclick = async () => {
+    const b = $("#expGo"); b.disabled = true; b.textContent = "Exportando…";
+    try {
+      const r = await fetch("/api/exportar?" + qs(), { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fmt: EXP.fmt, sets: EXP.sets, filtered: EXP.filtered && !!anyFilter }) }).then(r => r.json());
+      if (r.cancelled) { toast("No se ha exportado nada"); return; }
+      if (!r.ok) throw new Error(r.message);
+      $("#expOut").innerHTML = `<div class="exp-ok">✓ <b>${esc(r.name)}</b> <small class="muted">${(r.size / 1024).toFixed(0)} KB</small> <button class="linkbtn" id="expShow">Ver en la carpeta</button></div>`;
+      $("#expShow").onclick = () => revealSaved(r.path);
+      toast("Datos exportados: " + r.name, 4000);
+    } catch (e) { toast("No se pudo exportar: " + (e.message || e), 5000); }
+    finally { b.disabled = false; b.textContent = "Exportar"; }
+  };
+}
+
 // «Guardar como» de Windows antes de guardar algo (si está activado en Configuración → Archivos guardados).
 // Devuelve {ask:false} (no hay que preguntar), {cancelled:true} o {path}. El cuadro lo abre el servidor (es el
 // de Windows) y puede tardar un segundo en salir; mientras, se avisa aquí.
@@ -538,10 +579,11 @@ async function openMatch(id) {
     ${m.external_id ? `<p style="color:var(--muted);font-size:calc(12px * var(--fs))">csstats.gg · rating ${fmt(m.csstats_rating, 2)} · clutches ganados ${m.clutch_won ?? "—"} · partida ${esc(m.external_id)}</p>` : ""}
     <div id="heatBox"></div>
     <p class="detail-actions"><button class="btn" id="cardMatch" title="Descargar una imagen de esta partida para compartirla">Tarjeta PNG</button>
-      ${m.demo_file ? `<button class="btn" id="postMatch">Ver informe post-partida</button>` : ""}
+      ${m.demo_file ? `<button class="btn" id="postMatch">Ver informe post-partida</button><button class="btn" id="playsMatch" title="Todas las jugadas de esta partida en el Buscador de jugadas">Jugadas de esta partida</button>` : ""}
       <button class="btn danger" id="delMatch">Eliminar partida</button></p>`;
   $("#cardMatch").onclick = () => typeof exportMatchCard === "function" && exportMatchCard(d);
   const pm = $("#postMatch"); if (pm) pm.onclick = () => { $("#detail").close(); typeof openPostmatch === "function" && openPostmatch(id); };
+  const pj = $("#playsMatch"); if (pj) pj.onclick = () => { $("#detail").close(); typeof openBuscador === "function" && openBuscador({ mid: id, who: "all", label: `${MAPS(m.map)} ${m.my_score}–${m.enemy_score}` }); };
   if (m.demo_file || String(m.source).includes("gsi")) loadSpatial(id, d);
   else $("#heatBox").innerHTML = `<p style="color:var(--muted);font-size:calc(13px * var(--fs));margin-top:14px">Mapas de calor y puntería: descarga la demo de esta partida en CS2 (Ver → Tus partidas) y se analizará sola.</p>`;
   $("#delMatch").onclick = async () => {
@@ -965,6 +1007,7 @@ const SET_PAGES = [
   { id: "niveles", group: "Datos", icon: "star", label: "Niveles" },
   { id: "logros", group: "Datos", icon: "trophy", label: "Logros" },
   { id: "guardado", group: "Datos", icon: "folder", label: "Archivos guardados" },
+  { id: "exportar", group: "Datos", icon: "export", label: "Exportar datos" },
   { id: "descanso", group: "Comodidades", icon: "coffee", label: "Aviso de descanso" },
   { id: "atajos", group: "Comodidades", icon: "keyboard", label: "Atajos de teclado" },
   { id: "apariencia", group: "Experiencia", icon: "palette", label: "Apariencia" },
@@ -982,6 +1025,7 @@ const SET_ICONS = {
   key: '<circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.8-8.8"/><path d="m16.5 6.5 3 3"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   euro: '<path d="M18 6.5A7 7 0 1 0 18 17.5"/><path d="M4 10h10M4 14h10"/>',
+  export: '<path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>',
   phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
   screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M7 9h4M7 12h7"/>',
@@ -1366,6 +1410,7 @@ async function openSettings() {
         <p class="aim-note">Si alguna no es tuya, quítala: se ignoran sus partidas nuevas en vivo y en las demos. Las que ya estaban importadas no se borran.</p></div>` : ""}
       ${E}
       ${P("guardado")}<div id="savesPage"><div class="item muted">Cargando…</div></div>${E}
+      ${P("exportar")}<div id="exportPage"><div class="item muted">Cargando…</div></div>${E}
       ${P("clips")}<div id="clipsOptsPage"><div class="item muted">Cargando…</div></div>${E}
       ${P("carpetas")}
       <div class="item"><b>Carpetas donde busco demos (cada 10 minutos)</b>${s.demo_folders.map(f => `<code>${esc(f)}</code> <small class="muted">${f === s.upload_dir ? "carpeta de la app (demos importadas y descargadas)" : "de tu CS2, detectada automáticamente"}</small>`).join("<br>")}
@@ -1376,6 +1421,7 @@ async function openSettings() {
     </div></div>`;
   setupSettingsNav(prevScroll);
   renderSavesPage();
+  renderExportPage();
   renderClipsOptsPage();
   setupLookPage();
   $("#langSeg").onclick = e => { const b = e.target.closest("button"); if (!b || b.dataset.l === I18N.lang) return; $("#langSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); I18N.set(b.dataset.l); };
