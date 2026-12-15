@@ -1611,7 +1611,7 @@ function refresh() {
   if (location.hash === "#clips" && typeof loadClips === "function") loadClips(); else if (typeof clipsDirty !== "undefined") clipsDirty = true;
 }
 let extrasDirty = true, analysisDirty = true;
-function loadExtras() { extrasDirty = false; if (window.Retos) { Retos.load(); Retos.loadMes(); } loadSessions(); loadDuels(); loadEconomy(); loadZones(); loadGoals(); loadAimTrend(); loadUtils(); }
+function loadExtras() { extrasDirty = false; if (window.Retos) { Retos.load(); Retos.loadMes(); } if (window.Wrapped) Wrapped.loadCard(); loadSessions(); loadDuels(); loadEconomy(); loadZones(); loadGoals(); loadAimTrend(); loadUtils(); }
 
 // ---------- Zonas débiles por mapa ----------
 let zoneState = { map: null, mode: "deaths", side: "", layer: "" }, zoneData = null;

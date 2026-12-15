@@ -682,6 +682,7 @@ function palBase() {
   act("Plegar o desplegar todas las secciones", "plegar desplegar todo", () => $("#btnToggleAll").click());
   act("Tarjeta PNG del resumen", "exportar imagen compartir", exportSeasonCard);
   act("Actualizar el inventario", "skins csfloat precios", async () => { await fetch("/api/inventory/refresh", { method: "POST" }); toast("Actualizando el inventario…"); loadInventory(); });
+  act("Resumen del año (tu año en CS2)", "wrapped año resumen anual", () => window.Wrapped && Wrapped.open());
   act("Exportar datos a Excel, CSV o JSON", "exportar excel csv json descargar datos", () => { settingsPage = "exportar"; openSettings(); });
   act("Hacer copia de seguridad", "backup", async () => { const r = await postJSON("/api/utils/backup"); toast(r.message, 5000); });
   act("Cambiar tema claro / oscuro", "apariencia modo noche dia", () => { const o = cs2Look.get(); const dark = o.theme === "dark" || (o.theme === "auto" && !matchMedia("(prefers-color-scheme: light)").matches); cs2Look.save({ ...o, theme: dark ? "light" : "dark" }); });

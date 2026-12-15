@@ -595,6 +595,13 @@ def analysis_advantage():
     return jsonify(nivel.advantage(where, args))
 
 
+@app.get("/api/wrapped")
+def wrapped_get():
+    """Resumen del año (Extras → Tu año en CS2)."""
+    from cs2stats import wrapped
+    return jsonify(wrapped.build(request.args.get("year", type=int)))
+
+
 @app.get("/api/analysis/estilo")
 def analysis_estilo():
     """Estilo de juego: tus 14 rasgos frente a los profesionales de demos\\pro y a quién te pareces."""
