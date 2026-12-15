@@ -987,6 +987,28 @@ def jugadores_partidas():
     return jsonify(sospecha.recent_matches(10))
 
 
+@app.get("/api/baneos")
+def baneos_get():
+    """Rastreador de baneos: quién de tus partidas fue baneado después de jugar contigo."""
+    from cs2stats import baneos
+    return jsonify(baneos.summary())
+
+
+@app.post("/api/baneos/comprobar")
+def baneos_check():
+    """Vuelve a comprobar ahora en Steam a todos los jugadores con los que has coincidido."""
+    from cs2stats import baneos
+    r = baneos.refresh()
+    return jsonify({**r, "summary": baneos.summary()})
+
+
+@app.post("/api/baneos/avisos")
+def baneos_notify():
+    from cs2stats import db as _db
+    _db.set_setting("ban_notify", "1" if (request.get_json(silent=True) or {}).get("on") else "0")
+    return jsonify(ok=True)
+
+
 @app.get("/api/jugadores/vivo")
 def jugadores_vivo():
     """Jugadores de la partida en curso según Steam («jugadores recientes»), con su índice de sospecha."""
@@ -1809,6 +1831,8 @@ if __name__ == "__main__":
         faceit.start_background()             # partidas y perfil de FACEIT cada 15 min (si hay clave)
         from cs2stats import lineups
         lineups.start_background()            # demos de profesionales en demos\pro (cada 30 s)
+        from cs2stats import baneos
+        baneos.start_background()             # baneos de los jugadores de tus partidas: nuevos cada 20 min, todos cada 6 h
         from cs2stats import updater
         updater.start_background()            # busca versión nueva al arrancar y cada 6 h (solo avisa)
         try:  # arranque con CS2: si está activado y el vigilante no corre, se pone en marcha
