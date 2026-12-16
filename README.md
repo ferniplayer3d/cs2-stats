@@ -7,17 +7,40 @@ datos en vivo mientras juegas, análisis de demos, repetición 2D, clips de víd
 csstats.gg, visor 3D de skins y minijuegos. Interfaz en **español o inglés**.
 
 ### Novedades de la 1.3
+- **Informe post-partida nuevo**, al estilo de Leetify, Scope.gg y HLTV: intercambios, muertes aisladas,
+  flashes que acaban en baja, granadas sin usar… comparados con tu media, con la partida y con tu franja
+  de Premier, con consejos y las rondas para verlos en la Replay.
+- **Rating 3.0 revisado** con el reequilibrio de HLTV y **rating estimado sin demo** (≈) para csstats,
+  FACEIT y en vivo. Previsión de Premier con margen de error, vetos por rondas y puntería tipo Leetify
+  (counter-strafe, tiempo hasta el daño, mira al aparecer).
 - **Buscador de jugadas:** cualquier jugada de tus demos (tuya, de un compañero o de un rival) por tipo
   (ACE, clutch, defusa ninja, a través del humo, eco ganada…), arma, lado y economía; ábrela en la Replay
   o haz su clip 2D o 3D, o elige varias para un montaje.
 - **Estilo de juego y profesionales:** 14 rasgos medidos igual para ti y para los pros de las demos de
   HLTV que añadas, tu rol (AWPer, entry, lurker, soporte…) y los profesionales que más se te parecen.
+- **Mapas con callouts:** las zonas de 13 mapas sacadas del propio CS2, tu rendimiento en cada una, un
+  modo para aprenderlas y **«Dónde te matan»**, con la línea de consola para practicar esa muerte contra
+  un bot.
+- **Binds:** tu teclado y tu ratón con los binds que tienes en CS2, compras con precios, aviso de lo que
+  Valve bloquea en oficiales y la línea lista para pegar en la consola.
+- **Miras de las demos:** tu mira y cómo te fue con cada una, las de compañeros, rivales y pros, y un
+  probador de códigos.
+- **En vivo:** loadout sugerido con los iconos del menú de compra y el dinero que tendrás si ganáis o
+  perdéis; estado en Discord mientras juegas.
+- **Rastreador de baneos:** avisa si banean después a alguien con quien jugaste. **Scouting de vetos:**
+  los mapas de tus rivales de FACEIT antes del veto y el plan de Premier con tu grupo.
+- **Ver en el móvil** sin QR (dirección corta y PIN), fuera de casa con Tailscale y con el PC apagado:
+  el móvil guarda lo último que viste.
 - **Tu año en CS2:** resumen tipo «Wrapped» en diapositivas (partidas, horas, Premier, mapas, rachas,
   némesis, mejor jugada…) con tarjeta para compartir y montaje del año.
-- **Pizarra en la Replay 2D:** dibuja flechas, círculos y trazos y deja notas en el momento exacto; se
-  guardan por ronda y salen en los clips 2D.
+- **Replay 2D:** pizarra con flechas, círculos, trazos y notas por ronda (salen en los clips 2D),
+  probabilidad de victoria en directo y nombre de la zona de cada jugador.
 - **Montajes automáticos** de la última partida, la semana, el mes o el año, y **envío a Discord** de
   clips, tarjetas y resúmenes de partida con un webhook (solo cuando tú lo pides).
+- **Apariencia a tu gusto:** 9 temas y temas propios, colores, letra, fondo, colores para daltonismo y
+  **modo streamer** (alias para los demás jugadores). Animaciones en cifras, gráficas y tarjetas.
+- **Clips 3D** con la misma lista que los 2D (la demo se vuelve a bajar de Valve si ya no está), cortes
+  automáticos entre bajas y sin rayos X. **Visor 3D:** las skins nuevas salen con sus colores reales.
 - **Exportar** partidas, marcadores, rondas, armas, jugadas e inventario a Excel, CSV o JSON.
 
 ### Novedades de la 1.2
@@ -126,8 +149,11 @@ configuración oficial), las demos de tus partidas y las APIs públicas de Steam
 - Si una partida llega por varias vías (en vivo, demo, csstats), se une en una sola.
 
 ### Estadísticas
-- **Resumen** con tus medias y tendencia, **rating 3.0 por partida** en gráfico.
-- **Previsión de Premier.**
+- **Resumen** con tus medias y tendencia, **rating 3.0 por partida** en gráfico (revisado según el
+  reequilibrio de HLTV; sin demo se estima con el marcador y sale con «≈»).
+- **Previsión de Premier** con su margen de error.
+- **Rastreador de baneos:** vigila a los jugadores de tus partidas y avisa si los banean después, con su
+  partida y cómo jugó.
 - **Mapas:** rendimiento por mapa y lado; **mapas y vetos** recomendados.
 - **Bajas por arma.**
 - **Comparar periodos** (por ejemplo, este mes contra el anterior).
@@ -147,8 +173,10 @@ configuración oficial), las demos de tus partidas y las APIs públicas de Steam
   en la carpeta que elijas) y alertas de precio de las skins de tu inventario.
 
 ### Análisis
-- **Análisis post-partida:** qué hiciste bien y mal en cada partida, con la **probabilidad de victoria
-  por ronda** para ver qué jugadas la cambiaron.
+- **Informe post-partida:** veredicto, seis áreas con nota y foco para la próxima partida. Cada métrica
+  (intercambios, muertes aisladas, flashes útiles, granadas sin usar, duelos iniciales, clutches…) se
+  compara con tu media, con la partida y con tu franja de Premier, y cada consejo trae sus rondas para
+  verlas en la Replay. Con la **probabilidad de victoria por ronda** para ver qué jugadas la cambiaron.
 - **Mejores momentos:** detecta tus ACEs, clutches, multikills y jugadas destacadas.
 - **Análisis de granadas:** qué tal usas cada humo, flash, HE y molotov.
 - **Demos de profesionales.**
@@ -165,7 +193,20 @@ configuración oficial), las demos de tus partidas y las APIs públicas de Steam
 
 ### FACEIT
 Tus partidas y tu perfil de FACEIT con su API oficial, y los rivales de cada partida con su nivel e
-historial.
+historial. **Scouting de vetos:** con la sala abierta, los mapas de cada rival (FACEIT, Leetify o tus
+demos) y qué banear; para Premier, un plan con los compañeros que marques.
+
+### Mapas
+- **Callouts** de 13 mapas sacados del propio CS2, con sus nombres en español e inglés.
+- Tus bajas y muertes por zona, y un modo para aprenderlas (encontrar la zona o decir su nombre).
+- **Dónde te matan:** tus muertes por sitio, con la línea de consola para practicarlas contra un bot.
+
+### Binds y miras
+- **Binds:** teclado y ratón con tus binds leídos de CS2, acciones por categorías, compras con precios
+  reales, aviso de lo que Valve bloquea en oficiales y la línea lista para pegar en la consola (o como
+  `autoexec.cfg`). La app solo lee tus archivos de CS2: nunca los cambia.
+- **Miras:** los códigos de mira de tus demos, cómo te fue con cada una, las de compañeros, rivales y
+  pros, y un probador de códigos.
 
 ### Visor 3D de skins
 - Cualquier skin de cualquier arma, cuchillo o guante, pintada con el **shader real de CS2** que lee de tu
@@ -227,12 +268,22 @@ más adelante.
 - **Market cap de las skins** de CS2 en euros (cs2cap.com y Pricempire).
 - Todo se actualiza solo cada 6 horas.
 
+### Ver en el móvil
+- Abre la app en el navegador del móvil con una dirección corta y un PIN (o el QR).
+- **Fuera de casa** con Tailscale, si lo tienes instalado en el PC.
+- **Con el PC apagado:** el móvil guarda lo último que viste. Para eso la app crea su propio certificado,
+  que solo vale para tu red de casa.
+
 ### Comodidad
 - **Arrancar con CS2:** la app se abre sola en segundo plano cuando abres el juego.
 - **Paneles movibles:** arrastra cada panel por su cabecera (o Alt + ↑/↓) para ordenarlos a tu gusto;
   en Apariencia hay un botón para volver al orden original.
 - **Vista para OBS:** una barra con tus datos (K/D, aim, rating, ADR…) para poner en directo.
-- Tema neón morado, números con punto de millar y precios en euros.
+- **En vivo:** loadout sugerido con los iconos del menú de compra, cuánto tendrás si ganáis o perdéis y
+  estado en Discord mientras juegas.
+- **Apariencia:** 9 temas (neón morado por defecto) y temas propios, colores, fondo, letra, esquinas,
+  densidad, colores para daltonismo y animaciones. **Modo streamer:** alias para los demás jugadores y
+  avatares difuminados (Ctrl+K).
 - **Actualizaciones automáticas firmadas:** la app solo acepta actualizaciones firmadas por el autor.
 
 ---

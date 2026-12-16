@@ -28,17 +28,39 @@ it is kept when you update or uninstall the app.
 The screenshots show the interface in Spanish; switch to English in ⚙ Settings → Experience → Language.
 
 ### New in 1.3
+- **New post-match report** in the style of Leetify, Scope.gg and HLTV: trades, isolated deaths, flashes
+  that lead to kills, unused grenades… compared with your average, the match and your Premier bracket,
+  with tips and the rounds to watch them in the replay.
+- **Revised Rating 3.0** following HLTV's rebalance, and an **estimated rating without a demo** (≈) for
+  csstats, FACEIT and live matches. Premier forecast with an error margin, vetoes by rounds and
+  Leetify-style aim (counter-strafing, time to damage, crosshair on appearance).
 - **Play finder:** any play from your demos (yours, a teammate's or an opponent's) by type (ace, clutch,
   ninja defuse, through smoke, eco win…), weapon, side and economy. Open it in the replay, turn it into a
   2D or 3D clip, or pick several for a montage.
 - **Play style and pros:** 14 traits measured the same way for you and for the pros in the HLTV demos you
   add, your role (AWPer, entry, lurker, support…) and the pros who play most like you.
+- **Maps with callouts:** the places of 13 maps taken from CS2 itself, how you do in each one, a mode to
+  learn them, and **"Where you die"**, with the console line to practise that death against a bot.
+- **Binds:** your keyboard and mouse with the binds you have in CS2, buys with prices, a warning about
+  what Valve blocks in official matches and the line ready to paste into the console.
+- **Crosshairs from your demos:** yours and how you did with each one, your teammates', opponents' and
+  pros', plus a code tester.
+- **Live:** a suggested loadout with the buy-menu icons and the money you'll have if you win or lose;
+  Discord status while you play.
+- **Ban tracker:** tells you if someone you played with gets banned later. **Veto scouting:** your FACEIT
+  opponents' maps before the veto and a Premier plan with your group.
+- **View on your phone** without a QR code (short address and PIN), away from home with Tailscale and
+  with the PC off: the phone keeps the last things you saw.
 - **Your year in CS2:** a "Wrapped"-style recap in slides (matches, hours, Premier, maps, streaks,
   nemesis, best play…) with a shareable card and a montage of the year.
-- **Whiteboard in the 2D replay:** draw arrows, circles and strokes and pin notes to the exact moment;
-  they are saved per round and appear in your 2D clips.
+- **2D replay:** a whiteboard with arrows, circles, strokes and notes per round (they show in 2D clips),
+  live win probability and the place name of each player.
 - **Automatic montages** of your last match, week, month or year, and **Discord sharing** of clips,
   cards and match summaries through a webhook (only when you ask for it).
+- **Your own look:** 9 themes and custom ones, colours, font, background, colour-blind friendly colours
+  and **streamer mode** (aliases for other players). Animated numbers, charts and cards.
+- **3D clips** with the same list as 2D clips (the demo is downloaded again from Valve if it's gone),
+  automatic cuts between kills and no X-ray. **3D viewer:** newer skins show their real colours.
 - **Export** matches, scoreboards, rounds, weapons, plays and inventory to Excel, CSV or JSON.
 
 ### New in 1.2
@@ -107,7 +129,9 @@ and never asks for your Steam password. It only uses what Valve provides for thi
   matches are added without duplicates.
 
 ### Stats
-- **Summary** with your averages and trend, **rating 3.0 per match**, Premier forecast.
+- **Summary** with your averages and trend, **rating 3.0 per match** (revised after HLTV's rebalance;
+  without a demo it's estimated from the scoreboard and marked "≈"), Premier forecast with its margin.
+- **Ban tracker:** watches the players from your matches and tells you if they get banned later.
 - **Maps** by side, recommended **map vetoes**, **kills per weapon**, **compare periods**, **frequent
   teammates**.
 - **Matches:** full list; each one opens the 10-player scoreboard and all its details.
@@ -115,7 +139,10 @@ and never asks for your Steam password. It only uses what Valve provides for thi
 - **Steam inventory** value in euros with CSFloat prices.
 
 ### Analysis
-- **Post-match report** with **win probability per round** to see which plays changed it.
+- **Post-match report:** a verdict, six graded areas and a focus for your next match. Each metric
+  (trades, isolated deaths, useful flashes, unused grenades, opening duels, clutches…) is compared with
+  your average, the match and your Premier bracket, and each tip links to its rounds in the replay. With
+  **win probability per round** to see which plays changed it.
 - **Highlights:** your aces, clutches, multi-kills and standout plays.
 - **Play finder:** filter every play in your demos (yours, your teammates' or your opponents') by type,
   detail, weapon, side, economy and result; open it in the replay following that player, or make a 2D or
@@ -156,14 +183,33 @@ best match and best play, plus a shareable card (announced in December and Janua
 ⚙ Settings → Export data: matches, the 10-player scoreboard, rounds, weapons, plays and inventory as
 **Excel (.xlsx)**, **CSV** or **JSON**, everything or only what the current filters show.
 
+### Maps, binds and crosshairs
+- **Callouts** of 13 maps taken from CS2 itself, your kills and deaths per place and a mode to learn them.
+- **Where you die:** your deaths by spot, with the console line to practise them against a bot.
+- **Binds:** keyboard and mouse with your binds read from CS2, buys with real prices, a warning about
+  what Valve blocks in official matches and the line ready to paste into the console. The app only reads
+  your CS2 files; it never changes them.
+- **Crosshairs:** the crosshair codes from your demos, how you did with each one, and a code tester.
+
+### View on your phone
+- Open the app in your phone's browser with a short address and a PIN (or the QR code).
+- **Away from home** with Tailscale, if you have it on your PC.
+- **With the PC off:** the phone keeps the last things you saw. For that the app makes its own
+  certificate, which only works on your home network.
+
 ### More
-- **FACEIT** matches and profile with its official API.
+- **FACEIT** matches and profile with its official API, and **veto scouting**: your opponents' maps
+  before the veto and a Premier plan with your group.
 - **3D skin viewer** with CS2's real shader, stickers, charms, StatTrak, your inventory and first-person
   inspect.
 - **Lineups** library per map with screenshots from CS2.
 - **Case Clicker** mini-game with the 42 real CS2 weapon cases.
 - **News:** your CS2 version, Valve's patch notes and the skin market cap.
-- **Launch with CS2**, movable panels, **OBS overlay**, purple neon theme and **signed automatic updates**.
+- **Live:** a suggested loadout with the buy-menu icons, the money you'll have if you win or lose and
+  Discord status while you play.
+- **Your own look:** 9 themes and custom ones, colours, font, colour-blind friendly colours, animations
+  and **streamer mode** (aliases for other players, blurred avatars).
+- **Launch with CS2**, movable panels, **OBS overlay** and **signed automatic updates**.
 
 ---
 
