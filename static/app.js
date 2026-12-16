@@ -1138,15 +1138,44 @@ async function loadMobilePage(r) {
   }
   const k = $("#mobKey"); if (k) k.onclick = async () => { if (!confirm("Los móviles que ya habían entrado tendrán que volver a escribir el PIN. ¿Cerrar la sesión en todos?")) return; loadMobilePage(await post({ new_key: true })); toast("Sesiones cerradas en todos los móviles"); };
   const ts = $("#mobTs"); if (ts) ts.onclick = async () => { ts.disabled = true; const x = await api("/api/remote?ts=1"); loadMobilePage(x); toast(x.away?.length ? "Tailscale conectado" : "Tailscale aún no está conectado en este PC"); };
+  const hOn = $("#mobHttpsOn"); if (hOn) hOn.onclick = async () => {
+    hOn.disabled = true; hOn.textContent = "Activando…";
+    const x = await post({ ts_https: true }).catch(e => ({ ok: false, message: e.message }));
+    if (x.ok) { toast("HTTPS activado"); return loadMobilePage(x.status); }
+    hOn.disabled = false; hOn.textContent = "Activar HTTPS";
+    $("#mobHttpsMsg").innerHTML = x.need
+      ? `<p class="aim-note">Falta permitirlo en tu cuenta de Tailscale: abre este enlace, acepta y vuelve a pulsar «Activar HTTPS».</p>
+         <a class="btn ghost sm" href="${esc(x.need)}" target="_blank" rel="noopener">Permitir HTTPS en Tailscale</a>`
+      : `<p class="err">${esc(x.message || "No se pudo activar")}</p>`;
+  };
+  const hOff = $("#mobHttpsOff"); if (hOff) hOff.onclick = async () => {
+    if (!confirm("El móvil volverá a entrar por la dirección sin candado y dejará de guardar lo que veas. ¿Quitar HTTPS?")) return;
+    const x = await post({ ts_https: false }).catch(e => ({ ok: false, message: e.message }));
+    toast(x.ok ? "HTTPS quitado" : (x.message || "No se pudo quitar")); if (x.status) loadMobilePage(x.status);
+  };
 }
 
-// Fuera de casa: con Tailscale en el PC y en el móvil (red privada entre tus aparatos) se entra por su dirección
+// Fuera de casa: con Tailscale en el PC y en el móvil (red privada entre tus aparatos) se entra por su dirección.
+// Con su HTTPS («serve») el móvil además guarda lo último que viste y lo abre con el PC apagado (static/sw.js).
 function mobileAwayHTML(r, copyBtn) {
-  const ts = r.tailscale || {}, away = r.away || [];
-  const body = away.length ? `<p class="aim-note">Con Tailscale conectado en el móvil, entra desde cualquier sitio (con datos o en otra WiFi) con esta dirección:</p>
-      ${away.map((a, i) => `${i ? `<p class="aim-note">Si no abre, usa la de números:</p>` : ""}
-        <div class="mob-addr"><code class="mob-url mob-secret" translate="no">${esc(a.url)}</code>${copyBtn(a.url)}</div>`).join("")}
-      <p class="aim-note">La primera vez también pide el PIN en esta dirección. El PC tiene que estar encendido, sin suspender y con la app abierta.</p>`
+  const ts = r.tailscale || {}, away = r.away || [], https = away.find(a => a.kind === "https");
+  const addrs = away.map((a, i) => `${i ? `<p class="aim-note">Si no abre, usa la de números:</p>` : ""}
+        <div class="mob-addr"><code class="mob-url mob-secret" translate="no">${esc(a.url)}</code>${copyBtn(a.url)}</div>`).join("");
+  const body = https ? `<p class="aim-note">Con Tailscale conectado en el móvil, entra desde cualquier sitio (con datos o en otra WiFi) con esta dirección:</p>
+      ${addrs}
+      <p class="aim-note mob-good">Con candado (HTTPS): el móvil guarda lo último que veas y lo enseña aunque el PC esté apagado. Para que no se borre, ábrela desde la pantalla de inicio («Añadir a pantalla de inicio»).</p>
+      <p class="aim-note">La primera vez también pide el PIN en esta dirección.</p>
+      <div class="save-btns"><button class="btn ghost sm" id="mobHttpsOff">Quitar HTTPS</button></div>`
+    : away.length ? `<p class="aim-note">Con Tailscale conectado en el móvil, entra desde cualquier sitio (con datos o en otra WiFi) con esta dirección:</p>
+      ${addrs}
+      <p class="aim-note">La primera vez también pide el PIN en esta dirección. El PC tiene que estar encendido, sin suspender y con la app abierta.</p>
+      <div class="mob-https">
+        <span class="mob-k">Ver tus datos con el PC apagado</span>
+        <p class="aim-note">Activa el HTTPS de Tailscale: la app se abre con candado (solo dentro de tu red, nada queda abierto a internet) y el móvil guarda lo último que veas para enseñarlo cuando el PC esté apagado. También evita que el Firewall de Windows la bloquee.</p>
+        <p class="aim-note">La primera vez Tailscale te pide permitirlo en tu cuenta. Al activarlo, el nombre del PC y el de tu red de Tailscale quedan anotados en los registros públicos de certificados (no tu IP ni tus datos).</p>
+        <div class="save-btns"><button class="btn sm" id="mobHttpsOn">Activar HTTPS</button></div>
+        <div id="mobHttpsMsg"></div>
+      </div>`
     : ts.installed ? `<p class="aim-note">Tailscale está instalado en este PC pero no está conectado. Ábrelo desde los iconos junto al reloj y entra con tu cuenta.</p>`
     : `<p class="aim-note">Para verla con datos o en otra WiFi hace falta Tailscale (gratis) en el PC y en el móvil. Crea una red privada y cifrada solo entre tus aparatos: no se abre nada a internet.</p>
       <ol class="mob-ol">
@@ -2848,3 +2877,32 @@ async function loadUpdate() {
 }
 setTimeout(loadUpdate, 30000);         // el servidor busca a los 20 s de arrancar
 setInterval(loadUpdate, 30 * 60000);
+
+// Móvil con el PC apagado: static/sw.js guarda lo último que se vio. Solo en el servidor del móvil (app.py marca la
+// página con data-movil) y por HTTPS, que es lo que exige el navegador. Si lo que se ve es la copia, se avisa arriba.
+(() => {
+  if (!document.documentElement.dataset.movil || !("serviceWorker" in navigator) || !window.isSecureContext) return;
+  const first = !navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready).then(reg => {
+    if (!first) return;   // la primera vez se guarda también lo que ya se había cargado
+    const icons = ["/static/favicon.png", "/static/manifest.json", "/static/icons/icon-192.png", "/static/icons/apple-touch-icon.png"];
+    setTimeout(() => reg.active?.postMessage({ type: "warm", urls: ["/", ...icons, ...performance.getEntriesByType("resource").map(x => x.name)] }), 3000);
+  }).catch(() => { });
+  let bar = null, oldest = 0;
+  const when = t => new Date(t).toLocaleString(I18N.lang === "en" ? "en-GB" : "es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  navigator.serviceWorker.addEventListener("message", e => {
+    const m = e.data || {};
+    if (m.type === "online") {
+      if (bar && !bar.dataset.back) {
+        bar.dataset.back = "1"; bar.classList.add("back");
+        bar.innerHTML = `<b>Vuelve a haber conexión con el PC</b><button class="btn sm" type="button">Actualizar</button>`;
+        bar.querySelector("button").onclick = () => location.reload();
+      }
+      return;
+    }
+    if (m.type !== "offline") return;
+    if (m.saved) oldest = oldest ? Math.min(oldest, m.saved) : m.saved;
+    if (!bar || bar.dataset.back) { bar?.remove(); bar = document.createElement("div"); bar.className = "offline-bar"; bar.setAttribute("role", "status"); document.body.appendChild(bar); }
+    bar.innerHTML = `<b>Sin conexión con el PC</b><span>${oldest ? `Datos guardados el ${esc(when(oldest))}` : "Esto aún no se había guardado en el móvil"}</span>`;
+  });
+})();

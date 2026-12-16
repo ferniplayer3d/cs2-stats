@@ -187,17 +187,46 @@ def _ts_exe():
     return next((p for p in TS_EXES if os.path.exists(p)), None) or shutil.which("tailscale")
 
 
-def _read_tailscale():
-    import json
+def _ts_run(*args, timeout=5):
+    """Ejecuta el tailscale.exe del usuario sin ventana. Devuelve (código, texto de salida)."""
     import subprocess
     exe = _ts_exe()
     if not exe:
-        return {"installed": False}
+        return None, ""
     try:
-        r = subprocess.run([exe, "status", "--json"], capture_output=True, timeout=5,
+        r = subprocess.run([exe, *args], capture_output=True, timeout=timeout,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        j = json.loads(r.stdout.decode("utf-8", "replace") or "{}")
-    except (OSError, subprocess.SubprocessError, ValueError):
+        return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+    except subprocess.TimeoutExpired as e:     # «serve» se queda esperando si falta permitirlo en la cuenta
+        return -1, ((e.stdout or b"") + (e.stderr or b"")).decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError):
+        return None, ""
+
+
+def _serve_url():
+    """https://… si Tailscale «serve» ya lleva a este puerto (HTTPS con certificado, solo dentro de tu red)."""
+    import json
+    code, out = _ts_run("serve", "status", "--json")
+    try:
+        j = json.loads(out[out.find("{"):]) if "{" in out else {}
+    except ValueError:
+        return None
+    for hostport, web in (j.get("Web") or {}).items():
+        h = ((web or {}).get("Handlers") or {}).get("/") or {}
+        if re.search(rf"(127\.0\.0\.1|localhost):{PORT}/?$", str(h.get("Proxy") or "")):
+            host, _, port = hostport.rpartition(":")
+            return f"https://{host}" + ("" if port == "443" else f":{port}")
+    return None
+
+
+def _read_tailscale():
+    import json
+    if not _ts_exe():
+        return {"installed": False}
+    code, out = _ts_run("status", "--json")
+    try:
+        j = json.loads(out[out.find("{"):]) if "{" in out else {}
+    except ValueError:
         j = {}
     state = j.get("BackendState") or "NoState"
     me = j.get("Self") or {}
@@ -205,7 +234,29 @@ def _read_tailscale():
     name = (me.get("DNSName") or "").rstrip(".").lower() or None
     if not (j.get("CurrentTailnet") or {}).get("MagicDNSEnabled", True):
         name = None
-    return {"installed": True, "running": state == "Running" and bool(ip), "state": state, "ip": ip, "name": name}
+    running = state == "Running" and bool(ip)
+    return {"installed": True, "running": running, "state": state, "ip": ip, "name": name,
+            "https": _serve_url() if running else None}
+
+
+def set_https(on):
+    """Activa o quita el HTTPS de Tailscale para el servidor del móvil (tailscale serve). Con él el móvil entra
+    con candado y puede guardar lo último que vio (static/sw.js). Devuelve {"ok", "url"|"need"|"message"}."""
+    if not _ts_exe():
+        return {"ok": False, "message": "Tailscale no está instalado en este PC"}
+    if not on:
+        _ts_run("serve", "--yes", "--https=443", "off", timeout=15)
+        st = tailscale(fresh=True)
+        return {"ok": not st.get("https"), "message": "" if not st.get("https") else "Tailscale no lo ha quitado"}
+    code, out = _ts_run("serve", "--bg", "--yes", str(PORT), timeout=15)
+    st = tailscale(fresh=True)
+    if st.get("https"):
+        return {"ok": True, "url": st["https"]}
+    m = re.search(r"https://login\.tailscale\.com/\S+", out)
+    if m:   # la primera vez hay que permitir HTTPS en la cuenta de Tailscale (lo hace el usuario en su navegador)
+        return {"ok": False, "need": m.group(0).rstrip(".,)")}
+    msg = " ".join(out.split())[-300:]
+    return {"ok": False, "message": msg or "Tailscale no ha activado HTTPS"}
 
 
 def tailscale(fresh=False):
@@ -221,6 +272,8 @@ def away_addresses(ts=None):
     ts = ts or tailscale()
     if not ts.get("running"):
         return []
+    if ts.get("https"):     # con HTTPS basta esa: además deja guardar lo visto y no depende del Firewall
+        return [{"url": ts["https"], "kind": "https"}]
     out = [{"url": f"http://{ts['name']}:{PORT}", "kind": "name"}] if ts.get("name") else []
     return out + ([{"url": f"http://{ts['ip']}:{PORT}", "kind": "ip"}] if ts.get("ip") else [])
 

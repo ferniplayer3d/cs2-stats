@@ -23,10 +23,13 @@
   if (lang === "es") return;
 
   let dict = {};
+  // En el móvil se guarda una copia del diccionario: con el PC apagado (static/sw.js) esta petición no llega
+  const movil = !!document.documentElement.dataset.movil, SAVED = "cs2i18n." + lang;
   try {
     const x = new XMLHttpRequest(); x.open("GET", `/static/lang/${lang}.json?t=${Date.now()}`, false); x.send();
-    if (x.status === 200) dict = JSON.parse(x.responseText);
+    if (x.status === 200) { dict = JSON.parse(x.responseText); if (movil) try { localStorage.setItem(SAVED, x.responseText); } catch { } }
   } catch { }
+  if (movil && !Object.keys(dict).length) try { dict = JSON.parse(localStorage.getItem(SAVED) || "{}"); } catch { }
 
   const norm = s => s.replace(/\s+/g, " ").trim();
   const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

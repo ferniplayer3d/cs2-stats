@@ -104,7 +104,17 @@ def _with_mobile_cookie(resp):
 
 
 # Sin cookie se puede ver la página de entrada y lo que el móvil necesita para «Añadir a pantalla de inicio»
-_MOBILE_OPEN = ("/static/favicon.png", "/static/manifest.json")
+_MOBILE_OPEN = ("/static/favicon.png", "/static/manifest.json", "/sw.js")
+
+
+def _client_ip():
+    # Por Tailscale «serve» (HTTPS) las peticiones llegan desde este mismo PC: el móvil va en X-Forwarded-For.
+    # Solo se hace caso a esa cabecera si la conexión es local; desde la WiFi no se puede falsear así.
+    ip = request.remote_addr or ""
+    if ip in ("127.0.0.1", "::1"):
+        fwd = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        return fwd or ip
+    return ip
 
 
 @app.before_request
@@ -139,7 +149,7 @@ def mobile_pin():
     from cs2stats import i18n
     t = _PIN_TXT.get(i18n.lang(), _PIN_TXT["es"])
     nxt = _safe_next(request.form.get("next"))
-    res, wait, left = remote.try_pin(request.remote_addr, request.form.get("pin"))
+    res, wait, left = remote.try_pin(_client_ip(), request.form.get("pin"))
     if res == "ok":
         return _with_mobile_cookie(make_response(redirect(nxt, 303)))
     if res == "locked":
@@ -153,6 +163,17 @@ def mobile_pin():
 def mobile_logout():
     resp = make_response(redirect("/", 303))
     resp.delete_cookie(remote.COOKIE)
+    return resp
+
+
+@app.get("/sw.js")
+def mobile_service_worker():
+    # Solo en el servidor del móvil: guarda en el móvil lo último que se vio, para abrirlo con el PC apagado
+    if not remote.is_remote(request.environ):
+        abort(404)
+    resp = send_from_directory(Path(app.root_path) / "static", "sw.js", max_age=0)
+    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Service-Worker-Allowed"] = "/"
     return resp
 
 
@@ -460,6 +481,8 @@ def remote_toggle():
         remote.set_pin(p)
     if "on" in body:
         remote.set_enabled(app, bool(body["on"]))
+    if "ts_https" in body:   # botón de Configuración → Ver en el móvil → Fuera de casa
+        return jsonify(remote.set_https(bool(body["ts_https"])) | {"status": remote.status()})
     return jsonify(remote.status())
 
 
@@ -2221,6 +2244,9 @@ def overlay_data():
 
 @app.get("/")
 def index():
+    if remote.is_remote(request.environ):   # en el móvil, la página sabe que puede guardar lo visto (static/sw.js)
+        html = (Path(app.root_path) / "static" / "index.html").read_text(encoding="utf-8")
+        return make_response(html.replace('<html lang="es">', '<html lang="es" data-movil="1">', 1))
     return send_from_directory(Path(app.root_path) / "static", "index.html", max_age=0)
 
 
