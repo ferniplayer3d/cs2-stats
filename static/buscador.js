@@ -172,3 +172,6 @@ const WNAME = w => ({ ak47: "AK-47", m4a1: "M4A4", m4a1_silencer: "M4A1-S", awp:
   bizon: "PP-Bizon", famas: "FAMAS", galilar: "Galil AR", sg556: "SG 553", aug: "AUG", ssg08: "SSG 08", scar20: "SCAR-20",
   g3sg1: "G3SG1", nova: "Nova", xm1014: "XM1014", mag7: "MAG-7", sawedoff: "Sawed-Off", m249: "M249", negev: "Negev",
   hegrenade: "HE", inferno: "Molotov", molotov: "Molotov", incgrenade: "Incendiaria", taser: "Zeus" }[w] || (String(w).startsWith("knife") ? "Cuchillo" : w));
+
+// Si la app se abre directamente en Análisis, analysis.js ya pidió los datos antes de cargar este archivo
+if (location.hash === "#analisis") loadBuscador();

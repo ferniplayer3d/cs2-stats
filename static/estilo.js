@@ -70,3 +70,6 @@ function renderStyle() {
   const op = $("#stOpenPro"); if (op) op.onclick = () => fetch("/api/lineups/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ what: "folder" }) });
   $("#stRoles").onclick = () => goSection("an-roles");
 }
+
+// Si la app se abre directamente en Análisis, analysis.js ya pidió los datos antes de cargar este archivo
+if (location.hash === "#analisis") loadStyle();

@@ -115,3 +115,6 @@ async function loadEconomyRounds() {
     <p class="aim-note">Tipo de compra por la media del equipo de cada bando al acabar la compra: eco por debajo de 1.500 $, forzada hasta 3.500 $ y completa por encima (como en Extras → Economía). La primera ronda de cada mitad es de pistolas.</p>`;
   $("#ecoSel").onchange = ev => { ecoMatch = +ev.target.value; loadEconomyRounds(); };
 }
+
+// Si la app se abre directamente en Análisis, analysis.js ya pidió los datos antes de cargar este archivo
+if (location.hash === "#analisis") loadCoach();

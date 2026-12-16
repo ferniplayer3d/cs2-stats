@@ -255,7 +255,7 @@ details[open]:not(.is-closing) > :not(summary) { animation: fold-in .3s ease bot
 }
 
 .filters { display: flex; gap: 16px; flex-wrap: wrap; color: var(--text-2); }
-.filters-bar { max-width: 1280px; margin: 0 auto; padding: 20px 24px 0; }
+.filters-bar { max-width: var(--content-w); margin: 0 auto; padding: 20px 24px 0; }
 .filters-bar[hidden] { display: none; }
 .filters-bar + main, .filters-bar + main + main { padding-top: 16px; }
 @media (max-width: 800px) { .filters-bar { padding: 16px 16px 0; } }
@@ -1121,7 +1121,7 @@ svg .ax { fill: var(--muted); font-size: calc(11px * var(--fs)); }
 .pm-v-rank { display: flex; flex-direction: column; align-items: center; min-width: 54px; }
 .pm-v-rank b { font-size: calc(26px * var(--fs)); line-height: 1; } .pm-v-rank small { color: var(--muted); }
 .pm-cats { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; margin: 8px 0 14px; }
-.pm-cat { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 10px 14px; }
+.pm-cat { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 10px 14px; container-type: inline-size; }
 .pm-cat-h { display: flex; justify-content: space-between; align-items: baseline; }
 .pm-cat-h span { font-size: calc(20px * var(--fs)); font-weight: 800; font-variant-numeric: tabular-nums; }
 .pm-bar { height: 5px; border-radius: var(--r-xs); background: var(--grid); margin: 6px 0 8px; overflow: hidden; }
@@ -1132,6 +1132,13 @@ svg .ax { fill: var(--muted); font-size: calc(11px * var(--fs)); }
 .pm-m span { color: var(--text-2); line-height: 1.25; }
 .pm-m b { font-variant-numeric: tabular-nums; text-align: right; }
 .pm-m small { font-size: calc(11px * var(--fs)); text-align: right; font-variant-numeric: tabular-nums; }
+/* Columna estrecha (6 áreas a lo ancho): el nombre arriba y la cifra, la media y el puesto debajo,
+   para que una palabra larga («Supervivencia») no pise el número */
+@container (max-width: 330px) {
+  .pm-m { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "lab lab lab" "val avg rk"; row-gap: 1px; }
+  .pm-m > span { grid-area: lab; } .pm-m > b { grid-area: val; text-align: left; }
+  .pm-m > small:nth-of-type(1) { grid-area: avg; } .pm-m > small:nth-of-type(2) { grid-area: rk; min-width: 34px; }
+}
 .pm-col li b { display: inline; }
 .pm-ref { color: var(--muted); font-size: calc(12px * var(--fs)); }
 .pm-verdict p + p { margin-top: 0; }

@@ -325,14 +325,21 @@ const Streamer = (() => {
     let h = 7; for (const c of n) h = (h * 31 + c.codePointAt(0)) >>> 0;
     return (window.I18N && I18N.lang === "en" ? "Player " : "Jugador ") + (100 + h % 900);
   };
-  const uiWord = n => window.I18N && (I18N.t(n) !== n || (typeof MAPS === "function" && MAPS(n.toLowerCase()) !== n.toLowerCase()));
+  // Palabras de la interfaz o nombres de mapa que no se cambian aunque un jugador se llame así. (Antes se
+  // comparaba con MAPS(), que pone en mayúscula la primera letra de cualquier texto: casi todos los
+  // nombres pasaban por «palabra de la interfaz» y no se cambiaban fuera de su propia casilla.)
+  const MAP_NAMES = new Set(["mirage", "inferno", "dust2", "nuke", "ancient", "anubis", "vertigo", "overpass", "train",
+    "cache", "italy", "office", "basalt", "edin", "palais", "whistle", "thera", "mills", "memento", "assembly", "agency"]);
+  const uiWord = n => !!window.I18N && (I18N.t(n) !== n || MAP_NAMES.has(n.toLowerCase().replace(/^(de|cs|ar)_/, "")));
   async function load() {
     if (names) return;
     if (!loading) loading = fetch("/api/streamer-names").then(r => r.json()).then(d => {
       mine = new Set(d.me || []);
       names = (d.others || []).filter(n => !mine.has(n));
       exact = new Map(names.map(n => [n, true]));
-      const long = names.filter(n => n.length >= 4 && !uiWord(n)).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      // Dentro de un texto más largo: los de 4 letras o más y los cortos con cifras o símbolos («d9»), que
+      // no se confunden con palabras normales
+      const long = names.filter(n => (n.length >= 4 || (n.length >= 2 && /[^\p{L}]/u.test(n) && !/^[\d.,%:+-]+[kK]?$|^\dv\d$/.test(n))) && !uiWord(n)).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
       re = long.length ? new RegExp(`(?<![\\p{L}\\p{N}_])(?:${long.join("|")})(?![\\p{L}\\p{N}_])`, "gu") : null;
     }).catch(() => { names = []; });
     return loading;
