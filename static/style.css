@@ -1813,6 +1813,10 @@ html.rm *, html.rm *::before, html.rm *::after { animation-duration: .001ms !imp
 .mob-qrbox > summary { cursor: pointer; color: var(--text-2); font-weight: 600; width: fit-content; }
 .mob-qrbox > summary:hover { color: var(--text); }
 .mob-foot { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+.mob-away > .aim-note:first-of-type { margin-top: 6px; }
+.mob-away .mob-addr + .aim-note, .mob-away .aim-note + .mob-addr { margin-top: 6px; }
+.mob-ts-btns { margin-top: 12px; }
+.mob-away a.btn { text-decoration: none; display: inline-flex; width: fit-content; }
 .mob-qr { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 12px; }
 .mob-code svg { display: block; width: 220px; height: 220px; border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--border), 0 0 22px rgb(var(--acc-rgb) / calc(.25 * var(--nk))); }
 .mob-info p { margin: 0 0 8px; }

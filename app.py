@@ -441,7 +441,7 @@ def achievements_set():
 
 @app.get("/api/remote")
 def remote_status():
-    return jsonify(remote.status(here=remote.is_remote(request.environ)))
+    return jsonify(remote.status(here=remote.is_remote(request.environ), fresh=bool(request.args.get("ts"))))
 
 
 @app.post("/api/remote")

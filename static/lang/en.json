@@ -3411,5 +3411,19 @@
 "Los móviles que ya habían entrado tendrán que volver a escribir el PIN. ¿Cerrar la sesión en todos?": "Phones that had already joined will have to type the PIN again. Sign out on all of them?",
 "Sesiones cerradas en todos los móviles": "Signed out on every phone",
 "El PIN tiene que tener de 4 a 8 cifras": "The PIN must have 4 to 8 digits",
-"Entra con el PIN": "Sign in with the PIN"
+"Entra con el PIN": "Sign in with the PIN",
+"Fuera de casa": "Away from home",
+"Con Tailscale conectado en el móvil, entra desde cualquier sitio (con datos o en otra WiFi) con esta dirección:": "With Tailscale connected on your phone, get in from anywhere (on mobile data or another Wi-Fi) with this address:",
+"La primera vez también pide el PIN en esta dirección. El PC tiene que estar encendido, sin suspender y con la app abierta.": "The first time it also asks for the PIN at this address. The PC must be on, not asleep, with the app open.",
+"Tailscale está instalado en este PC pero no está conectado. Ábrelo desde los iconos junto al reloj y entra con tu cuenta.": "Tailscale is installed on this PC but not connected. Open it from the icons next to the clock and sign in with your account.",
+"Para verla con datos o en otra WiFi hace falta Tailscale (gratis) en el PC y en el móvil. Crea una red privada y cifrada solo entre tus aparatos: no se abre nada a internet.": "To view it on mobile data or another Wi-Fi you need Tailscale (free) on the PC and on your phone. It creates a private, encrypted network just between your devices: nothing is opened to the internet.",
+"Instala Tailscale en este PC y entra con tu cuenta": "Install Tailscale on this PC and sign in with your account",
+"Descargar Tailscale": "Download Tailscale",
+"Instala Tailscale en el móvil y entra con la misma cuenta": "Install Tailscale on your phone and sign in with the same account",
+"Está en la App Store y en Google Play.": "It's on the App Store and Google Play.",
+"Vuelve aquí": "Come back here",
+"Saldrá la dirección para entrar desde fuera de casa.": "The address for getting in away from home will appear.",
+"Comprobar otra vez": "Check again",
+"Tailscale conectado": "Tailscale connected",
+"Tailscale aún no está conectado en este PC": "Tailscale isn't connected on this PC yet"
 }

@@ -166,7 +166,63 @@ def lan_ips():
     except OSError:
         pass
     priv = lambda ip: ip.startswith(("192.168.", "10.")) or (ip.startswith("172.") and 16 <= int(ip.split(".")[1]) <= 31)
-    return [ip for ip in ips if priv(ip)] or [ip for ip in ips if not ip.startswith("127.")]
+    return [ip for ip in ips if priv(ip)] or [ip for ip in ips if not ip.startswith("127.") and not _is_ts_ip(ip)]
+
+
+# ---------- Fuera de casa: Tailscale ----------
+# Tailscale une el PC y el móvil en una red privada cifrada (con datos o en otra WiFi) sin abrir nada a internet.
+# La app no lo instala ni lo maneja: solo lee su estado para enseñar la dirección por la que el móvil llega al PC.
+TS_EXES = (r"C:\Program Files\Tailscale\tailscale.exe", r"C:\Program Files (x86)\Tailscale\tailscale.exe")
+_ts = {"t": 0.0, "v": None}
+
+
+def _is_ts_ip(ip):
+    p = ip.split(".")
+    return len(p) == 4 and p[0] == "100" and p[1].isdigit() and 64 <= int(p[1]) <= 127   # 100.64.0.0/10
+
+
+def _ts_exe():
+    import os
+    import shutil
+    return next((p for p in TS_EXES if os.path.exists(p)), None) or shutil.which("tailscale")
+
+
+def _read_tailscale():
+    import json
+    import subprocess
+    exe = _ts_exe()
+    if not exe:
+        return {"installed": False}
+    try:
+        r = subprocess.run([exe, "status", "--json"], capture_output=True, timeout=5,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        j = json.loads(r.stdout.decode("utf-8", "replace") or "{}")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        j = {}
+    state = j.get("BackendState") or "NoState"
+    me = j.get("Self") or {}
+    ip = next((x for x in me.get("TailscaleIPs") or [] if _is_ts_ip(x)), None)
+    name = (me.get("DNSName") or "").rstrip(".").lower() or None
+    if not (j.get("CurrentTailnet") or {}).get("MagicDNSEnabled", True):
+        name = None
+    return {"installed": True, "running": state == "Running" and bool(ip), "state": state, "ip": ip, "name": name}
+
+
+def tailscale(fresh=False):
+    """Estado de Tailscale en este PC: {"installed", "running", "state", "ip", "name"}. Se lee cada 30 s."""
+    now = time.time()
+    if fresh or _ts["v"] is None or now - _ts["t"] > 30:
+        _ts.update(t=now, v=_read_tailscale())
+    return _ts["v"]
+
+
+def away_addresses(ts=None):
+    """Direcciones para entrar desde fuera de casa con Tailscale conectado en el móvil."""
+    ts = ts or tailscale()
+    if not ts.get("running"):
+        return []
+    out = [{"url": f"http://{ts['name']}:{PORT}", "kind": "name"}] if ts.get("name") else []
+    return out + ([{"url": f"http://{ts['ip']}:{PORT}", "kind": "ip"}] if ts.get("ip") else [])
 
 
 def is_remote(environ):
@@ -224,12 +280,16 @@ def addresses():
     return out + [{"url": f"http://{ip}:{PORT}", "kind": "ip"} for ip in lan_ips()]
 
 
-def status(with_qr=True, here=False):
+def status(with_qr=True, here=False, fresh=False):
     if here:   # desde el móvil no se enseñan ni la clave ni el PIN
         return {"on": enabled(), "running": running(), "here": True}
     urls = [f"http://{ip}:{PORT}/m/{token()}" for ip in lan_ips()]
     out = {"on": enabled(), "running": running(), "error": _err, "port": PORT, "urls": urls, "pin": pin(),
            "pin_len": [PIN_MIN, PIN_MAX], "addrs": addresses() if running() else [], "locked": locked(), "here": False}
+    if running():
+        ts = tailscale(fresh)
+        out["tailscale"] = ts
+        out["away"] = away_addresses(ts)
     if with_qr and urls and running():
         from . import qr
         out["qr"] = qr.svg(urls[0])

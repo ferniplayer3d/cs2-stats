@@ -1122,7 +1122,8 @@ async function loadMobilePage(r) {
         <div class="save-btns"><button class="btn ghost sm" id="mobKey">Cerrar la sesión en todos los móviles</button></div>
         <p class="aim-note">Los móviles que ya habían entrado tendrán que volver a escribir el PIN. Si crees que alguien sabe el PIN, cámbialo también.</p>
         <p class="aim-note">Si el móvil no llega a abrir la página, el Firewall de Windows puede estar bloqueándola: en «Permitir una aplicación a través del Firewall», deja pasar a Python en el tipo de red que uses (privada o pública).</p>
-      </div></div>` : ""}`;
+      </div></div>
+    ${mobileAwayHTML(r, copyBtn)}` : ""}`;
   $("#mobOn").onchange = async e => { const x = await post({ on: e.target.checked }); toast(e.target.checked ? (x.running ? "App abierta en la red de casa" : "No se pudo abrir la app en la red") : "La app ya no se ve desde el móvil"); loadMobilePage(x); };
   box.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast("Dirección copiada")));
   const cp = $("#mobCopy"); if (cp) cp.onclick = () => navigator.clipboard.writeText(r.urls[0] || "").then(() => toast("Enlace copiado"));
@@ -1136,6 +1137,28 @@ async function loadMobilePage(r) {
     $("#mobPinRnd").onclick = () => savePin({ pin_random: true });
   }
   const k = $("#mobKey"); if (k) k.onclick = async () => { if (!confirm("Los móviles que ya habían entrado tendrán que volver a escribir el PIN. ¿Cerrar la sesión en todos?")) return; loadMobilePage(await post({ new_key: true })); toast("Sesiones cerradas en todos los móviles"); };
+  const ts = $("#mobTs"); if (ts) ts.onclick = async () => { ts.disabled = true; const x = await api("/api/remote?ts=1"); loadMobilePage(x); toast(x.away?.length ? "Tailscale conectado" : "Tailscale aún no está conectado en este PC"); };
+}
+
+// Fuera de casa: con Tailscale en el PC y en el móvil (red privada entre tus aparatos) se entra por su dirección
+function mobileAwayHTML(r, copyBtn) {
+  const ts = r.tailscale || {}, away = r.away || [];
+  const body = away.length ? `<p class="aim-note">Con Tailscale conectado en el móvil, entra desde cualquier sitio (con datos o en otra WiFi) con esta dirección:</p>
+      ${away.map((a, i) => `${i ? `<p class="aim-note">Si no abre, usa la de números:</p>` : ""}
+        <div class="mob-addr"><code class="mob-url mob-secret" translate="no">${esc(a.url)}</code>${copyBtn(a.url)}</div>`).join("")}
+      <p class="aim-note">La primera vez también pide el PIN en esta dirección. El PC tiene que estar encendido, sin suspender y con la app abierta.</p>`
+    : ts.installed ? `<p class="aim-note">Tailscale está instalado en este PC pero no está conectado. Ábrelo desde los iconos junto al reloj y entra con tu cuenta.</p>`
+    : `<p class="aim-note">Para verla con datos o en otra WiFi hace falta Tailscale (gratis) en el PC y en el móvil. Crea una red privada y cifrada solo entre tus aparatos: no se abre nada a internet.</p>
+      <ol class="mob-ol">
+        <li><span class="mob-k">Instala Tailscale en este PC y entra con tu cuenta</span>
+          <a class="btn ghost sm" href="https://tailscale.com/download/windows" target="_blank" rel="noopener">Descargar Tailscale</a></li>
+        <li><span class="mob-k">Instala Tailscale en el móvil y entra con la misma cuenta</span>
+          <p class="aim-note">Está en la App Store y en Google Play.</p></li>
+        <li><span class="mob-k">Vuelve aquí</span>
+          <p class="aim-note">Saldrá la dirección para entrar desde fuera de casa.</p></li>
+      </ol>`;
+  return `<div class="item mob-away"><b>Fuera de casa</b>${body}
+      <div class="save-btns mob-ts-btns"><button class="btn ghost sm" id="mobTs">Comprobar otra vez</button></div></div>`;
 }
 
 // Configuración → Acerca de: versión, fuente oficial, licencia y avisos (ver LICENSE y AVISOS-DE-TERCEROS.md)
