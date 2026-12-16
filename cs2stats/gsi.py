@@ -255,7 +255,8 @@ def _handle(p):
     # Muerto o de espectador, CS2 manda los datos del compañero al que miras: no cuentan para ti
     if is_me:
         live["me"] = {"name": player.get("name"), "state": dict(player.get("state") or {}),
-                      "activity": player.get("activity"), "team": player.get("team")}
+                      "activity": player.get("activity"), "team": player.get("team"),
+                      "weapons": dict(player.get("weapons") or {})}
         live["watching"] = None
     elif player:
         live["watching"] = player.get("name")
@@ -386,11 +387,21 @@ def live_status():
             lz = ov.get("lower_max_z")
             here = {"x": round(x, 1), "y": round(y, 1), "l": "lower" if lz is not None and pos[2] < lz else "",
                     "side": pl.get("team")}
+    eco = None
+    if m and m["status"] == "live":
+        try:   # qué te conviene comprar (cs2stats/economia.py): tu dinero, el marcador y el bonus por derrota
+            from . import economia
+            eco = economia.advice(p, live.get("me"), db.q("SELECT num, won FROM rounds WHERE match_id=?", (m["id"],)))
+        except Exception as e:
+            print("[economia]", e)
+    me = dict(live.get("me") or {})
+    me.pop("weapons", None)
     return {
+        "eco": eco,
         "last_update": live["last"],
         "in_match": bool(m and m["status"] == "live"),
         "match": m,
-        "player": live.get("me"),          # siempre tus datos, aunque estés observando a otro
+        "player": me or None,              # siempre tus datos, aunque estés observando a otro
         "watching": live.get("watching"),  # a quién observas ahora (si no eres tú)
         "here": here,
         "map_phase": (p.get("map") or {}).get("phase"),

@@ -874,6 +874,47 @@ async function loadPlayers(det, mid) {
   try { det._fast = !!(await Jugadores.loadLive(det.querySelector(".jg"), mid))?.burst; }
   finally { det._busy = false; det._t = Date.now(); }
 }
+// Ayudante de economía (cs2stats/economia.py): qué comprar según tu dinero, el bonus por derrota y la ronda.
+// Solo con tus datos: CS2 no manda el dinero de tus compañeros (míralo en Tab).
+const ECO_TAG = { pistol: "Ronda de pistolas", eco: "Ahorra", light: "Compra justa", full: "Compra completa", all: "Gástalo todo",
+  force: "Force buy", info: "Próxima ronda" };
+// Frases con cifras dentro: enteras en cada idioma (el diccionario no puede casarlas por trozos)
+const LX = (es, en) => window.I18N && I18N.lang === "en" ? en : es;
+const trName = s => (window.I18N && I18N.t ? I18N.t(s) : s);
+function ecoWhy(e) {
+  const n = e.next || {};
+  switch (e.why) {
+    case "pistol": return LX("Chaleco y pistola de inicio, o una pistola mejor con granadas. Si perdéis, la siguiente cobráis " + cash(e.pay_loss) + ".",
+      "Armor and your starting pistol, or a better pistol with grenades. If you lose, next round you get " + cash(e.pay_loss) + ".");
+    case "eco_wait": return LX("Aunque perdáis, la siguiente aún no llegarías a una compra completa (" + cash(e.full_cost) + "). Junta dinero con tu equipo.",
+      "Even if you lose, next round you still won't reach a full buy (" + cash(e.full_cost) + "). Save up with your team.");
+    case "eco_full": return LX("Si perdéis, la siguiente podrás comprarlo todo.", "If you lose, next round you can buy everything.");
+    case "ok_after": return LX("Aunque perdáis, la siguiente podrás volver a comprar.", "Even if you lose, you can buy again next round.");
+    case "risky": return LX("Si perdéis, la siguiente tocará ahorrar.", "If you lose, you'll have to save next round.");
+    case "kept": return LX("Ya llevas arma y chaleco: solo te faltan granadas.", "You already have a gun and armor: you only need grenades.");
+    case "half_end": return LX("Última ronda de la mitad: el dinero no pasa a la otra mitad. Gástalo todo.", "Last round of the half: money doesn't carry over. Spend it all.");
+    case "match_point": return LX("Si perdéis esta ronda, el rival gana la partida. Gástalo todo.", "If you lose this round, the enemy wins the match. Spend it all.");
+    case "force": return LX("Quedan pocas rondas de la mitad y ahorrando no llegarías: compra lo que puedas.", "Few rounds left in the half and saving won't get you there: buy what you can.");
+    case "reset": return LX("Al acabar esta ronda cambiáis de lado: el dinero vuelve a empezar.", "You switch sides after this round: money starts over.");
+    case "next": return LX("Si perdéis tendrás " + cash(n.loss) + " (bonus de " + cash(e.pay_loss) + ")" + (e.plant_bonus ? ", " + cash(e.plant_bonus) + " más si plantáis" : "") + ". Si ganáis, " + cash(n.win) + " o más.",
+      "If you lose you'll have " + cash(n.loss) + " (" + cash(e.pay_loss) + " bonus)" + (e.plant_bonus ? ", " + cash(e.plant_bonus) + " more if you plant" : "") + ". If you win, " + cash(n.win) + " or more.");
+  }
+  return "";
+}
+function renderEco(box, e) {
+  if (!box) return;
+  if (!e || !e.kind) { box.hidden = true; return; }
+  const items = e.items || [], total = items.reduce((a, x) => a + x.price, 0);
+  const alt = e.alt && e.alt.length ? `<div class="eco-alt">${LX("O bien", "Or")}: ${e.alt.map(x => esc(trName(x.name))).join(" + ")} · ${cash(e.alt.reduce((a, x) => a + x.price, 0))}</div>` : "";
+  box.hidden = false;
+  box.className = "eco eco-" + e.kind;
+  box.innerHTML = `<div class="eco-head"><span class="eco-tag">${ECO_TAG[e.kind] || ""}</span>
+      <span class="eco-r">${LX("Ronda", "Round")} ${e.round}</span></div>
+    <div class="eco-why">${esc(ecoWhy(e))}</div>
+    ${items.length ? `<div class="eco-items">${items.map(x => `<span>${esc(x.name)} <b>${cash(x.price)}</b></span>`).join("")}
+      <span class="eco-total">Total <b>${cash(total)}</b>${e.money - total > 0 ? ` · ${LX("te quedan", "leaves you")} ${cash(e.money - total)}` : ""}</span></div>` : ""}${alt}
+    ${e.kind !== "info" && e.next ? `<div class="eco-proj"><span>${LX("Si perdéis", "If you lose")}: <b>${cash(e.next.loss)}</b></span><span>${LX("Si ganáis", "If you win")}: <b>${cash(e.next.win)}</b>+</span></div>` : ""}`;
+}
 async function pollLive() {
   try {
     const l = await api("/api/live");
@@ -886,7 +927,7 @@ async function pollLive() {
       el.hidden = false;
       if (el.dataset.mid !== String(m.id)) {
         el.dataset.mid = m.id;
-        el.innerHTML = `<div class="live-grid"></div>
+        el.innerHTML = `<div class="live-grid"></div><div class="eco" hidden></div>
           <details class="live-players"><summary>Jugadores de la partida <small class="muted">· índice de sospecha de trampas</small></summary><div class="jg"></div></details>`;
         const det = el.querySelector(".live-players");
         det.ontoggle = () => { if (det.open) loadPlayers(det, m.id); };
@@ -904,6 +945,7 @@ async function pollLive() {
         <div class="kpi"><div class="l">MVPs</div><div class="v">${m.mvps}</div></div>
         <div class="kpi"><div class="l">HS</div><div class="v">${m.hs_kills ?? 0}</div></div>
         ${st.money != null ? `<div class="kpi"><div class="l">Tu dinero</div><div class="v">${cash(st.money)}</div></div>` : ""}`;
+      renderEco(el.querySelector(".eco"), l.eco);
       loadMoney(); // la caja de dinero suma en directo mientras juegas
     } else { el.hidden = true; delete el.dataset.mid; }
     const key = (l.match?.id || "") + (l.match?.status || "");
@@ -1087,9 +1129,10 @@ async function loadMobilePage(r) {
     box.innerHTML = `<div class="item"><b>Ver en el móvil</b><p>Ya estás viendo la app desde el móvil. Para apagarlo o cambiar el PIN, hazlo desde el PC.</p>
       <form method="post" action="/m/salir" class="save-btns"><button class="btn ghost sm">Salir en este móvil</button></form>
       <p class="aim-note">Al salir, para volver a entrar hará falta el PIN.</p></div>
-      ${window.isSecureContext ? "" : `<div class="item"><b>Con el PC apagado</b>
+      ${window.isSecureContext ? `<div class="item" id="mvSyncBox"></div>` : `<div class="item"><b>Con el PC apagado</b>
         <p class="aim-note">Para que este móvil guarde lo que ves y te lo enseñe con el PC apagado, instala una vez el certificado de la app.</p>
         <div class="save-btns"><a class="btn sm" href="/certificado">Cómo hacerlo</a></div></div>`}`;
+    if (window.Movil) Movil.renderSettings($("#mvSyncBox"));
     return;
   }
   const name = r.addrs.find(a => a.kind === "name"), ip = r.addrs.find(a => a.kind === "ip"), main = name || ip;
@@ -1126,7 +1169,8 @@ async function loadMobilePage(r) {
         <p class="aim-note">Los móviles que ya habían entrado tendrán que volver a escribir el PIN. Si crees que alguien sabe el PIN, cámbialo también.</p>
         <p class="aim-note">Si el móvil no llega a abrir la página, el Firewall de Windows puede estar bloqueándola: en «Permitir una aplicación a través del Firewall», deja pasar a Python en el tipo de red que uses (privada o pública).</p>
       </div></div>
-    ${mobileHomeHTML(r, copyBtn)}${mobileAwayHTML(r, copyBtn)}` : ""}`;
+    ${mobileHomeHTML(r, copyBtn)}${mobileAwayHTML(r, copyBtn)}<div class="item" id="mobKeysItem"></div>` : ""}`;
+  mobileKeysItem();
   $("#mobOn").onchange = async e => { const x = await post({ on: e.target.checked }); toast(e.target.checked ? (x.running ? "App abierta en la red de casa" : "No se pudo abrir la app en la red") : "La app ya no se ve desde el móvil"); loadMobilePage(x); };
   box.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast("Dirección copiada")));
   const cp = $("#mobCopy"); if (cp) cp.onclick = () => navigator.clipboard.writeText(r.urls[0] || "").then(() => toast("Enlace copiado"));
@@ -1183,6 +1227,22 @@ function mobileHomeHTML(r, copyBtn) {
 
 // Fuera de casa: con Tailscale en el PC y en el móvil (red privada entre tus aparatos) se entra por su dirección.
 // Con su HTTPS («serve») el móvil además guarda lo último que viste y lo abre con el PC apagado (static/sw.js).
+// Nivel 2 del móvil sin el PC (static/movil.js): el móvil se lleva tus claves de FACEIT y Leetify
+async function mobileKeysItem() {
+  const box = $("#mobKeysItem"); if (!box) return;
+  let st; try { st = await api("/api/movil"); } catch { box.remove(); return; }
+  const any = st.faceit || st.leetify;
+  box.innerHTML = `<b>Partidas nuevas sin el PC</b>
+    <label class="switch"><input type="checkbox" id="mobKeysOn" ${st.keys ? "checked" : ""} ${any ? "" : "disabled"}> Dejar que el móvil consulte FACEIT y Leetify directamente cuando el PC esté apagado</label>
+    <p class="aim-note">${any ? (I18N.lang === "en" ? `When it syncs, your phone keeps your ${[st.faceit && "FACEIT", st.leetify && "Leetify"].filter(Boolean).join(" and ")} keys, and with the PC off it shows your new matches, your ELO and your Premier rating. Only a phone that already signed in with the PIN gets them; you can remove them from the phone whenever you want.` : `Al sincronizar, el móvil se guarda tus claves de ${[st.faceit && "FACEIT", st.leetify && "Leetify"].filter(Boolean).join(" y ")} y con el PC apagado te enseña tus partidas nuevas, tu ELO y tu Premier. Solo las recibe un móvil que ya entró con el PIN; desde el móvil se pueden quitar cuando quieras.`)
+      : "Primero pon tu clave de FACEIT (pestaña FACEIT) o de Leetify (Configuración → Leetify)."}</p>`;
+  const sw = $("#mobKeysOn");
+  if (sw) sw.onchange = async e => {
+    const r = await fetch("/api/movil", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys: e.target.checked }) }).then(x => x.json());
+    toast(r.keys ? "Activado: el móvil se llevará las claves en la próxima sincronización" : "Desactivado: el móvil las borrará en la próxima sincronización", 5000);
+  };
+}
+
 function mobileAwayHTML(r, copyBtn) {
   const ts = r.tailscale || {}, away = r.away || [], https = away.find(a => a.kind === "https");
   const addrs = away.map((a, i) => `${i ? `<p class="aim-note">Si no abre, usa la de números:</p>` : ""}
@@ -2287,14 +2347,14 @@ document.querySelectorAll("dialog").forEach(d => d.addEventListener("click", e =
 addEventListener("resize", () => { clearTimeout(renderChart._t); renderChart._t = setTimeout(renderChart, 150); });
 
 // ---------- Pestañas: Estadísticas / Noticias ----------
-const VIEWS = { stats: "#viewStats", extras: "#viewExtras", analysis: "#viewAnalysis", replay: "#viewReplay", lineups: "#viewLineups", mapas: "#viewMapas", clips: "#viewClips", games: "#viewGames", logros: "#viewLogros", faceit: "#viewFaceit", visor3d: "#viewVisor3d", news: "#viewNews" };
-const VIEW_TITLES = { stats: "Estadísticas", extras: "Extras", analysis: "Análisis", replay: "Replay", lineups: "Lineups", mapas: "Mapas", clips: "Clips", games: "Minijuegos", logros: "Logros", faceit: "FACEIT", visor3d: "Visor 3D", news: "Noticias" };
+const VIEWS = { stats: "#viewStats", extras: "#viewExtras", analysis: "#viewAnalysis", replay: "#viewReplay", lineups: "#viewLineups", mapas: "#viewMapas", binds: "#viewBinds", clips: "#viewClips", games: "#viewGames", logros: "#viewLogros", faceit: "#viewFaceit", visor3d: "#viewVisor3d", news: "#viewNews" };
+const VIEW_TITLES = { stats: "Estadísticas", extras: "Extras", analysis: "Análisis", replay: "Replay", lineups: "Lineups", mapas: "Mapas", binds: "Binds", clips: "Clips", games: "Minijuegos", logros: "Logros", faceit: "FACEIT", visor3d: "Visor 3D", news: "Noticias" };
 let curView = null, viewTimer = null;
 // Apariencia → «Reducir animaciones» (clase rm) o la opción de Windows
 const reduceMotion = () => document.documentElement.classList.contains("rm") || matchMedia("(prefers-reduced-motion: reduce)").matches;
 function showView() {
   const game = location.hash.startsWith("#minijuegos") ? location.hash.split("/")[1] || "" : null;
-  const v = game !== null ? "games" : { "#noticias": "news", "#logros": "logros", "#faceit": "faceit", "#visor3d": "visor3d", "#extras": "extras", "#replay": "replay", "#lineups": "lineups", "#mapas": "mapas", "#analisis": "analysis", "#clips": "clips" }[location.hash] || "stats";
+  const v = game !== null ? "games" : { "#noticias": "news", "#logros": "logros", "#faceit": "faceit", "#visor3d": "visor3d", "#extras": "extras", "#replay": "replay", "#lineups": "lineups", "#mapas": "mapas", "#binds": "binds", "#analisis": "analysis", "#clips": "clips" }[location.hash] || "stats";
   const prev = curView;
   curView = v;
   // La pastilla del menú lateral se desliza ya; la página sale y entra con una transición corta
@@ -2305,6 +2365,7 @@ function showView() {
   }
   $("#side").classList.toggle("an-open", v === "analysis");
   $("#side").classList.toggle("clips-open", v === "clips");
+  $("#side").classList.toggle("binds-open", v === "binds");
   $("#side").classList.toggle("games-open", v === "games");
   // Minijuegos: cada juego es su propia página; se monta al entrar y se desmonta (guardando) al salir
   const title = v === "games" ? Minijuegos.show(game) : (Minijuegos.hide(), VIEW_TITLES[v]);
@@ -2313,10 +2374,11 @@ function showView() {
   const apply = () => {
     Object.entries(VIEWS).forEach(([k, sel]) => { $(sel).hidden = k !== v; $(sel).classList.remove("view-out"); });
     const fb = $("#filtersBar"), fbWas = fb.hidden;
-    fb.hidden = v === "news" || v === "replay" || v === "lineups" || v === "mapas" || v === "games" || v === "logros" || v === "faceit" || v === "visor3d";
+    fb.hidden = v === "news" || v === "replay" || v === "lineups" || v === "mapas" || v === "binds" || v === "games" || v === "logros" || v === "faceit" || v === "visor3d";
     if (window.Replay) Replay.visible(v === "replay");
     if (window.Lineups) Lineups.visible(v === "lineups");
     if (window.Mapas) Mapas.visible(v === "mapas");
+    if (window.Binds) Binds.visible(v === "binds");
     document.body.dataset.view = v;
     if (prev && prev !== v && !reduceMotion()) {
       const enter = [$(VIEWS[v])];
@@ -2335,7 +2397,7 @@ function showView() {
   clearTimeout(viewTimer);
   if (prev && prev !== v && !reduceMotion()) {
     $(VIEWS[prev]).classList.add("view-out");
-    if (!$("#filtersBar").hidden && (v === "news" || v === "replay" || v === "lineups" || v === "mapas" || v === "games" || v === "logros" || v === "faceit" || v === "visor3d")) $("#filtersBar").classList.add("view-out");
+    if (!$("#filtersBar").hidden && (v === "news" || v === "replay" || v === "lineups" || v === "mapas" || v === "binds" || v === "games" || v === "logros" || v === "faceit" || v === "visor3d")) $("#filtersBar").classList.add("view-out");
     viewTimer = setTimeout(() => { $("#filtersBar").classList.remove("view-out"); apply(); }, 140);
   } else apply();
 }
@@ -2940,6 +3002,7 @@ setInterval(loadUpdate, 30 * 60000);
     if (m.type !== "offline") return;
     if (m.saved) oldest = oldest ? Math.min(oldest, m.saved) : m.saved;
     if (!bar || bar.dataset.back) { bar?.remove(); bar = document.createElement("div"); bar.className = "offline-bar"; bar.setAttribute("role", "status"); document.body.appendChild(bar); }
-    bar.innerHTML = `<b>Sin conexión con el PC</b><span>${oldest ? `Datos guardados el ${esc(when(oldest))}` : "Esto aún no se había guardado en el móvil"}</span>`;
+    const sy = window.Movil && Movil.last();
+    bar.innerHTML = `<b>Sin conexión con el PC</b><span>${sy ? `Sincronizado ${esc(Movil.ago(sy.at))}` : oldest ? `Datos guardados el ${esc(when(oldest))}` : "Esto aún no se había guardado en el móvil"}</span>`;
   });
 })();

@@ -85,6 +85,7 @@ MIGRATIONS = {
         "rounds_t": "INTEGER", "rounds_ct": "INTEGER",   # rondas jugadas en cada lado
         "dmg_t": "INTEGER", "dmg_ct": "INTEGER",         # daño real en cada lado
         "rating_t": "REAL", "rating_ct": "REAL",
+        "crosshair": "TEXT",          # código de su mira en la demo («CS…»); '' = la demo no la tenía (miras.py)
     },
     "rounds": {
         "my_equip": "INTEGER",        # valor de tu equipo al acabar la compra (demo)

@@ -65,5 +65,16 @@ def all_events(path, parser=None):
         return out
 
 
+def cached(path):
+    """Los eventos ya leídos de esa demo, si siguen en memoria (sin volver a leerla)."""
+    try:
+        key = _key(path)
+    except OSError:
+        return None
+    with _lock:
+        hit = _cache.get(key)
+        return hit[1] if hit else None
+
+
 def get(path, name, parser=None):
     return all_events(path, parser).get(name, [])

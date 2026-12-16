@@ -623,6 +623,35 @@ def remote_status():
     return jsonify(remote.status(here=remote.is_remote(request.environ), fresh=bool(request.args.get("ts"))))
 
 
+@app.get("/api/movil/sync-list")
+def movil_sync_list():
+    """Lo que el móvil se guarda al sincronizar (cs2stats/movil.py). Las claves, solo al móvil y si está activado."""
+    from cs2stats import movil
+    out = movil.sync_list()
+    if not remote.is_remote(request.environ):
+        out["keys"] = None
+    resp = jsonify(out)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/api/movil")
+def movil_get():
+    from cs2stats import faceit, leetify, movil
+    return jsonify({"keys": movil.keys_enabled(), "faceit": bool(faceit.api_key()), "leetify": bool(leetify.key())})
+
+
+@app.post("/api/movil")
+def movil_set():
+    if remote.is_remote(request.environ):
+        return jsonify({"ok": False, "message": "Solo se puede cambiar desde el PC"}), 403
+    from cs2stats import movil
+    b = request.get_json(silent=True) or {}
+    if "keys" in b:
+        movil.set_keys_enabled(bool(b["keys"]))
+    return movil_get()
+
+
 @app.post("/api/remote")
 def remote_toggle():
     if remote.is_remote(request.environ):
@@ -916,6 +945,26 @@ def discord_set():
         return jsonify(discord.configure(b.get("webhook"), b.get("auto")))
     except discord.DiscordError as e:
         return jsonify({"error": str(e)}), 400
+
+
+@app.get("/api/discord/rpc")
+def discord_rpc_get():
+    from cs2stats import discord_rpc
+    return jsonify(discord_rpc.status())
+
+
+@app.post("/api/discord/rpc")
+def discord_rpc_set():
+    if remote.is_remote(request.environ):
+        return jsonify({"ok": False, "message": "Solo se puede cambiar desde el PC"}), 403
+    from cs2stats import discord_rpc
+    b = request.get_json(silent=True) or {}
+    try:
+        if b.get("test"):
+            return jsonify(discord_rpc.test())
+        return jsonify({"ok": True, **discord_rpc.configure(b)})
+    except ValueError as e:
+        return jsonify({"ok": False, "message": str(e)}), 400
 
 
 @app.post("/api/discord/send")
@@ -1367,6 +1416,40 @@ def radar_image(map_name):
     return send_from_directory(png.parent, png.name, max_age=86400)
 
 
+# ---------- Binds: teclas y miras (cs2stats/binds.py, cs2stats/miras.py) y precios del juego (economia.py) ----------
+def _my_steamid():
+    return db.active_account() or db.get_setting("gsi_steamid")
+
+
+@app.get("/api/binds")
+def binds_state():
+    from cs2stats import binds
+    return jsonify(binds.state(_my_steamid()))
+
+
+@app.post("/api/binds")
+def binds_save():
+    from cs2stats import binds
+    body = request.get_json(silent=True) or {}
+    return jsonify({"ok": True, "plan": binds.save_plan(body.get("binds"), body.get("notes"))})
+
+
+@app.get("/api/economia")
+def economia_catalog():
+    from cs2stats import economia
+    return jsonify(economia.catalog())
+
+
+@app.get("/api/miras")
+def miras_summary():
+    from cs2stats import miras
+    d = miras.summary([_my_steamid()])
+    if d["status"]["pending"] and not d["status"]["running"]:
+        miras.backfill_async()             # partidas importadas antes de guardar las miras: se leen ahora
+        d["status"]["running"] = True
+    return jsonify(d)
+
+
 # ---------- Mapas: callouts (zonas con el nombre que usan los jugadores) ----------
 @app.get("/api/callouts")
 def callouts_list():
@@ -1392,6 +1475,21 @@ def callouts_stats(map_name):
     if not callouts.load(map_name):
         abort(404)
     return jsonify(callouts.stats(map_name))
+
+
+@app.get("/api/practica/<map_name>")
+def practica_deaths(map_name):
+    """Dónde te matan en ese mapa, juntado por sitio, con la línea de consola para practicarlo."""
+    import re as _re
+    from cs2stats import practica
+    if not _re.fullmatch(r"\w+", map_name):
+        abort(404)
+    last = request.args.get("last", type=int)
+    d = practica.deaths(map_name, [], last=last if last and last > 0 else None, mode=request.args.get("mode") or None)
+    h = d["heights"]
+    if h["pending"] and not h["running"]:
+        practica.backfill_async()          # alturas de las demos que siguen en el disco (una vez cada una)
+    return jsonify(d)
 
 
 @app.delete("/api/match/<int:mid>")
@@ -2450,6 +2548,13 @@ if __name__ == "__main__":
             print("[vigilante]", e)
 
     logros.warm_async()                       # resume las repeticiones para la pestaña Logros
+    from cs2stats import economia, miras
+    economia.warm_async()                     # precios de tu CS2 para el ayudante de economía y los binds de compra
+    miras.backfill_async(delay=120)           # miras de las partidas importadas antes (si su demo sigue en el disco)
+    from cs2stats import discord_rpc
+    discord_rpc.start()                       # estado en Discord (solo hace algo si lo activas en Configuración → Discord)
+    from cs2stats import practica
+    practica.backfill_async(delay=180)        # alturas de cada mapa para «Practicar dónde te matan»
     if remote.enabled():
         remote.start(app)                     # ver la app desde el móvil (Configuración → Ver en el móvil)
     url = f"http://{config.HOST}:{config.PORT}"

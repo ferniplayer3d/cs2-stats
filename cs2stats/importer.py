@@ -202,6 +202,13 @@ def import_demo(path):
         spatial_for(mid)  # mapas de calor y aim, listos al abrir la partida
     except Exception:
         traceback.print_exc()
+    try:   # alturas del mapa para «Practicar dónde te matan» (de lo ya leído: no vuelve a leer la demo)
+        from . import practica
+        m = db.q1("SELECT map FROM matches WHERE id=?", (mid,))
+        if m and m["map"]:
+            practica.from_demo(path, m["map"])
+    except Exception as e:
+        print("[practica]", e)
     finally:
         status.update(stage=None, stage_match=None)
     try:  # repetición 2D, guardada aparte para que no se pierda al borrar la demo

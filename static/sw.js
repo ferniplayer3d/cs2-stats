@@ -4,7 +4,8 @@
 // el navegador solo lo acepta con candado: el certificado de la app en casa (cs2stats/certs.py) o Tailscale «serve».
 "use strict";
 const SHELL = "cs2-shell-v1", DATA = "cs2-data-v1";
-const MAX_DATA = 600;          // respuestas de /api/ guardadas como mucho (se tiran las más viejas)
+const MAX_DATA = 3000;         // respuestas de /api/ guardadas como mucho (se tiran las más viejas); una sincronización
+                               // completa (static/movil.js) son unas 400-700
 const MAX_SIZE = 15e6;         // ni vídeos ni respuestas enormes
 const WAIT = 4000;             // si ya hay copia, lo que se espera al PC antes de enseñarla
 const DOWN = 20000;            // tras ver que el PC no contesta, durante este rato se enseña la copia sin esperar
@@ -22,7 +23,8 @@ const tell = msg => self.clients.matchAll({ includeUncontrolled: true, type: "wi
 const keyOf = req => req.mode === "navigate" ? new URL("/", req.url).href : req.url;
 
 const skip = (req, u) => req.method !== "GET" || u.origin !== self.location.origin || req.headers.has("range")
-  || u.pathname.startsWith("/m/") || u.pathname.startsWith("/certificado") || u.pathname === "/sw.js";
+  || u.pathname.startsWith("/m/") || u.pathname.startsWith("/certificado") || u.pathname === "/sw.js"
+  || u.pathname.startsWith("/api/movil");   // la lista para sincronizar: siempre del PC (sin PC no se sincroniza)
 
 async function keep(cacheName, key, res) {
   const type = res.headers.get("content-type") || "";

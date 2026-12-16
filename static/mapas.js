@@ -4,19 +4,22 @@
 // =====================================================================
 (() => {
   const MAP_NAME = m => (m || "").replace(/^de_|^cs_/, "").replace(/^./, c => c.toUpperCase()).replace("Dust2", "Dust II").replace("Cbble", "Cobblestone");
-  const MODES = [["explore", "Explorar"], ["stats", "Tu rendimiento"], ["quiz", "Practicar"]];
+  const MODES = [["explore", "Explorar"], ["stats", "Tu rendimiento"], ["deaths", "Dónde te matan"], ["quiz", "Practicar"]];
+  const DZ_TOP = 12;
   const SIDES = [["", "T y CT"], ["T", "T"], ["CT", "CT"]];
   const QTYPES = [["find", "Encuentra la zona"], ["name", "Di el nombre"]];
   const OPT_KEY = "cs2fp.mapas", REC_KEY = "cs2fp.calloutsQuiz", QN = 10, MIN_DUELS = 3;
   const RED = [255, 77, 94], GREEN = [61, 220, 132], GRAY = [139, 133, 152];
   const nf = v => Number(v).toLocaleString(window.NUMLOC || "es-ES");
+  const EN = () => window.I18N && I18N.lang === "en", L = (es, en) => EN() ? en : es;   // frases con datos: enteras en cada idioma
+  const veces = n => EN() ? `${n} ${n === 1 ? "time" : "times"}` : `${n} ${n === 1 ? "vez" : "veces"}`;
   const dec = (v, n = 2) => Number(v).toLocaleString(window.NUMLOC || "es-ES", { minimumFractionDigits: n, maximumFractionDigits: n });
 
   const saved = (() => { try { return JSON.parse(localStorage.getItem(OPT_KEY)) || {}; } catch { return {}; } })();
   const S = { list: null, map: saved.map || "de_dust2", mode: saved.mode || "explore", side: saved.side || "", qtype: saved.qtype || "find",
               layer: "", data: null, stats: null, statsFor: null, hover: null, sel: null, q: "", quiz: null, visible: false,
-              lu: null, luFor: null, inited: false };
-  const save = () => { try { localStorage.setItem(OPT_KEY, JSON.stringify({ map: S.map, mode: S.mode, side: S.side, qtype: S.qtype })); } catch { } };
+              lu: null, luFor: null, inited: false, dz: null, dzFor: null, dzSel: null, dzAll: false, dzShoot: !!saved.dzShoot };
+  const save = () => { try { localStorage.setItem(OPT_KEY, JSON.stringify({ map: S.map, mode: S.mode, side: S.side, qtype: S.qtype, dzShoot: S.dzShoot })); } catch { } };
   const C = () => window.Callouts;
   const N = z => C().name(z), ALT = z => { const a = C().alt(z); return a && a !== C().name(z) ? a : ""; };
   const zonesHere = () => S.data ? S.data.zones.filter(z => z.lvl === S.layer) : [];
@@ -36,7 +39,7 @@
     if (!maps.length) { $("#mpStage").innerHTML = `<div class="empty">No se encontraron los datos de los mapas.</div>`; return; }
     if (!maps.some(m => m.map === S.map)) S.map = maps[0].map;
     seg($("#mpMaps"), maps.map(m => [m.map, MAP_NAME(m.map)]), S.map, v => { S.map = v; save(); loadMap(); });
-    seg($("#mpMode"), MODES, S.mode, v => { S.mode = v; save(); if (v !== "quiz") S.quiz = null; S.sel = null; render(); if (v === "stats") loadStats(); });
+    seg($("#mpMode"), MODES, S.mode, v => { S.mode = v; save(); if (v !== "quiz") S.quiz = null; S.sel = null; render(); if (v === "stats") loadStats(); if (v === "deaths") loadDeaths(); });
     seg($("#mpLang"), [["es", "Español"], ["en", "Inglés"]], C().lang(), v => C().setLang(v));
     if (!S.data || S.data.map !== S.map) await loadMap();
     else { render(); loadStats(); }
@@ -53,7 +56,23 @@
     seg(ly, layers.map(l => [l, l ? "Piso inferior" : "Piso superior"]), S.layer, v => { S.layer = v; S.hover = null; drawMap(); if (S.mode !== "quiz") drawSide(); });
     render();
     loadStats();
+    if (S.mode === "deaths") loadDeaths();
   }
+
+  // Dónde te matan (cs2stats/practica.py): tus muertes juntadas por sitio, con la línea para practicarlo
+  async function loadDeaths(force) {
+    if (S.dzFor === S.map && !force) return;
+    const map = S.map;
+    S.dzFor = map; S.dz = null; S.dzSel = null; S.dzAll = false;
+    if (S.mode === "deaths") drawSide();
+    try { S.dz = await api(`/api/practica/${map}`); } catch { S.dz = { spots: [], matches: 0, deaths: 0 }; }
+    if (S.map !== map) return;
+    if (S.mode === "deaths") render();
+    const h = S.dz.heights || {};
+    clearTimeout(S.dzT);
+    if (h.running && S.visible) S.dzT = setTimeout(() => { if (S.mode === "deaths" && S.map === map) loadDeaths(true); }, 5000);
+  }
+  const dzSpots = () => ((S.dz && S.dz.spots) || []).map((s, i) => ({ ...s, i })).filter(s => !S.side || s.side === S.side);
 
   async function loadStats() {
     if (S.statsFor === S.map) return;
@@ -82,8 +101,8 @@
   function render() {
     $("#viewMapas").dataset.mode = S.mode;
     const ss = $("#mpSideSeg");
-    ss.hidden = S.mode !== "stats";
-    if (S.mode === "stats") seg(ss, SIDES, S.side, v => { S.side = v; save(); render(); });
+    ss.hidden = S.mode !== "stats" && S.mode !== "deaths";
+    if (!ss.hidden) seg(ss, SIDES, S.side, v => { S.side = v; S.dzSel = null; save(); render(); });
     $("#mpLayer").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.v === S.layer));
     drawMap(); drawSide(); drawLegend();
   }
@@ -140,8 +159,38 @@
       }
       if (Q.click) h += `<circle class="mp-click" cx="${Q.click[0]}" cy="${Q.click[1]}" r="9"/>`;
     }
+    if (S.mode === "deaths") h += deathsLayer();
     svg.innerHTML = h;
   }
+
+  // Flechas del rival a ti: grosor según las veces; la elegida, con el resto de muertes de ese sitio
+  function deathsLayer() {
+    if (!S.dz) return "";
+    const all = dzSpots(), max = Math.max(1, ...all.map(s => s.n));
+    const vis = (S.dzAll ? all : all.slice(0, DZ_TOP)).filter(s => s.pv[2] === S.layer || s.pa[2] === S.layer);
+    const sel = S.dzSel != null ? all.find(s => s.i === S.dzSel) : null;
+    let h = `<defs><marker id="dzArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="dz-head"/></marker></defs>`;
+    if (sel) {
+      for (const o of sel.others) {
+        if (o[2] !== S.layer && o[5] !== S.layer) continue;
+        h += `<line class="dz-other" x1="${o[3]}" y1="${o[4]}" x2="${o[0]}" y2="${o[1]}"/><circle class="dz-o-you" cx="${o[0]}" cy="${o[1]}" r="4"/>`;
+      }
+    }
+    for (const s of [...vis].sort((a, b) => (a.i === S.dzSel) - (b.i === S.dzSel))) {
+      const on = s.i === S.dzSel, w = (2 + 5 * s.n / max).toFixed(1);
+      const [vx, vy] = s.pv, [ax, ay] = s.pa, d = Math.hypot(vx - ax, vy - ay) || 1;
+      const ex = vx - (vx - ax) / d * 9, ey = vy - (vy - ay) / d * 9;   // la punta antes de tu círculo
+      h += `<g class="dz-spot${on ? " sel" : sel ? " dim" : ""}" data-dz="${s.i}"><title>${esc(dzTitle(s))}</title>
+        <line class="dz-hit" x1="${ax}" y1="${ay}" x2="${vx}" y2="${vy}"/>
+        <line class="dz-line" x1="${ax}" y1="${ay}" x2="${ex.toFixed(1)}" y2="${ey.toFixed(1)}" style="stroke-width:${w}" marker-end="url(#dzArrow)"/>
+        <circle class="dz-them" cx="${ax}" cy="${ay}" r="${on ? 9 : 6.5}"/><circle class="dz-you" cx="${vx}" cy="${vy}" r="${on ? 9 : 6.5}"/>
+        ${on || s.n >= 3 ? `<text class="dz-n" x="${vx}" y="${vy - 13}">${s.n}×</text>` : ""}</g>`;
+    }
+    return h;
+  }
+  const zn = id => { const z = id && S.data && S.data.byId[id]; return z ? N(z) : L("sin nombre", "unnamed"); };
+  const dzTitle = s => L(`Tú en ${zn(s.you)} · el rival en ${zn(s.them)}`, `You at ${zn(s.you)} · enemy at ${zn(s.them)}`) + ` · ${veces(s.n)}`;
+  const WEAP = w => (typeof weaponName === "function" ? weaponName(w) : String(w || "").toUpperCase());
 
   function setHover(id) {
     if (id === S.hover) return;
@@ -174,6 +223,8 @@
     if (S.mode === "stats") {
       el.innerHTML = `<span class="mp-scale"><i></i><em>Pierdes más duelos</em><em>Igualado</em><em>Ganas más duelos</em></span>` +
         `<span><i class="mp-few"></i>Menos de ${MIN_DUELS} duelos</span>`;
+    } else if (S.mode === "deaths") {
+      el.innerHTML = `<span><i class="dz-k-you"></i>Dónde estabas</span><span><i class="dz-k-them"></i>El rival que te mató</span><span class="muted">Grosor: veces que te pasó</span>`;
     } else if (S.mode === "explore") {
       el.innerHTML = `<span><i class="mp-key"></i>Sitios y spawns</span><span><i class="mp-zone"></i>Zonas</span>` +
         `<span class="muted">Pasa el ratón por el mapa o busca una zona</span>`;
@@ -185,6 +236,7 @@
     const side = $("#mpSide"); if (!S.data) return;
     if (S.mode === "quiz") { drawQuiz(); return; }
     if (S.mode === "stats") { drawStats(); return; }
+    if (S.mode === "deaths") { drawDeaths(); return; }
     let h = "";
     if (S.sel) {
       const z = S.data.byId[S.sel], s = duel(S.sel), layers = (S.data.radar_layers || [""]).length > 1;
@@ -265,6 +317,67 @@
       : `<div class="empty">No tienes duelos con este lado.</div>`) + `</div>`;
     h += `<p class="aim-note">Barras: verde, tus kills; roja, tus muertes en esa zona. El color del mapa sale del K/D (con menos de ${MIN_DUELS} duelos no se colorea).</p>`;
     side.innerHTML = h;
+  }
+
+  function drawDeaths() {
+    const side = $("#mpSide"), d = S.dz;
+    if (!d) { side.innerHTML = `<div class="loading">Juntando tus muertes…</div>`; return; }
+    const h0 = d.heights || {};
+    const prog = h0.running ? `<p class="aim-note">${L(`Preparando las alturas del mapa con tus demos… ${h0.done || 0} de ${h0.total || "?"}`, `Working out the map heights from your demos… ${h0.done || 0} of ${h0.total || "?"}`)}</p>` : "";
+    if (!d.deaths) {
+      side.innerHTML = `<div class="mp-emptybox"><h3>${L(`Aún no hay muertes tuyas en ${esc(MAP_NAME(S.map))}`, `No deaths of yours on ${esc(MAP_NAME(S.map))} yet`)}</h3>
+        <p>Salen de las demos analizadas de este mapa. Cuando tengas alguna verás dónde te matan y desde dónde, y podrás practicarlo.</p></div>${prog}`;
+      return;
+    }
+    const all = dzSpots(), list = S.dzAll ? all : all.slice(0, DZ_TOP);
+    const sel = S.dzSel != null ? all.find(s => s.i === S.dzSel) : null;
+    const sides = S.side ? [S.side] : ["T", "CT"];
+    const setup = S.dzShoot ? d.setup_shoot : d.setup;
+    let h = `<div class="mp-sum"><b>${nf(d.deaths)}</b> <span>${EN() ? `${d.deaths === 1 ? "death" : "deaths"} in ${nf(d.matches)} ${esc(MAP_NAME(S.map))} ${d.matches === 1 ? "demo" : "demos"}` : `${d.deaths === 1 ? "muerte" : "muertes"} en ${nf(d.matches)} ${d.matches === 1 ? "demo" : "demos"} de ${esc(MAP_NAME(S.map))}`}</span>${S.side ? `<span class="mp-side-tag"> · ${S.side}</span>` : ""}</div>${prog}`;
+    if (sel) {
+      const ws = sel.weapons.map(([w, n]) => `${esc(WEAP(w))}${n > 1 ? " ×" + n : ""}`).join(" · ");
+      h += `<div class="mp-detail dz-detail">
+        <button class="btn sm ghost mp-back" data-act="dzback">← Todos los sitios</button>
+        <h3><span translate="no">${esc(zn(sel.you))}</span> <small>← <span translate="no">${esc(zn(sel.them))}</span></small></h3>
+        <p class="mp-alt">${[`<span>${veces(sel.n)}</span>`, sel.side && `<span>${L("de", "as")} ${sel.side}</span>`, `<span>${L("a", "from")} ${nf(Math.round(sel.dist * 0.0254))} m</span>`, sel.hs && `<span>${L(`${sel.hs} en la cabeza`, `${sel.hs} headshot${sel.hs === 1 ? "" : "s"}`)}</span>`].filter(Boolean).join(" · ")}</p>
+        ${ws ? `<p class="muted">${L("Con", "With")} ${ws}</p>` : ""}
+        ${sel.line ? `<div class="dz-step"><b>Pega esto en la consola</b><small>Te lleva a tu sitio mirando a donde estaba el rival, y pone el bot en el suyo.</small>
+            <div class="bd-code"><code>${esc(sel.line)}</code><button class="btn sm primary" data-dzcopy="line">Copiar</button></div></div>
+          <details class="dz-more"><summary>Si el bot no aparece en su sitio</summary>
+            <ol><li>Pega esto: te lleva al sitio del rival mirando al suelo.<div class="bd-code"><code>${esc(sel.bot)}</code><button class="btn sm" data-dzcopy="bot">Copiar</button></div></li>
+              <li>${L("Escribe <code>bot_place</code> (pone el bot donde miras).", "Type <code>bot_place</code> (puts the bot where you're looking).")}</li>
+              <li>Vuelve a tu sitio:<div class="bd-code"><code>${esc(sel.go)}</code><button class="btn sm" data-dzcopy="go">Copiar</button></div></li></ol>
+            <p class="aim-note">${L("Si apareces dentro del suelo o de una pared, escribe <code>noclip</code>, colócate y vuelve a escribirlo.", "If you end up inside the floor or a wall, type <code>noclip</code>, move into place and type it again.")}</p></details>`
+          : `<p class="muted">No hay altura para este sitio en tus demos: ve tú a mano (las demos nuevas ya la guardan).</p>`}
+        <button class="btn sm ghost" data-act="dzmatch" data-m="${sel.match}" data-r="${sel.round || 1}" data-t="${sel.tick || ""}">Ver cómo pasó en Replay</button>
+      </div>`;
+    } else {
+      h += `<div class="dz-setup"><b>1 · Prepara tu servidor</b>
+        <small>${L(`En CS2: Jugar → Practicar con bots (o un servidor local) en ${esc(MAP_NAME(S.map))}, abre la consola y pega la línea del lado que vas a practicar. Solo funciona en tu servidor: usa sv_cheats.`,
+          `In CS2: Play → Practice with bots (or a local server) on ${esc(MAP_NAME(S.map))}, open the console and paste the line for the side you'll practise. Only works on your own server: it uses sv_cheats.`)}</small>
+        ${sides.map(sd => `<div class="bd-code"><code>${esc(setup[sd])}</code><button class="btn sm primary" data-dzsetup="${sd}">${L("Copiar", "Copy")} (${sd})</button></div>`).join("")}
+        <label class="switch"><input type="checkbox" id="dzShoot" ${S.dzShoot ? "checked" : ""}> Que el bot dispare (se queda quieto, pero te dispara)</label></div>
+        <div class="dz-head2"><b>2 · Elige un sitio</b><small>De más a menos veces. Copia su línea y pégala en la consola.</small></div>`;
+      h += `<div class="mp-rows">` + (list.length ? list.map(s => `<div class="mp-item dz-row" data-dz="${s.i}" role="button" tabindex="0">
+          <span class="mp-rn"><b translate="no">${esc(zn(s.you))}</b><small><span>← </span><span translate="no">${esc(zn(s.them))}</span>${s.side && !S.side ? ` · ${s.side}` : ""}${s.weapons[0] ? ` · ${esc(WEAP(s.weapons[0][0]))}` : ""}</small></span>
+          <span class="dz-cnt">${s.n}×</span>
+          ${s.line ? `<button class="btn sm" data-dzcopy-i="${s.i}" title="Copiar la línea para la consola">Copiar</button>` : `<span class="muted dz-noz" title="Sin altura: ve a mano">—</span>`}</div>`).join("")
+        : `<div class="empty">No te han matado con este lado.</div>`) + `</div>`;
+      if (all.length > DZ_TOP) h += `<button class="btn sm ghost dz-all" data-act="dzall">${S.dzAll ? L("Ver menos", "Show fewer") : L(`Ver todos (${all.length})`, `Show all (${all.length})`)}</button>`;
+    }
+    side.innerHTML = h;
+    const sh = $("#dzShoot"); if (sh) sh.onchange = e => { S.dzShoot = e.target.checked; save(); drawDeaths(); };
+  }
+  function dzCopy(text) {
+    const ok = () => toast("Copiado: pégalo en la consola de CS2");
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(ok, () => toast("No se pudo copiar: selecciónalo a mano"));
+    else { const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand("copy"); ok(); } catch { } t.remove(); }
+  }
+  function dzSelect(i) {
+    const s = ((S.dz && S.dz.spots) || [])[i]; if (!s) return;
+    S.dzSel = S.dzSel === i ? null : i;
+    if (S.dzSel != null && s.pv[2] !== S.layer && (S.data.radar_layers || [""]).includes(s.pv[2])) S.layer = s.pv[2];
+    render();
   }
 
   // ------------------------------------------------------------ práctica
@@ -386,12 +499,26 @@
         answer(z ? z.id : null, [x, y]);
         return;
       }
+      if (S.mode === "deaths") {
+        const g = e.target.closest("[data-dz]");
+        if (g) dzSelect(+g.dataset.dz);
+        else if (S.dzSel != null) { S.dzSel = null; render(); }
+        return;
+      }
       const p = e.target.closest("[data-id]");
       if (p) select(p.dataset.id);
       else if (S.sel) { S.sel = null; render(); }
     });
     const side = $("#mpSide");
     side.addEventListener("click", e => {
+      const cp = e.target.closest("[data-dzcopy-i]");
+      if (cp) { const s = S.dz.spots[+cp.dataset.dzcopyI]; if (s && s.line) dzCopy(s.line); return; }
+      const c2 = e.target.closest("[data-dzcopy]");
+      if (c2) { const s = S.dz.spots[S.dzSel]; if (s) dzCopy(s[c2.dataset.dzcopy]); return; }
+      const su = e.target.closest("[data-dzsetup]");
+      if (su) { dzCopy((S.dzShoot ? S.dz.setup_shoot : S.dz.setup)[su.dataset.dzsetup]); return; }
+      const dr = e.target.closest(".dz-row");
+      if (dr) { dzSelect(+dr.dataset.dz); return; }
       const it = e.target.closest(".mp-item");
       if (it) { select(it.dataset.id, it.dataset.l); return; }
       const qt = e.target.closest("[data-qt]");
@@ -406,6 +533,9 @@
       else if (act === "quit") { S.quiz = null; render(); }
       else if (act === "explore") { S.quiz = null; S.mode = "explore"; save(); loadList(); }
       else if (act === "lineups" && window.Lineups && Lineups.open) Lineups.open(S.map);
+      else if (act === "dzback") { S.dzSel = null; render(); }
+      else if (act === "dzall") { S.dzAll = !S.dzAll; render(); }
+      else if (act === "dzmatch" && window.Replay) Replay.open(+a.dataset.m, +a.dataset.r || 1, a.dataset.t ? { tick: Math.max(0, +a.dataset.t - 320), follow: true, play: true } : { follow: true });
     });
     side.addEventListener("mouseover", e => { const it = e.target.closest(".mp-item"); setHover(it && it.dataset.l === S.layer ? it.dataset.id : null); });
     side.addEventListener("mouseleave", () => setHover(null));
@@ -415,7 +545,8 @@
       if (S.mode === "quiz" && Q && !Q.done) {
         if (Q.answered && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); next(); }
         else if (!Q.answered && Q.type === "name" && /^[1-4]$/.test(e.key) && Q.opts[+e.key - 1]) answer(Q.opts[+e.key - 1].id);
-      } else if (e.key === "Escape" && S.sel) { S.sel = null; render(); }
+      } else if (e.key === "Escape" && S.dzSel != null && S.mode === "deaths") { S.dzSel = null; render(); }
+      else if (e.key === "Escape" && S.sel) { S.sel = null; render(); }
     });
     document.addEventListener("callouts-lang", () => {
       seg($("#mpLang"), [["es", "Español"], ["en", "Inglés"]], C().lang(), v => C().setLang(v));
@@ -428,7 +559,7 @@
       S.visible = v;
       if (!v) { if (S.quiz) clearTimeout(S.quiz.t); return; }
       if (!S.inited) { S.inited = true; bind(); }
-      S.statsFor = S.luFor = null;          // al volver a la pestaña: por si hay demos o lineups nuevos
+      S.statsFor = S.luFor = S.dzFor = null;   // al volver a la pestaña: por si hay demos o lineups nuevos
       loadList();
     },
     // Desde Ctrl+K u otras pestañas: abrir un mapa y un modo

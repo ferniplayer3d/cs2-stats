@@ -326,6 +326,12 @@ def process_file(f):
                     estilo.save_pro(key, heat.analyze(str(d), mp), mp, d)
             except Exception as e:
                 print("[estilo]", d.name, e)
+            if not dup:
+                try:   # la mira de cada profesional (Binds → Miras)
+                    from . import miras
+                    miras.save_pro(d, mp, f"{f.name}|{d.name}")
+                except Exception as e:
+                    print("[miras pro]", d.name, e)
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)

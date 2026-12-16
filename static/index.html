@@ -154,6 +154,11 @@ window.cs2Look = (() => {
     <a href="#replay" data-view="replay" title="Replay"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9 5 3-5 3z"/></svg><span>Replay</span></a>
     <a href="#lineups" data-view="lineups" title="Lineups"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="2.2"/><path d="M7.8 16.6C10 9 14 5.5 18.5 5"/><circle cx="18.5" cy="5" r="2.5" stroke-dasharray="2 2"/></svg><span>Lineups</span></a>
     <a href="#mapas" data-view="mapas" title="Mapas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4.5 3.5 6.8v12.7L9 17.2l6 2.3 5.5-2.3V4.5L15 6.8zM9 4.5v12.7M15 6.8v12.7"/></svg><span>Mapas</span></a>
+    <a href="#binds" data-view="binds" title="Binds"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 9.5h1M9.5 9.5h1M13 9.5h1M16.5 9.5h1M6 12.5h1M17 12.5h1M8.5 15h7"/></svg><span>Binds</span></a>
+    <div class="side-sub" id="sideSubBinds" aria-label="Apartados de Binds">
+      <a href="#binds" data-sub="bd-teclas">Teclas</a>
+      <a href="#binds" data-sub="bd-miras">Miras</a>
+    </div>
     <a href="#clips" data-view="clips" title="Clips"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="13" height="11" rx="2.5"/><path d="m16 10.5 5-3v10l-5-3M3 4.5h13"/></svg><span>Clips</span></a>
     <div class="side-sub" id="sideSubClips" aria-label="Apartados de Clips">
       <a href="#clips" data-sub="clips-2d">2D</a>
@@ -444,6 +449,17 @@ window.cs2Look = (() => {
   </section>
 </main>
 
+<main id="viewBinds" hidden>
+  <details class="card fold" data-key="bd-teclas" id="bd-teclas" open>
+    <summary><h2>Teclas <small class="tag">prepara tus binds y pégalos en la consola de CS2</small></h2></summary>
+    <div id="bdKeys"><div class="empty loading">Leyendo tus binds…</div></div>
+  </details>
+  <details class="card fold" data-key="bd-miras" id="bd-miras" open>
+    <summary><h2>Miras <small class="tag">la tuya, la de tus compañeros y rivales y la de los pros, sacadas de las demos</small></h2></summary>
+    <div id="bdMiras"><div class="empty loading">Leyendo las miras…</div></div>
+  </details>
+</main>
+
 <main id="viewLineups" hidden>
   <section class="card lu-card">
     <div class="lu-top">
@@ -600,5 +616,7 @@ window.cs2Look = (() => {
 <script src="/static/replay.js"></script>
 <script src="/static/mapas.js"></script>
 <script src="/static/lineups.js"></script>
+<script src="/static/binds.js"></script>
+<script src="/static/movil.js"></script>
 </body>
 </html>

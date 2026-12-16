@@ -85,7 +85,7 @@ def analyze(path, my_ids):
         want.setdefault(round_of(t + 1), t + 6 * TICKRATE)
     side_ticks = {t - 1 for t in end_ticks}
     all_ticks = sorted(side_ticks | {final_tick, end_ticks[-1]} | set(want.values()))
-    tick_rows = _records(p.parse_ticks(SCOREBOARD + ["current_equip_value"], ticks=all_ticks))
+    tick_rows = _records(p.parse_ticks(SCOREBOARD + ["current_equip_value", "crosshair_code"], ticks=all_ticks))
     by_tick = defaultdict(list)
     for row in tick_rows:
         by_tick[int(row["tick"])].append(row)
@@ -225,6 +225,9 @@ def analyze(path, my_ids):
             "k2": mk[2], "k3": mk[3], "k4": mk[4], "k5": mk[5],
             "rounds_t": n_t, "rounds_ct": n_ct,
             "dmg_t": dmg_side[s].get("T", 0), "dmg_ct": dmg_side[s].get("CT", 0),
+            # su mira (Binds → Miras): la última que tuvo en la demo
+            "crosshair": next((str(x.get("crosshair_code")) for x in reversed(tick_rows) if _sid(x.get("steamid")) == s
+                               and str(x.get("crosshair_code") or "").startswith("CS")), ""),
             "_mk": mk, "_kast": kast,
         }
         out_players.append(row)

@@ -16,7 +16,7 @@ const postJSON = (u, b) => fetch(u, { method: "POST", headers: { "Content-Type":
 function goSection(key) {
   const d = document.querySelector(`details.fold[data-key="${key}"]`); if (!d) return;
   const view = Object.entries(VIEWS).find(([, sel]) => d.closest(sel))?.[0] || "stats";
-  const hash = { stats: "", extras: "#extras", analysis: "#analisis", replay: "#replay", lineups: "#lineups", clips: "#clips", news: "#noticias" }[view];
+  const hash = { stats: "", extras: "#extras", analysis: "#analisis", replay: "#replay", lineups: "#lineups", binds: "#binds", clips: "#clips", news: "#noticias" }[view];
   const go = () => {
     if (!d.open) animateDetails(d, true);
     d.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" });
@@ -39,7 +39,7 @@ const anObserver = new IntersectionObserver(es => {
     link?.parentElement.querySelectorAll("a").forEach(a => a.classList.toggle("cur", a === link));
   });
 }, { rootMargin: "-40% 0px -55% 0px" });
-["an-post", "an-momentos", "an-buscador", "an-errores", "an-plan", "an-economia", "an-granadas", "an-nivel", "an-mira", "an-impactos", "an-ventaja", "an-roles", "an-estilo", "clips-2d", "clips-3d"].forEach(k => anObserver.observe(document.querySelector(`[data-key="${k}"]`)));
+["an-post", "an-momentos", "an-buscador", "an-errores", "an-plan", "an-economia", "an-granadas", "an-nivel", "an-mira", "an-impactos", "an-ventaja", "an-roles", "an-estilo", "clips-2d", "clips-3d", "bd-teclas", "bd-miras"].forEach(k => anObserver.observe(document.querySelector(`[data-key="${k}"]`)));
 
 // ============================================================ ANÁLISIS
 let postId = null;
@@ -673,7 +673,7 @@ let palItems = [], palSel = 0, palMatches = null, palReplays = null;
 function palBase() {
   const it = [];
   const view = (l, h, k) => it.push({ g: "Ir a", l, k: k || l, run: () => { location.hash = h; } });
-  view("Estadísticas", "#", "estadisticas inicio resumen"); view("Extras", "#extras"); view("Análisis", "#analisis"); view("Replay", "#replay", "replay repeticion 2d"); view("Lineups", "#lineups", "lineups granadas humos smokes flashes molotov pros"); view("Mapas", "#mapas", "mapas callouts zonas nombres pit larga corta banana ventana"); view("Noticias", "#noticias", "noticias parche market");
+  view("Estadísticas", "#", "estadisticas inicio resumen"); view("Extras", "#extras"); view("Análisis", "#analisis"); view("Replay", "#replay", "replay repeticion 2d"); view("Lineups", "#lineups", "lineups granadas humos smokes flashes molotov pros"); view("Mapas", "#mapas", "mapas callouts zonas nombres pit larga corta banana ventana"); view("Binds", "#binds", "binds teclas teclado bind consola compras granadas autoexec"); view("Miras", "#binds", "mira miras crosshair codigo pros compañeros"); view("Noticias", "#noticias", "noticias parche market");
   document.querySelectorAll("details.fold[data-key]").forEach(d => {
     const h = d.querySelector("summary h2"); if (!h || d.hidden) return;
     const title = [...h.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join("").trim();
@@ -691,6 +691,9 @@ function palBase() {
   act("Actualizar el inventario", "skins csfloat precios", async () => { await fetch("/api/inventory/refresh", { method: "POST" }); toast("Actualizando el inventario…"); loadInventory(); });
   act("Practicar los callouts de un mapa", "callouts zonas nombres aprender quiz mapas", () => window.Mapas && Mapas.open({ mode: "quiz" }));
   act("Tu rendimiento por zona del mapa", "callouts zonas kills muertes mapas donde mueres", () => window.Mapas && Mapas.open({ mode: "stats" }));
+  act("Practicar dónde te matan", "donde me matan muertes practicar setpos bot servidor angulos mapas", () => window.Mapas && Mapas.open({ mode: "deaths" }));
+  act("Preparar binds de teclas", "binds teclas teclado bind consola compras granadas autoexec", () => { location.hash = "#binds"; });
+  act("Estado en Discord mientras juegas", "discord rich presence estado actividad jugando", () => { settingsPage = "discord"; openSettings(); });
   act("Jugadas con tus notas de la Replay", "notas dibujos pizarra replay", () => openBuscador({ det: ["nota"], who: "all", tipo: "" }));
   act("Resumen del año (tu año en CS2)", "wrapped año resumen anual", () => window.Wrapped && Wrapped.open());
   act("Exportar datos a Excel, CSV o JSON", "exportar excel csv json descargar datos", () => { settingsPage = "exportar"; openSettings(); });

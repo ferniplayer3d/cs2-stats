@@ -45,6 +45,15 @@ def _sid(v):
     return s if s not in ("0", "", "nan") else None
 
 
+def _z(v):
+    """Altura en el juego (para practicar el sitio con setpos: cs2stats/practica.py)."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(v) else round(v)
+
+
 def _rec(df):
     return df.to_dict("records") if df is not None and len(df) else []
 
@@ -102,7 +111,7 @@ def analyze(path, map_name):
         if v:
             players.setdefault(v, d.get("user_name"))
         vx, vy, vl = px(d["user_X"], d["user_Y"], d["user_Z"])
-        k = {"r": rnd(d["tick"]), "v": v, "vx": vx, "vy": vy, "vl": vl,
+        k = {"r": rnd(d["tick"]), "v": v, "vx": vx, "vy": vy, "vl": vl, "vz": _z(d.get("user_Z")),
              "vs": SIDE.get(d.get("user_team_num")), "w": str(d.get("weapon") or ""), "hs": bool(d.get("headshot")),
              "t": int(d["tick"])}
         # a través de humo o de pared (para las señales de trampas: se comparan con el resto de jugadores)
@@ -117,7 +126,7 @@ def analyze(path, map_name):
         if a and a != v and d.get("attacker_X") is not None and not (isinstance(d["attacker_X"], float) and math.isnan(d["attacker_X"])):
             players.setdefault(a, d.get("attacker_name"))
             ax, ay, al = px(d["attacker_X"], d["attacker_Y"], d["attacker_Z"])
-            k.update(a=a, ax=ax, ay=ay, al=al, as_=SIDE.get(d.get("attacker_team_num")),
+            k.update(a=a, ax=ax, ay=ay, al=al, az=_z(d.get("attacker_Z")), as_=SIDE.get(d.get("attacker_team_num")),
                      tk=d.get("attacker_team_num") == d.get("user_team_num"))
         kills.append(k)
 
