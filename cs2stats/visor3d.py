@@ -28,6 +28,7 @@ from .config import DATA_DIR, cs2_game_dir
 CACHE = DATA_DIR / "visor3d"
 CAT_VERSION = 5                  # solo el catalogo (nombres y lista de skins): va en el nombre de su cache
 VERSION = 9                      # súbelo si cambia el formato de lo preparado (se rehace todo)
+SKIN_VERSION = 3                 # solo las skins preparadas (manifest): súbelo si cambia cómo se monta una skin
 CLI_VERSION = "21.2"
 CLI_URL = (f"https://github.com/ValveResourceFormat/ValveResourceFormat/releases/download/{CLI_VERSION}/"
            "cli-windows-x64.zip")
@@ -792,12 +793,15 @@ def _vcompmat_vars(path):
     except RuntimeError:
         return out, []
     doc = _kv3(txt[txt.find("<!-- kv3"):])
-    incs, rolls = [], []
+    incs, rolls, sets = [], [], []
 
     def walk(o):
         if isinstance(o, dict):
             for inc in o.get("m_vecCompMatIncludes") or []:
                 incs.append(inc)
+            # Reglas «si tal variable vale X, pon tal valor» (p. ej. sin overlay, F_OVERLAY_TEXTURE = 0)
+            if o.get("m_nMutatorCommandType") == "COMP_MAT_PROPERTY_MUTATOR_SET_VALUE" and o.get("m_vecConditions"):
+                sets.append(o)
             for v in o.get("m_vecLooseVariables") or []:
                 if isinstance(v, dict) and v.get("m_strName"):
                     out[v["m_strName"]] = v
@@ -815,11 +819,38 @@ def _vcompmat_vars(path):
     for inc in incs:
         sub, sub_rolls = _vcompmat_vars(inc)
         for k, v in sub.items():
-            out.setdefault(k, v)
+            if k == "__sets__":
+                sets.extend(v)
+            elif not k.startswith("__"):
+                out.setdefault(k, v)
         if not rolls:
             rolls = sub_rolls
     out["__containers__"] = _containers(doc)
+    out["__sets__"] = sets
     return out, rolls
+
+
+def _cond_ok(c, loose):
+    """¿Se cumple una condición de una regla del .vcompmat? Solo «la variable vale X» (las demás, no)."""
+    if c.get("m_nMutatorCondition") != "COMP_MAT_MUTATOR_CONDITION_INPUT_CONTAINER_VALUE_EQUALS":
+        return False
+    var = loose.get(c.get("m_strMutatorConditionContainerVarName") or "")
+    if not isinstance(var, dict):
+        return False
+    _kind, val = _loose_value(var)
+    want = str(c.get("m_strMutatorConditionContainerVarValue", "")).strip().lower()
+    if isinstance(val, (int, float)):
+        if want in ("true", "false"):
+            eq = bool(val) == (want == "true")
+        else:
+            try:
+                eq = float(val) == float(want)
+            except ValueError:
+                return False
+    else:
+        eq = str(val).lower() == want
+    # m_bPassWhenTrue = false: la regla vale cuando NO es igual («si el brillo no es 0, enciéndelo»)
+    return eq if c.get("m_bPassWhenTrue", True) else not eq
 
 
 def _containers(doc):
@@ -888,7 +919,7 @@ def _ready(weapon, kit):
         m = json.loads(man.read_text(encoding="utf-8"))
     except ValueError:
         return None
-    if m.get("v") != VERSION or m.get("stamp") != _vpk_stamp():
+    if m.get("v") != VERSION or m.get("sv", 1) != SKIN_VERSION or m.get("stamp") != _vpk_stamp():
         return None
     if "mats" not in m:        # preparadas antes: se añaden los nombres sin rehacer nada
         m["mats"] = _mat_names(CACHE / m["model"])
@@ -1132,9 +1163,34 @@ def _build(weapon, kit, out_dir, j):
             bounds[n] = b
     for kind in ("int", "float", "vector", "texture"):
         params[kind].update(comp_params[kind])
-    # Shader: el que elige el propio material de pintura (con sus combos)
+    # Reglas condicionales de la skin, como hace CS2 al montarla: «sin overlay → F_OVERLAY_TEXTURE = 0», igual con
+    # el metal, la rugosidad y el nacarado. Sin esto, el shader llevaba la capa de overlay con su textura gris por
+    # defecto y tapaba todo el dibujo (p. ej. AK-47 | Ejecución automática y el resto de skins con esa plantilla).
+    static_over = {}
+    for rule in loose.get("__sets__", []):
+        sv = rule.get("m_nSetValue_Value") or {}
+        name = sv.get("m_strName")
+        if not name or name == "F_ROUGHNESS_MODE" or not all(_cond_ok(c, loose) for c in rule.get("m_vecConditions") or []):
+            continue
+        kind, val = _loose_value(sv)
+        if kind is None or val is None:
+            continue
+        if name.startswith("F_") and params["int"].get(name) != val:
+            static_over[name] = int(val)
+        params[kind][name] = val
+    # Las features que cambian así y son combos estáticos de este shader (otras, como F_GLITTER, son del material
+    # final del arma) piden su versión del shader: la misma que usa el juego para esta skin
     j["step"] = "Descompilando el shader de CS2…"
     sh = _cli_cached(_shader_args(paint_vmat, combo))
+    nm = re.search(r'Shader "([^".]+)', sh)
+    feats = set(_shader_info(nm.group(1) if nm else "csgo_customweapon").get("features", []))
+    static_over = {n: v for n, v in static_over.items() if n in feats}
+    if static_over:
+        combo2 = ",".join(x for x in [combo] + [f"S_{n[2:]}={v}" for n, v in sorted(static_over.items())] if x)
+        try:
+            sh = _cli_cached(_shader_args(paint_vmat, combo2))
+        except RuntimeError:
+            pass        # sin esa versión, la de siempre
     cut = sh.find("// PixelShader program")
     ps_src = sh[cut:] if cut >= 0 else sh
     ps = translate_ps(ps_src)
@@ -1172,7 +1228,7 @@ def _build(weapon, kit, out_dir, j):
                 u[n] = params[kind][n]
                 break
     m = {
-        "v": VERSION, "stamp": _vpk_stamp(), "weapon": weapon, "kit": kit, "name": k["tag"],
+        "v": VERSION, "sv": SKIN_VERSION, "stamp": _vpk_stamp(), "weapon": weapon, "kit": kit, "name": k["tag"],
         "weapon_name": w["name"], "wmin": k["wmin"], "wmax": k["wmax"], "style": k["style"],
         "model": gl_rel, "show": show, "target_material": target_mat, "targets": tmats,
         "mats": [targets.get(i) or "" for i in range(len(g.get("materials", [])))],
