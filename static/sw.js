@@ -1,12 +1,14 @@
 // CS2 STATS en el móvil: guarda en el móvil lo último que se vio para poder abrirlo con el PC apagado o sin cobertura.
 // Con conexión todo viene del PC como siempre (y se guarda una copia). Si el PC no contesta en unos segundos, se
 // enseña la copia y la página avisa de cuándo se guardó. Solo lo sirve el servidor del móvil (app.py → /sw.js) y
-// el navegador solo lo acepta por HTTPS (Tailscale «serve»).
+// el navegador solo lo acepta con candado: el certificado de la app en casa (cs2stats/certs.py) o Tailscale «serve».
 "use strict";
 const SHELL = "cs2-shell-v1", DATA = "cs2-data-v1";
 const MAX_DATA = 600;          // respuestas de /api/ guardadas como mucho (se tiran las más viejas)
 const MAX_SIZE = 15e6;         // ni vídeos ni respuestas enormes
 const WAIT = 4000;             // si ya hay copia, lo que se espera al PC antes de enseñarla
+const DOWN = 20000;            // tras ver que el PC no contesta, durante este rato se enseña la copia sin esperar
+let downUntil = 0;
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", e => e.waitUntil((async () => {
@@ -20,7 +22,7 @@ const tell = msg => self.clients.matchAll({ includeUncontrolled: true, type: "wi
 const keyOf = req => req.mode === "navigate" ? new URL("/", req.url).href : req.url;
 
 const skip = (req, u) => req.method !== "GET" || u.origin !== self.location.origin || req.headers.has("range")
-  || u.pathname.startsWith("/m/") || u.pathname === "/sw.js";
+  || u.pathname.startsWith("/m/") || u.pathname.startsWith("/certificado") || u.pathname === "/sw.js";
 
 async function keep(cacheName, key, res) {
   const type = res.headers.get("content-type") || "";
@@ -53,6 +55,7 @@ async function handle(e, req, isData) {
   const name = isData ? DATA : SHELL, key = keyOf(req);
   const net = fetch(req).then(res => {
     if (res.status === 200) {
+      downUntil = 0;
       const job = keep(name, key, res.clone()).catch(() => { });
       try { e.waitUntil(job); } catch { }
       if (isData || req.mode === "navigate") tell({ type: "online" });
@@ -60,9 +63,17 @@ async function handle(e, req, isData) {
     return res;
   });
   const saved = await caches.match(key, { cacheName: name });
-  if (!saved) return net.catch(() => { tell({ type: "offline", saved: 0 }); return nothingSaved(req, isData); });
-  const first = await Promise.race([net.catch(() => null), new Promise(r => setTimeout(() => r(null), WAIT))]);
+  // Si otra petición acaba de ver que el PC no contesta, no se le vuelve a esperar en cada archivo
+  const down = Date.now() < downUntil;
+  if (!saved) {
+    const fail = () => { tell({ type: "offline", saved: 0 }); return nothingSaved(req, isData); };
+    if (!down) return net.catch(fail);
+    try { e.waitUntil(net.catch(() => { })); } catch { }
+    return fail();
+  }
+  const first = down ? null : await Promise.race([net.catch(() => null), new Promise(r => setTimeout(() => r(null), WAIT))]);
   if (first) return first;
+  if (!down) downUntil = Date.now() + DOWN;
   try { e.waitUntil(net.catch(() => { })); } catch { }    // si el PC contesta tarde, la copia se actualiza igual
   tell({ type: "offline", saved: +saved.headers.get("x-cs2-saved") || 0 });
   return saved;

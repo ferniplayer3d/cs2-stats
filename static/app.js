@@ -1086,7 +1086,10 @@ async function loadMobilePage(r) {
   if (r.here) {
     box.innerHTML = `<div class="item"><b>Ver en el móvil</b><p>Ya estás viendo la app desde el móvil. Para apagarlo o cambiar el PIN, hazlo desde el PC.</p>
       <form method="post" action="/m/salir" class="save-btns"><button class="btn ghost sm">Salir en este móvil</button></form>
-      <p class="aim-note">Al salir, para volver a entrar hará falta el PIN.</p></div>`;
+      <p class="aim-note">Al salir, para volver a entrar hará falta el PIN.</p></div>
+      ${window.isSecureContext ? "" : `<div class="item"><b>Con el PC apagado</b>
+        <p class="aim-note">Para que este móvil guarde lo que ves y te lo enseñe con el PC apagado, instala una vez el certificado de la app.</p>
+        <div class="save-btns"><a class="btn sm" href="/certificado">Cómo hacerlo</a></div></div>`}`;
     return;
   }
   const name = r.addrs.find(a => a.kind === "name"), ip = r.addrs.find(a => a.kind === "ip"), main = name || ip;
@@ -1123,7 +1126,7 @@ async function loadMobilePage(r) {
         <p class="aim-note">Los móviles que ya habían entrado tendrán que volver a escribir el PIN. Si crees que alguien sabe el PIN, cámbialo también.</p>
         <p class="aim-note">Si el móvil no llega a abrir la página, el Firewall de Windows puede estar bloqueándola: en «Permitir una aplicación a través del Firewall», deja pasar a Python en el tipo de red que uses (privada o pública).</p>
       </div></div>
-    ${mobileAwayHTML(r, copyBtn)}` : ""}`;
+    ${mobileHomeHTML(r, copyBtn)}${mobileAwayHTML(r, copyBtn)}` : ""}`;
   $("#mobOn").onchange = async e => { const x = await post({ on: e.target.checked }); toast(e.target.checked ? (x.running ? "App abierta en la red de casa" : "No se pudo abrir la app en la red") : "La app ya no se ve desde el móvil"); loadMobilePage(x); };
   box.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast("Dirección copiada")));
   const cp = $("#mobCopy"); if (cp) cp.onclick = () => navigator.clipboard.writeText(r.urls[0] || "").then(() => toast("Enlace copiado"));
@@ -1155,6 +1158,29 @@ async function loadMobilePage(r) {
   };
 }
 
+// Con el PC apagado: la app firma su propio certificado para la red de casa (cs2stats/certs.py). El móvil lo instala
+// una vez desde /certificado y entra por https://…:3131; con candado guarda lo que ve (static/sw.js).
+function mobileHomeHTML(r, copyBtn) {
+  const h = r.home; if (!h) return "";
+  const setup = h.setup[0], main = h.addrs[0];
+  const body = !h.running ? `<p class="err">${esc(h.error || "No se pudo abrir la dirección con candado")}</p>`
+    : !main ? `<p class="err">No encuentro la dirección de este PC en la red de casa. ¿Está conectado por WiFi o cable?</p>`
+    : `<p class="aim-note">El móvil puede guardar lo último que veas y enseñártelo aunque el PC esté apagado o no tengas cobertura. Safari solo lo permite con candado, así que la app crea su propio certificado para tu red de casa. Se prepara una vez y no usa nada de fuera.</p>
+      <ol class="mob-ol">
+        <li><span class="mob-k">En el móvil, con la WiFi de casa, abre</span>
+          <div class="mob-addr"><code class="mob-url mob-secret" translate="no">${esc(setup)}</code>${copyBtn(setup)}</div>
+          <p class="aim-note">Esa página te guía: descargas el certificado, lo instalas en Ajustes y le das tu confianza. Después comprueba sola si ya hay candado.</p></li>
+        <li><span class="mob-k">Desde entonces, entra por la dirección con candado</span>
+          <div class="mob-addr"><code class="mob-url mob-secret" translate="no">${esc(main.url)}</code>${copyBtn(main.url)}</div>
+          <p class="aim-note">Añádela a la pantalla de inicio y ábrela siempre desde ese icono. En casa y con el PC encendido se actualiza; si no, enseña lo último guardado.</p></li>
+      </ol>
+      <details class="mob-qrbox"><summary>Qué puede hacer el certificado</summary>
+        <p class="aim-note">Solo vale para nombres de casa (.local) y direcciones de red privada (192.168…, 10…, 172.16–31…): el móvil no lo aceptaría para ninguna web de internet. La clave que firma está solo en este PC.</p>
+        ${h.ca ? `<p class="aim-note">Se llama «${esc(h.ca.name)}». Huella SHA-256:</p><code class="mob-fp" translate="no">${esc(h.ca.sha256)}</code>` : ""}
+      </details>`;
+  return `<div class="item mob-home"><b>Con el PC apagado</b>${body}</div>`;
+}
+
 // Fuera de casa: con Tailscale en el PC y en el móvil (red privada entre tus aparatos) se entra por su dirección.
 // Con su HTTPS («serve») el móvil además guarda lo último que viste y lo abre con el PC apagado (static/sw.js).
 function mobileAwayHTML(r, copyBtn) {
@@ -1170,8 +1196,8 @@ function mobileAwayHTML(r, copyBtn) {
       ${addrs}
       <p class="aim-note">La primera vez también pide el PIN en esta dirección. El PC tiene que estar encendido, sin suspender y con la app abierta.</p>
       <div class="mob-https">
-        <span class="mob-k">Ver tus datos con el PC apagado</span>
-        <p class="aim-note">Activa el HTTPS de Tailscale: la app se abre con candado (solo dentro de tu red, nada queda abierto a internet) y el móvil guarda lo último que veas para enseñarlo cuando el PC esté apagado. También evita que el Firewall de Windows la bloquee.</p>
+        <span class="mob-k">Con candado también fuera de casa</span>
+        <p class="aim-note">Otra forma de tener candado es el HTTPS de Tailscale: vale también fuera de casa (solo dentro de tu red, nada queda abierto a internet) y evita que el Firewall de Windows la bloquee. Guarda lo que veas igual que el certificado de casa, pero por separado.</p>
         <p class="aim-note">La primera vez Tailscale te pide permitirlo en tu cuenta. Al activarlo, el nombre del PC y el de tu red de Tailscale quedan anotados en los registros públicos de certificados (no tu IP ni tus datos).</p>
         <div class="save-btns"><button class="btn sm" id="mobHttpsOn">Activar HTTPS</button></div>
         <div id="mobHttpsMsg"></div>
@@ -2881,7 +2907,18 @@ setInterval(loadUpdate, 30 * 60000);
 // Móvil con el PC apagado: static/sw.js guarda lo último que se vio. Solo en el servidor del móvil (app.py marca la
 // página con data-movil) y por HTTPS, que es lo que exige el navegador. Si lo que se ve es la copia, se avisa arriba.
 (() => {
-  if (!document.documentElement.dataset.movil || !("serviceWorker" in navigator) || !window.isSecureContext) return;
+  if (!document.documentElement.dataset.movil) return;
+  if (!window.isSecureContext || !("serviceWorker" in navigator)) {
+    // Sin candado no se puede guardar nada: se cuenta una vez cómo ponerlo (/certificado), hasta que se cierre
+    if (window.isSecureContext || localStorage.getItem("cs2m.certhint")) return;
+    const hint = document.createElement("div");
+    hint.className = "offline-bar cert-bar"; hint.setAttribute("role", "status");
+    hint.innerHTML = `<span>Ver tus datos con el PC apagado</span><a class="btn sm" href="/certificado">Cómo</a>
+      <button class="btn ghost sm" type="button" aria-label="Cerrar">×</button>`;
+    hint.querySelector("button").onclick = () => { localStorage.setItem("cs2m.certhint", "1"); hint.remove(); };
+    document.body.appendChild(hint);
+    return;
+  }
   const first = !navigator.serviceWorker.controller;
   navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready).then(reg => {
     if (!first) return;   // la primera vez se guarda también lo que ya se había cargado

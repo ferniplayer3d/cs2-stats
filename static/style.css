@@ -1829,6 +1829,9 @@ html.rm *, html.rm *::before, html.rm *::after { animation-duration: .001ms !imp
 .offline-bar span { color: var(--text-2); }
 .offline-bar.back { border-color: var(--good); background: rgb(10 26 16 / .94); }
 .offline-bar.back b { color: var(--good); }
+.offline-bar.cert-bar { border-color: rgb(var(--acc-rgb) / .7); background: rgb(22 12 34 / .95); padding: 6px 8px 6px 14px; }
+.offline-bar.cert-bar a.btn { text-decoration: none; }
+.mob-fp { display: block; font-size: calc(11.5px * var(--fs)); color: var(--text-2); word-break: break-all; }
 .mob-qr { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 12px; }
 .mob-code svg { display: block; width: 220px; height: 220px; border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--border), 0 0 22px rgb(var(--acc-rgb) / calc(.25 * var(--nk))); }
 .mob-info p { margin: 0 0 8px; }

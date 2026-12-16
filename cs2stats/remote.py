@@ -5,25 +5,31 @@ Al activarlo en Configuración → Ver en el móvil se abre otro puerto en todas
 dirección corta (el nombre del PC, war-machine.local, o su IP) y escribe una vez el PIN que enseña el PC; el
 enlace secreto del QR también sirve. Las dos cosas dejan en el móvil una cookie con la clave. Cambiar la clave
 echa a los móviles que ya habían entrado; cambiar el PIN no.
+
+En el puerto siguiente (3131) está lo mismo con candado, con un certificado que firma la propia app
+(cs2stats/certs.py). Con el candado el móvil guarda lo que ve y lo enseña con el PC apagado (static/sw.js).
 """
 import re
 import secrets
 import socket
+import ssl
 import struct
 import threading
 import time
 
-from . import config, db
+from . import certs, config, db
 
 KEY_ON = "movil_activo"
 KEY_TOKEN = "movil_clave"
 KEY_PIN = "movil_pin"
 COOKIE = "cs2m"
 PORT = config.PORT + 100          # 3130 en la app normal
+HTTPS_PORT = PORT + 1             # 3131: lo mismo con candado
 PIN_MIN, PIN_MAX = 4, 8
 
 _srv = None
 _err = None
+_https = {"srv": None, "ctx": None, "err": None}
 _tok = None
 _lock = threading.Lock()
 _plock = threading.Lock()
@@ -279,8 +285,13 @@ def away_addresses(ts=None):
 
 
 def is_remote(environ):
-    """¿La petición entró por el servidor del móvil?"""
-    return str(environ.get("SERVER_PORT")) == str(PORT)
+    """¿La petición entró por el servidor del móvil (con o sin candado)?"""
+    return str(environ.get("SERVER_PORT")) in (str(PORT), str(HTTPS_PORT))
+
+
+def is_home_https(environ):
+    """¿Entró por el servidor con el certificado de la app?"""
+    return str(environ.get("SERVER_PORT")) == str(HTTPS_PORT)
 
 
 def running():
@@ -305,6 +316,7 @@ def start(app):
         _srv, _err = srv, None
         threading.Thread(target=srv.serve_forever, name="movil", daemon=True).start()
         print(f"[móvil] app abierta en la red de casa, puerto {PORT}")
+        _start_https(app)
         return True
 
 
@@ -312,8 +324,72 @@ def stop():
     global _srv
     with _lock:
         srv, _srv = _srv, None
-    if srv:
-        threading.Thread(target=srv.shutdown, daemon=True).start()
+        hs, _https["srv"], _https["ctx"] = _https["srv"], None, None
+    for s in (srv, hs):
+        if s:
+            threading.Thread(target=s.shutdown, daemon=True).start()
+
+
+# ---------- Con candado en casa: certificado propio de la app (cs2stats/certs.py) ----------
+def https_names():
+    """Nombre .local y las IP de casa para el certificado del servidor."""
+    h = socket.gethostname().lower()
+    names = [h + ".local"] if re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", h) else []
+    return names, [ip for ip in lan_ips() if certs.permitted_ip(ip)]
+
+
+def _tls_handler():
+    from werkzeug.serving import WSGIRequestHandler
+
+    class Handler(WSGIRequestHandler):
+        timeout = 60     # una conexión que se abre y no habla no se queda el hilo para siempre
+    return Handler
+
+
+def _start_https(app):
+    """Abre el puerto con candado. El saludo TLS se hace en el hilo de cada conexión (no en el que acepta): un
+    móvil que aún no confía en el certificado, o que se queda callado, no frena a los demás."""
+    if _https["srv"]:
+        return
+    try:
+        certs.ensure(*https_names())
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(*certs.server_files())
+        from werkzeug.serving import make_server
+        srv = make_server("0.0.0.0", HTTPS_PORT, app, threaded=True, request_handler=_tls_handler())
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
+        srv.ssl_context = ctx     # para que werkzeug marque las peticiones como https
+    except (OSError, ValueError, ssl.SSLError) as e:
+        _https["err"] = f"No se pudo abrir el puerto con candado ({HTTPS_PORT}): {getattr(e, 'strerror', None) or e}"
+        print(f"[móvil] {_https['err']}")
+        return
+    _https.update(srv=srv, ctx=ctx, err=None)
+    threading.Thread(target=srv.serve_forever, name="movil-https", daemon=True).start()
+    threading.Thread(target=_renew_loop, args=(srv,), name="movil-cert", daemon=True).start()
+    print(f"[móvil] con candado en el puerto {HTTPS_PORT}")
+
+
+def _renew_loop(srv):
+    """Cada media hora: si cambia la IP del PC o el certificado va a caducar, se hace otro y se carga en caliente
+    (las conexiones nuevas ya lo usan). El móvil no nota nada: confía en la autoridad, no en este certificado."""
+    while _https["srv"] is srv:
+        time.sleep(1800)
+        try:
+            if certs.ensure(*https_names()) and _https["srv"] is srv:
+                _https["ctx"].load_cert_chain(*certs.server_files())
+        except (OSError, ValueError, ssl.SSLError) as e:
+            print(f"[móvil] no se pudo renovar el certificado: {e}")
+
+
+def home_https():
+    """Estado del candado de casa para Configuración → Ver en el móvil."""
+    names, ips = https_names()
+    h = host_name()
+    hosts = ([h] if h and h in names else []) + ips
+    return {"running": _https["srv"] is not None, "error": _https["err"], "port": HTTPS_PORT,
+            "addrs": [{"url": f"https://{x}:{HTTPS_PORT}", "kind": "ip" if x[0].isdigit() else "name"} for x in hosts],
+            "setup": [f"http://{x}:{PORT}/certificado" for x in hosts], "ca": certs.ca_info()}
 
 
 def set_enabled(app, on):
@@ -340,6 +416,7 @@ def status(with_qr=True, here=False, fresh=False):
     out = {"on": enabled(), "running": running(), "error": _err, "port": PORT, "urls": urls, "pin": pin(),
            "pin_len": [PIN_MIN, PIN_MAX], "addrs": addresses() if running() else [], "locked": locked(), "here": False}
     if running():
+        out["home"] = home_https()
         ts = tailscale(fresh)
         out["tailscale"] = ts
         out["away"] = away_addresses(ts)

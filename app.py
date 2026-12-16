@@ -42,33 +42,33 @@ _PIN_TXT = {
            "format": "The PIN has 4 to 8 digits.", "locked": "Too many attempts. Wait {m} min and try again.",
            "badlink": "That link no longer works: the key was changed on the PC. Sign in with the PIN."},
 }
+_MOB_CSS = """*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px 18px;color:#ece6f5;
+font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+background:radial-gradient(120% 70% at 50% 0%,#2a1446 0%,#120a1c 60%) fixed,#120a1c}
+main{width:100%;max-width:360px;text-align:center}
+img{width:76px;height:76px;filter:drop-shadow(0 0 18px rgba(180,77,255,.45))}
+.brand{margin:8px 0 22px;font-weight:800;letter-spacing:.14em;color:#c58cff;font-size:13px}
+h1{font-size:22px;margin:0 0 6px}
+p{margin:0 0 18px;color:#b9aecb}
+b{color:#ece6f5}
+input{width:100%;padding:14px 12px;border-radius:14px;border:1px solid #3d2a57;background:#1b1129;color:#fff;
+font:700 30px/1.1 ui-monospace,Consolas,monospace;letter-spacing:.3em;text-align:center;outline:none}
+input:focus{border-color:#b44dff;box-shadow:0 0 0 3px rgba(180,77,255,.28)}
+input::placeholder{color:#5d4a78;letter-spacing:.3em}
+button{width:100%;margin-top:12px;padding:14px;border:0;border-radius:14px;background:linear-gradient(180deg,#b955ff,#8e2fe0);
+color:#fff;font:700 17px system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 22px rgba(180,77,255,.35)}
+button:active{transform:translateY(1px)}
+.err{margin:14px 0 0;color:#ff8597;font-weight:600}
+.note{margin-top:18px;font-size:13px;color:#8d80a3}
+"""
 _PIN_PAGE = """<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#120a1c"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="CS2 STATS">
 <link rel="manifest" href="/static/manifest.json"><link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <link rel="icon" href="/static/favicon.png"><title>CS2 STATS</title>
-<style>
-*{{box-sizing:border-box}}
-body{{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px 18px;color:#ece6f5;
-font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-background:radial-gradient(120% 70% at 50% 0%,#2a1446 0%,#120a1c 60%) fixed,#120a1c}}
-main{{width:100%;max-width:360px;text-align:center}}
-img{{width:76px;height:76px;filter:drop-shadow(0 0 18px rgba(180,77,255,.45))}}
-.brand{{margin:8px 0 22px;font-weight:800;letter-spacing:.14em;color:#c58cff;font-size:13px}}
-h1{{font-size:22px;margin:0 0 6px}}
-p{{margin:0 0 18px;color:#b9aecb}}
-b{{color:#ece6f5}}
-input{{width:100%;padding:14px 12px;border-radius:14px;border:1px solid #3d2a57;background:#1b1129;color:#fff;
-font:700 30px/1.1 ui-monospace,Consolas,monospace;letter-spacing:.3em;text-align:center;outline:none}}
-input:focus{{border-color:#b44dff;box-shadow:0 0 0 3px rgba(180,77,255,.28)}}
-input::placeholder{{color:#5d4a78;letter-spacing:.3em}}
-button{{width:100%;margin-top:12px;padding:14px;border:0;border-radius:14px;background:linear-gradient(180deg,#b955ff,#8e2fe0);
-color:#fff;font:700 17px system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 22px rgba(180,77,255,.35)}}
-button:active{{transform:translateY(1px)}}
-.err{{margin:14px 0 0;color:#ff8597;font-weight:600}}
-.note{{margin-top:18px;font-size:13px;color:#8d80a3}}
-</style></head><body><main>
+<style>{css}</style></head><body><main>
 <img src="/static/icons/icon-192.png" alt="">
 <div class="brand">CS2 STATS</div>
 <h1>{title}</h1><p>{lead}</p>
@@ -86,8 +86,8 @@ def _pin_page(err="", nxt="/", code=401):
     lang = i18n.lang()
     t = _PIN_TXT[lang if lang in _PIN_TXT else "es"]
     e = f'<p class="err" role="alert">{escape(err)}</p>' if err else ""
-    html = _PIN_PAGE.format(lang=lang, title=t["title"], lead=t["lead"], go=t["go"], note=t["note"], err=e,
-                            next=escape(nxt, quote=True))
+    html = _PIN_PAGE.format(lang=lang, css=_MOB_CSS, title=t["title"], lead=t["lead"], go=t["go"], note=t["note"],
+                            err=e, next=escape(nxt, quote=True))
     resp = make_response(html, code)
     resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -174,6 +174,164 @@ def mobile_service_worker():
     resp = send_from_directory(Path(app.root_path) / "static", "sw.js", max_age=0)
     resp.headers["Cache-Control"] = "no-cache"
     resp.headers["Service-Worker-Allowed"] = "/"
+    return resp
+
+
+# Candado en casa sin nada externo (cs2stats/certs.py): el móvil instala una vez la autoridad de la app y desde
+# entonces https://war-machine.local:3131 tiene candado, que es lo que Safari pide para guardar lo visto.
+_CERT_TXT = {
+    "es": {"title": "Guardar lo que ves en el móvil",
+           "lead": "Para enseñarte tus datos con el PC apagado o sin cobertura, Safari pide una conexión con candado. Esta app crea su propio certificado para tu red de casa: se instala una vez y no usa nada de fuera.",
+           "s1h": "Descarga el certificado", "s1btn": "Descargar el certificado",
+           "s1": "Safari te preguntará si permites descargar un perfil de configuración: pulsa <b>Permitir</b> y luego <b>Cerrar</b>.",
+           "s2h": "Instálalo",
+           "s2": "Abre <b>Ajustes</b>: arriba del todo sale <b>Perfil descargado</b>. Pulsa <b>Instalar</b> (te pide el código del iPhone) y otra vez <b>Instalar</b>. Si no sale, está en Ajustes → General → VPN y gestión de dispositivos.",
+           "s3h": "Confía en él",
+           "s3": "En <b>Ajustes → General → Información</b>, abajo del todo, entra en <b>Ajustes de confianza de certificados</b> y activa <b>{ca}</b>.",
+           "s4h": "Comprueba el candado", "check": "Comprobar", "checking": "Comprobando…",
+           "ok": "Listo: ya hay candado.",
+           "notyet": "Aún no hay candado. Revisa los pasos 2 y 3 y vuelve a comprobarlo; tienes que estar en la WiFi de casa.",
+           "open": "Abrir la app con candado",
+           "after": "Ahí usa <b>Compartir → Añadir a pantalla de inicio</b> y ábrela siempre desde ese icono. Si tenías un icono de la dirección sin candado, bórralo: ese no guarda nada.",
+           "done_t": "Ya tienes el candado",
+           "done": "Lo que veas se guarda en este móvil. Añade la app a la pantalla de inicio (<b>Compartir → Añadir a pantalla de inicio</b>) y ábrela siempre desde ese icono.",
+           "back": "Abrir la app",
+           "and_h": "¿Tienes Android?",
+           "and": "Descarga el certificado y ve a <b>Ajustes → Seguridad → Cifrado y credenciales → Instalar un certificado → Certificado de CA</b> (el nombre cambia según el móvil). Elige el archivo descargado.",
+           "note": "El certificado solo vale para nombres de casa (.local) y direcciones de red privada: ninguna web de internet puede usarlo. Puedes quitarlo cuando quieras en Ajustes → General → VPN y gestión de dispositivos.",
+           "fp": "Huella SHA-256, por si quieres compararla con la de los detalles del perfil:",
+           "noca": "El PC no ha podido preparar el certificado. Míralo en el PC, en Configuración → Ver en el móvil."},
+    "en": {"title": "Keep what you see on your phone",
+           "lead": "To show your data with the PC off or with no signal, Safari needs a connection with a padlock. This app makes its own certificate for your home network: you install it once and nothing outside is used.",
+           "s1h": "Download the certificate", "s1btn": "Download the certificate",
+           "s1": "Safari will ask whether to allow downloading a configuration profile: tap <b>Allow</b> and then <b>Close</b>.",
+           "s2h": "Install it",
+           "s2": "Open <b>Settings</b>: <b>Profile Downloaded</b> shows at the top. Tap <b>Install</b> (it asks for your iPhone passcode) and <b>Install</b> again. If it isn't there, look in Settings → General → VPN &amp; Device Management.",
+           "s3h": "Trust it",
+           "s3": "In <b>Settings → General → About</b>, at the very bottom, open <b>Certificate Trust Settings</b> and turn on <b>{ca}</b>.",
+           "s4h": "Check the padlock", "check": "Check", "checking": "Checking…",
+           "ok": "Done: the padlock works.",
+           "notyet": "No padlock yet. Go over steps 2 and 3 and check again; you need to be on your home Wi-Fi.",
+           "open": "Open the app with the padlock",
+           "after": "There, use <b>Share → Add to Home Screen</b> and always open it from that icon. If you had an icon for the address without the padlock, delete it: that one doesn't keep anything.",
+           "done_t": "You have the padlock",
+           "done": "What you see is kept on this phone. Add the app to your Home Screen (<b>Share → Add to Home Screen</b>) and always open it from that icon.",
+           "back": "Open the app",
+           "and_h": "On Android?",
+           "and": "Download the certificate and go to <b>Settings → Security → Encryption &amp; credentials → Install a certificate → CA certificate</b> (names vary by phone). Pick the downloaded file.",
+           "note": "The certificate only works for home names (.local) and private network addresses: no internet site can use it. You can remove it any time in Settings → General → VPN &amp; Device Management.",
+           "fp": "SHA-256 fingerprint, in case you want to compare it with the one in the profile details:",
+           "noca": "The PC couldn't prepare the certificate. Check it on the PC, under Settings → View on your phone."},
+}
+_CERT_CSS = """main.wide{max-width:420px;text-align:left}
+.top{text-align:center}
+ol{list-style:none;counter-reset:s;padding:0;margin:4px 0 14px}
+ol li{counter-increment:s;position:relative;padding:0 0 20px 44px}
+ol li::before{content:counter(s);position:absolute;left:0;top:0;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;
+background:#2a1846;border:1px solid #4b3170;color:#d6b3ff;font-weight:700;font-size:14px}
+h2{font-size:17px;margin:3px 0 4px}
+li p{margin:0 0 10px;font-size:15px}
+a.btn{display:block;text-align:center;text-decoration:none;padding:13px;border-radius:14px;background:linear-gradient(180deg,#b955ff,#8e2fe0);
+color:#fff;font-weight:700;box-shadow:0 6px 22px rgba(180,77,255,.35)}
+button.ghost{margin-top:0;background:#1b1129;border:1px solid #3d2a57;box-shadow:none;color:#ece6f5;font-size:16px}
+button[hidden],div[hidden]{display:none}
+.ok{color:#7be0a6;font-weight:700}
+.bad{color:#ff8597}
+.done{padding:14px 16px;border-radius:14px;background:#10241a;border:1px solid #2f6b4a;margin:0 0 16px}
+.done h2{color:#7be0a6}
+details{margin:0 0 14px;font-size:14px;color:#b9aecb}
+summary{cursor:pointer;color:#d6b3ff;margin-bottom:6px}
+.note{text-align:left}
+.fp{margin-top:-10px;font:12px/1.5 ui-monospace,Consolas,monospace;word-break:break-all;color:#8d80a3}"""
+_CERT_PAGE = """<!doctype html><html lang="$lang"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#120a1c"><link rel="icon" href="/static/favicon.png"><title>CS2 STATS</title>
+<style>$css</style></head><body><main class="wide">
+<div class="top"><img src="/static/icons/icon-192.png" alt=""><div class="brand">CS2 STATS</div><h1>$title</h1></div>
+<p>$lead</p>
+$body
+<p class="note">$note</p>
+$fp
+</main>$script</body></html>"""
+_CERT_JS = """<script>(function(){
+var urls = $urls, txt = $txt, host = location.hostname;
+var target = urls.filter(function(u){ return new URL(u).hostname === host; })[0] || urls[0];
+var st = document.getElementById("st"), chk = document.getElementById("chk"), go = document.getElementById("go");
+document.getElementById("open").href = target + "/";
+function probe(loud) {
+  if (loud) { st.className = ""; st.textContent = txt.checking; chk.disabled = true; }
+  var c = new AbortController(), t = setTimeout(function(){ c.abort(); }, 6000);
+  fetch(target + "/m/candado", { mode: "no-cors", cache: "no-store", signal: c.signal }).then(function(){
+    st.className = "ok"; st.textContent = "\\u2713 " + txt.ok; go.hidden = false; chk.hidden = true;
+  }, function(){
+    if (loud) { st.className = "bad"; st.textContent = txt.notyet; }
+  }).then(function(){ clearTimeout(t); chk.disabled = false; });
+}
+chk.onclick = function(){ probe(true); };
+document.addEventListener("visibilitychange", function(){ if (!document.hidden) probe(false); });
+probe(false);
+})();</script>"""
+
+
+@app.get("/certificado")
+def mobile_cert_page():
+    if not remote.is_remote(request.environ):
+        abort(404)
+    import json
+    from html import escape
+    from string import Template
+    from cs2stats import certs, i18n
+    lang = i18n.lang() if i18n.lang() in _CERT_TXT else "es"
+    t = _CERT_TXT[lang]
+    home = remote.home_https()
+    ca = certs.ca_info()
+    script, fp = "", ""
+    if remote.is_home_https(request.environ):
+        body = f'<div class="done"><h2>✓ {t["done_t"]}</h2><p>{t["done"]}</p></div><a class="btn" href="/">{t["back"]}</a><p></p>'
+    elif not (home["running"] and home["addrs"] and ca):
+        body = f'<p class="bad">{t["noca"]}</p>'
+    else:
+        body = f"""<ol>
+<li><h2>{t["s1h"]}</h2><p>{t["s1"]}</p><a class="btn" href="/certificado.crt">{t["s1btn"]}</a></li>
+<li><h2>{t["s2h"]}</h2><p>{t["s2"]}</p></li>
+<li><h2>{t["s3h"]}</h2><p>{t["s3"].replace("{ca}", escape(ca["name"]))}</p></li>
+<li><h2>{t["s4h"]}</h2><p id="st" role="status"></p><button class="ghost" id="chk" type="button">{t["check"]}</button>
+<div id="go" hidden><a class="btn" id="open" href="/">{t["open"]}</a><p></p><p>{t["after"]}</p></div></li>
+</ol>
+<details><summary>{t["and_h"]}</summary><p>{t["and"]}</p></details>"""
+        script = Template(_CERT_JS).substitute(urls=json.dumps([a["url"] for a in home["addrs"]]),
+                                               txt=json.dumps({k: t[k] for k in ("checking", "ok", "notyet")}))
+        fp = f'<p class="note">{t["fp"]}</p><p class="fp">{ca["sha256"]}</p>'
+    html = Template(_CERT_PAGE).substitute(lang=lang, css=_MOB_CSS + "\n" + _CERT_CSS, title=t["title"], lead=t["lead"],
+                                           body=body, note=t["note"], fp=fp, script=script)
+    resp = make_response(html)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/certificado.crt")
+def mobile_cert_file():
+    # La autoridad de la app (solo la parte pública). Safari la abre como «perfil de configuración».
+    if not remote.is_remote(request.environ):
+        abort(404)
+    from cs2stats import certs
+    der = certs.ca_der()
+    if not der:
+        abort(404)
+    resp = make_response(der)
+    resp.headers["Content-Type"] = "application/x-x509-ca-cert"
+    resp.headers["Content-Disposition"] = 'inline; filename="CS2-STATS.crt"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/m/candado")
+def mobile_padlock():
+    # La página /certificado (sin candado) llama aquí por https: si contesta, el móvil ya confía en el certificado
+    if not remote.is_home_https(request.environ):
+        abort(404)
+    resp = make_response("", 204)
+    resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
