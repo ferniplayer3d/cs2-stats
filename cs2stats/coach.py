@@ -104,8 +104,11 @@ def _match_mistakes(m, rinfo):
         if len(group) >= 3:
             used.update(group)
             rounds = sorted(deaths[j][0] for j in group)
+            from . import callouts
+            place = callouts.name(m["map"], callouts.zone_at(m["map"], dth["vx"], dth["vy"], dth.get("vl", "")))
             for j in group:
-                add("same_spot", deaths[j][0], deaths[j][1]["t"], f"{len(group)} veces (rondas {', '.join(map(str, rounds))})")
+                add("same_spot", deaths[j][0], deaths[j][1]["t"],
+                    f"{len(group)} veces{' en ' + place if place else ''} (rondas {', '.join(map(str, rounds))})")
     return out, len(deaths)
 
 

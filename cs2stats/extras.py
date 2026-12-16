@@ -197,6 +197,10 @@ def zones(where, args, map_name=None):
                    "side": max(c["side"], key=c["side"].get) if c["side"] else None})
     zs.sort(key=lambda z: (-(z["deaths"] if z["tag"] == "danger" else 0), -(z["kills"] + z["deaths"])))
     out["zones"] = zs[:8]
+    from . import callouts
+    for z in out["zones"]:
+        z["place"] = callouts.zone_at(map_name, z["x"], z["y"], z["l"])
+        z["place_name"] = callouts.name(map_name, z["place"])
     return out
 
 

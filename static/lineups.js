@@ -349,6 +349,11 @@
 
   let inited = false;
   window.Lineups = {
+    // Desde la pestaña Mapas: abrir directamente un mapa
+    open(map) {
+      if (map) { S.map = map; S.target = S.sel = null; save(); }
+      if (location.hash === "#lineups") loadSummary(); else location.hash = "#lineups";
+    },
     visible(v) {
       S.visible = v;
       if (!v) { clearTimeout(S.poll); return; }

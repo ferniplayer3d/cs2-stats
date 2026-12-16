@@ -23,7 +23,7 @@
     target_saved: "Se acabó el tiempo", t_surrender: "Los T se rindieron", ct_surrender: "Los CT se rindieron",
   };
   const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
-  const TOGGLES = [["names", "Nombres"], ["cones", "Visión"], ["tracers", "Disparos"], ["nades", "Granadas"], ["deaths", "Muertes"], ["marks", "Dibujos y notas"], ["wp", "Probabilidad de victoria"], ["auto", "Ronda siguiente sola"]];
+  const TOGGLES = [["names", "Nombres"], ["cones", "Visión"], ["tracers", "Disparos"], ["nades", "Granadas"], ["deaths", "Muertes"], ["zones", "Zonas del mapa"], ["marks", "Dibujos y notas"], ["wp", "Probabilidad de victoria"], ["auto", "Ronda siguiente sola"]];
   // Pizarra: dibujos y notas por ronda (se guardan en la app y salen también en los clips 2D)
   const INK = [["#c77dff", "Morado"], ["#fed700", "Amarillo"], ["#ff4d4d", "Rojo"], ["#4dd8ff", "Azul"], ["#ffffff", "Blanco"]];
   const TOOLS = [["move", "✋", "Mover y seguir jugadores (M)"], ["pen", "✏️", "Lápiz (D)"], ["arrow", "➚", "Flecha (F)"], ["circle", "◯", "Círculo (C)"], ["note", "📝", "Nota de texto en este momento (T)"]];
@@ -34,7 +34,7 @@
     list: [], meta: null, mid: null, n: null, rd: null, cache: new Map(), tick: 0, playing: false, speed: 1,
     cam: { x: 512, y: 512, z: 1 }, follow: null, layer: "", imgs: {}, lastT: 0, lastPanel: 0, inited: false, visible: false,
     notes: [], marks: [], noteRounds: new Set(), tool: "move", ink: INK[0][0], drawing: null, undo: [],
-    opts: Object.assign({ names: true, cones: true, tracers: true, nades: true, deaths: true, marks: true, wp: true, auto: true },
+    opts: Object.assign({ names: true, cones: true, tracers: true, nades: true, deaths: true, zones: true, marks: true, wp: true, auto: true },
       (() => { try { return JSON.parse(localStorage.getItem(OPT_KEY) || "{}"); } catch { return {}; } })()),
   };
   const $ = s => document.querySelector(s);
@@ -104,6 +104,7 @@
   function loadImages(m) {
     S.imgs = {};
     m.layers.forEach(l => { const im = new Image(); im.src = `/api/radar/${m.map}${l ? "?layer=" + l : ""}`; S.imgs[l] = im; });
+    if (window.Callouts) Callouts.get(m.map).then(() => { if (S.meta === m && S.rd) { draw(); updatePanels(true); } });
   }
 
   async function getRound(n) {
@@ -193,6 +194,8 @@
     const img = V.imgs[V.layer];
     if (img && img.complete && img.naturalWidth) g.drawImage(img, 0, 0, 1024, 1024);
     g.fillStyle = "rgba(11,7,18,.38)"; g.fillRect(0, 0, 1024, 1024);
+    // Callouts: contorno y nombre de cada zona (pit, larga, corta…) del piso que se ve
+    if (V.opts.zones && window.Callouts) Callouts.draw(g, V.meta.map, V.layer, k, z);
     const onLayer = lower => V.meta.layers.length < 2 || (lower ? "lower" : "") === V.layer;
 
     // Efectos de granada
@@ -458,7 +461,7 @@
       const ps = rd.players.filter(p => p.side === side);
       $(sel).innerHTML = `<div class="rp-team-h ${side === "T" ? "t" : "ct"}"><b>${side === "T" ? "Terroristas" : "Antiterroristas"}${side === mySide ? " · tu equipo" : ""}</b></div>` +
         ps.map(p => `<div class="rp-p${p.me ? " me" : ""}" data-id="${p.id}" title="Clic para seguir a ${esc(p.name)}">
-            <div class="rp-p1"><span class="rp-name">${esc(p.name || "?")}</span><span class="rp-k"></span><span class="rp-money"></span></div>
+            <div class="rp-p1"><span class="rp-name"><span class="rp-nm">${esc(p.name || "?")}</span><span class="rp-zone" translate="no"></span></span><span class="rp-k"></span><span class="rp-money"></span></div>
             <div class="rp-bars">
               <div class="rp-stat hp" title="Vida"><span class="num"></span><div class="track"><i></i></div></div>
               <div class="rp-stat ar"><span class="num"></span><div class="track"><i></i></div></div>
@@ -486,6 +489,9 @@
       const kc = countKills(rd, p.id, t);
       row.classList.toggle("dead", !s.alive);
       row.classList.toggle("fol", S.follow === p.id);
+      // Zona en la que está (los callouts del mapa)
+      const zEl = row.querySelector(".rp-zone"), zName = s.alive && window.Callouts ? Callouts.nameAt(S.meta.map, s.x, s.y, s.lower ? "lower" : "") : "";
+      if (zEl.textContent !== zName) { zEl.textContent = zName; zEl.title = zName; }
       setText(row.querySelector(".rp-k"), kc ? kc + "K" : "");
       row.querySelector(".rp-k").classList.toggle("on", !!kc);
       setText(row.querySelector(".rp-money"), "$" + String(s.money).replace(/\B(?=(\d{3})+(?!\d))/g, window.NUMLOC === "en-US" ? "," : "."));

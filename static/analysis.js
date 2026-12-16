@@ -673,7 +673,7 @@ let palItems = [], palSel = 0, palMatches = null, palReplays = null;
 function palBase() {
   const it = [];
   const view = (l, h, k) => it.push({ g: "Ir a", l, k: k || l, run: () => { location.hash = h; } });
-  view("Estadísticas", "#", "estadisticas inicio resumen"); view("Extras", "#extras"); view("Análisis", "#analisis"); view("Replay", "#replay", "replay repeticion 2d"); view("Lineups", "#lineups", "lineups granadas humos smokes flashes molotov pros"); view("Noticias", "#noticias", "noticias parche market");
+  view("Estadísticas", "#", "estadisticas inicio resumen"); view("Extras", "#extras"); view("Análisis", "#analisis"); view("Replay", "#replay", "replay repeticion 2d"); view("Lineups", "#lineups", "lineups granadas humos smokes flashes molotov pros"); view("Mapas", "#mapas", "mapas callouts zonas nombres pit larga corta banana ventana"); view("Noticias", "#noticias", "noticias parche market");
   document.querySelectorAll("details.fold[data-key]").forEach(d => {
     const h = d.querySelector("summary h2"); if (!h || d.hidden) return;
     const title = [...h.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join("").trim();
@@ -689,6 +689,8 @@ function palBase() {
   act("Montaje automático de la semana", "clip video montaje mejores jugadas semana", () => autoMontage("week"));
   act("Configurar Discord (webhook)", "discord webhook compartir", () => { settingsPage = "discord"; openSettings(); });
   act("Actualizar el inventario", "skins csfloat precios", async () => { await fetch("/api/inventory/refresh", { method: "POST" }); toast("Actualizando el inventario…"); loadInventory(); });
+  act("Practicar los callouts de un mapa", "callouts zonas nombres aprender quiz mapas", () => window.Mapas && Mapas.open({ mode: "quiz" }));
+  act("Tu rendimiento por zona del mapa", "callouts zonas kills muertes mapas donde mueres", () => window.Mapas && Mapas.open({ mode: "stats" }));
   act("Jugadas con tus notas de la Replay", "notas dibujos pizarra replay", () => openBuscador({ det: ["nota"], who: "all", tipo: "" }));
   act("Resumen del año (tu año en CS2)", "wrapped año resumen anual", () => window.Wrapped && Wrapped.open());
   act("Exportar datos a Excel, CSV o JSON", "exportar excel csv json descargar datos", () => { settingsPage = "exportar"; openSettings(); });

@@ -94,17 +94,10 @@ _lock = threading.Lock()
 
 
 # ---------------------------------------------------------------- nombres de las zonas
-_PLACE_ES = {"BombsiteA": "Sitio A", "BombsiteB": "Sitio B", "BombsiteC": "Sitio C"}
-
-
-def place_name(p):
-    if not p:
-        return ""
-    if p in _PLACE_ES:
-        return _PLACE_ES[p]
-    p = re.sub(r"(?<=[a-z])of(?=[A-Z])", "Of", p)          # TopofMid -> Top of Mid
-    s = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", p)
-    return re.sub(r"\b(Of|The|To)\b", lambda m: m.group(1).lower(), s)
+def place_name(p, mp=None):
+    """Nombre del callout como lo dicen los jugadores (pestaña Mapas: español o inglés)."""
+    from . import callouts
+    return callouts.name(mp, p) if p else ""
 
 
 # ---------------------------------------------------------------- lectura de una demo
@@ -545,7 +538,8 @@ def mark_shot(mp, key, pos):
 def lineups(mp):
     ver = db.q1("SELECT COUNT(*) n, MAX(id) m FROM nade_throws WHERE map=?", (mp,))
     favs = {r["key"] for r in db.q("SELECT key FROM nade_favs")}
-    key = (mp, ver["n"], ver["m"])
+    from . import callouts
+    key = (mp, ver["n"], ver["m"], callouts.lang_pref())
     if key not in _cache:
         _cache[key] = _build(mp)
     out = dict(_cache[key])
@@ -597,8 +591,8 @@ def _build(mp):
         teams = Counter(t["team"] for t in g if t["team"])
         players = len({t["steamid"] for t in g})
         frm = place_name(Counter(t["place_from"] for t in g if t["place_from"]).most_common(1)[0][0]
-                         if any(t["place_from"] for t in g) else _place_at(grid, rep["sx"], rep["sy"], rep["sz"]))
-        to = place_name(_place_at(grid, rep["lx"], rep["ly"], rep["lz"]))
+                         if any(t["place_from"] for t in g) else _place_at(grid, rep["sx"], rep["sy"], rep["sz"]), mp)
+        to = place_name(_place_at(grid, rep["lx"], rep["ly"], rep["lz"]), mp)
         name = f"{KIND_ES[rep['kind']]} a {to or 'zona sin nombre'}" + (f" desde {frm}" if frm and frm != to else "")
         traj = json.loads(rep["traj"])
         airs = sorted(t["air"] for t in g)

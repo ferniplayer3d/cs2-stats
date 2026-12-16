@@ -5,7 +5,7 @@
 // marcador, contador de bajas, cámara lenta en cada baja y tarjetas de título. Todo en tu PC.
 // =====================================================================
 const CLIP_KEY = "cs2fp.clipOpts";
-const clipOpts = Object.assign({ fmt: "16:9", q: "2160", cam: "follow", slow: true, title: true, names: true, marks: true, n: 5,
+const clipOpts = Object.assign({ fmt: "16:9", q: "2160", cam: "follow", slow: true, title: true, names: true, zones: false, marks: true, n: 5,
   enc: "auto", rc: "qp", qp: 16, mbps: 0, gop: "1", chroma: "444", order: "best" },
   (() => { try { return JSON.parse(localStorage.getItem(CLIP_KEY) || "{}"); } catch { return {}; } })());
 const saveClipOpts = () => { try { localStorage.setItem(CLIP_KEY, JSON.stringify(clipOpts)); } catch { } };
@@ -289,6 +289,7 @@ async function renderClips(moments, { canvas, onProgress, onStatus, isCancelled 
     if (isCancelled()) return null;
     segs.push(await clipSegment(h, () => onStatus(`Preparando la repetición de ${MAPS(h.map)} (la primera vez tarda unos segundos)…`)));
   }
+  if (clipOpts.zones && window.Callouts) await Promise.all([...new Set(segs.map(s => s.src.meta.map))].map(m => Callouts.get(m)));
   // Plan de escenas: intro (montaje) + por cada momento: tarjeta + jugada
   const TITLE = 1.9, INTRO = 2.4, OUTRO = 1.6;
   const scenes = [];
@@ -320,7 +321,7 @@ async function renderClips(moments, { canvas, onProgress, onStatus, isCancelled 
     const follow = clipOpts.cam === "follow" && seg.me ? seg.me.id : null;
     const V = { rd: seg.rd, tick: seg.t0, meta: seg.src.meta, imgs: seg.src.imgs, layer: meS && meS.lower ? "lower" : "", autoLayer: true,
       follow, cam: follow && meS ? { x: meS.x, y: meS.y, z: 2.2 } : { x: 512, y: 512, z: 1 },
-      marks: seg.marks, opts: { names: clipOpts.names, cones: true, tracers: true, nades: true, deaths: true, marks: clipOpts.marks } };
+      marks: seg.marks, opts: { names: clipOpts.names, cones: true, tracers: true, nades: true, deaths: true, zones: clipOpts.zones, marks: clipOpts.marks } };
     return { V, mc, mg, slow: false };
   };
 
@@ -760,6 +761,7 @@ function renderClipsUI() {
         <label class="switch"><input type="checkbox" id="coSlow"${clipOpts.slow ? " checked" : ""}> Cámara lenta en cada baja</label>
         <label class="switch"><input type="checkbox" id="coTitle"${clipOpts.title ? " checked" : ""}> Tarjeta de título antes de cada jugada</label>
         <label class="switch"><input type="checkbox" id="coNames"${clipOpts.names ? " checked" : ""}> Nombres de los jugadores</label>
+        <label class="switch" title="Pit, larga, corta… el nombre de cada zona del mapa"><input type="checkbox" id="coZones"${clipOpts.zones ? " checked" : ""}> Nombres de las zonas</label>
         <label class="switch" title="Lo que dibujaste o anotaste en esa ronda de la Replay"><input type="checkbox" id="coMarks"${clipOpts.marks ? " checked" : ""}> Tus dibujos y notas de la Replay</label>
       </div>
     </div>
@@ -823,7 +825,7 @@ function renderClipsUI() {
     saveClipOpts(); syncEncUI(true);
   };
   syncEncUI();
-  [["coSlow", "slow"], ["coTitle", "title"], ["coNames", "names"], ["coMarks", "marks"]].forEach(([id, key]) => $("#" + id).onchange = e => { clipOpts[key] = e.target.checked; saveClipOpts(); });
+  [["coSlow", "slow"], ["coTitle", "title"], ["coNames", "names"], ["coZones", "zones"], ["coMarks", "marks"]].forEach(([id, key]) => $("#" + id).onchange = e => { clipOpts[key] = e.target.checked; saveClipOpts(); });
   box.querySelectorAll(".clip-it input").forEach(cb => cb.onchange = () => {
     const k = cb.closest(".clip-it").dataset.k; cb.checked ? clipSel.add(k) : clipSel.delete(k); renderClipsUI();
   });

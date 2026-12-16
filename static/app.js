@@ -1532,6 +1532,7 @@ async function loadZones() {
       <label>Mapa <select id="zMap">${zoneData.maps.map(m => `<option value="${esc(m.map)}"${m.map === zoneData.map ? " selected" : ""}>${esc(MAPS(m.map))} (${m.n})</option>`).join("")}</select></label>
       <div class="seg" id="zMode">${Object.entries(ZONE_MODES).map(([k, l]) => `<button data-m="${k}"${k === zoneState.mode ? ' class="on"' : ""}>${l}</button>`).join("")}</div>
       <div class="seg" id="zSide">${[["", "T y CT"], ["T", "T"], ["CT", "CT"]].map(([k, l]) => `<button data-s="${k}"${k === zoneState.side ? ' class="on"' : ""}>${l}</button>`).join("")}</div>
+      <button class="btn sm ghost" id="zToMapas" title="Tus kills y muertes en cada callout del mapa">Ver por callouts</button>
       ${layers.length > 1 ? `<div class="seg" id="zLayer">${layers.map(l => `<button data-l="${l}"${l === zoneState.layer ? ' class="on"' : ""}>${l ? "Piso inferior" : "Piso superior"}</button>`).join("")}</div>` : ""}
     </div>
     <div class="zone-grid">
@@ -1541,6 +1542,7 @@ async function loadZones() {
   $("#zMap").onchange = e => { zoneState.map = e.target.value; zoneState.layer = ""; loadZones(); };
   $("#zMode").onclick = e => { const b = e.target.closest("button"); if (b) { zoneState.mode = b.dataset.m; loadZonesDraw(); } };
   $("#zSide").onclick = e => { const b = e.target.closest("button"); if (b) { zoneState.side = b.dataset.s; loadZonesDraw(); } };
+  $("#zToMapas").onclick = () => window.Mapas && Mapas.open({ map: zoneState.map, mode: "stats" });
   const zl = $("#zLayer"); if (zl) zl.onclick = e => { const b = e.target.closest("button"); if (b) { zoneState.layer = b.dataset.l; loadZonesDraw(); } };
   loadZonesDraw();
 }
@@ -1568,7 +1570,7 @@ function loadZonesDraw() {
       g.fillStyle = col; g.font = "bold 17px system-ui"; g.textAlign = "center"; g.fillText(String(i + 1), z.x, z.y + 6);
     });
     $("#zList").innerHTML = `<div class="zone-sum"><b>${pts.length}</b> ${st.mode === "kills" ? "kills tuyas" : st.mode === "deaths" ? "muertes tuyas" : "rivales que te mataron"}${st.side ? " como " + st.side : ""}</div>` +
-      (zs.length ? zs.map((z, i) => `<div class="zone-item ${z.tag}"><span class="zn">${i + 1}</span><div><b>${z.tag === "danger" ? "Zona peligrosa" : z.tag === "strong" ? "Zona fuerte" : "Zona igualada"}</b>` +
+      (zs.length ? zs.map((z, i) => `<div class="zone-item ${z.tag}"><span class="zn">${i + 1}</span><div><b>${z.place_name ? `<span translate="no">${esc(z.place_name)}</span> · ` : ""}${z.tag === "danger" ? "Zona peligrosa" : z.tag === "strong" ? "Zona fuerte" : "Zona igualada"}</b>` +
         `<span>${z.kills} kills · ${z.deaths} muertes · K/D ${z.kd ?? "∞"}${z.side ? " · sobre todo como " + z.side : ""}</span></div></div>`).join("")
         : `<div class="empty">Aún no hay zonas con suficientes duelos aquí.</div>`) +
       `<p class="aim-note">Rojo: donde caes mucho y matas poco (cambia de posición o pide apoyo). Verde: donde ganas los duelos. Sale de tus ${d.matches} ${d.matches === 1 ? "demo" : "demos"} en ${esc(MAPS(d.map))}.</p>`;
@@ -2173,14 +2175,14 @@ document.querySelectorAll("dialog").forEach(d => d.addEventListener("click", e =
 addEventListener("resize", () => { clearTimeout(renderChart._t); renderChart._t = setTimeout(renderChart, 150); });
 
 // ---------- Pestañas: Estadísticas / Noticias ----------
-const VIEWS = { stats: "#viewStats", extras: "#viewExtras", analysis: "#viewAnalysis", replay: "#viewReplay", lineups: "#viewLineups", clips: "#viewClips", games: "#viewGames", logros: "#viewLogros", faceit: "#viewFaceit", visor3d: "#viewVisor3d", news: "#viewNews" };
-const VIEW_TITLES = { stats: "Estadísticas", extras: "Extras", analysis: "Análisis", replay: "Replay", lineups: "Lineups", clips: "Clips", games: "Minijuegos", logros: "Logros", faceit: "FACEIT", visor3d: "Visor 3D", news: "Noticias" };
+const VIEWS = { stats: "#viewStats", extras: "#viewExtras", analysis: "#viewAnalysis", replay: "#viewReplay", lineups: "#viewLineups", mapas: "#viewMapas", clips: "#viewClips", games: "#viewGames", logros: "#viewLogros", faceit: "#viewFaceit", visor3d: "#viewVisor3d", news: "#viewNews" };
+const VIEW_TITLES = { stats: "Estadísticas", extras: "Extras", analysis: "Análisis", replay: "Replay", lineups: "Lineups", mapas: "Mapas", clips: "Clips", games: "Minijuegos", logros: "Logros", faceit: "FACEIT", visor3d: "Visor 3D", news: "Noticias" };
 let curView = null, viewTimer = null;
 // Apariencia → «Reducir animaciones» (clase rm) o la opción de Windows
 const reduceMotion = () => document.documentElement.classList.contains("rm") || matchMedia("(prefers-reduced-motion: reduce)").matches;
 function showView() {
   const game = location.hash.startsWith("#minijuegos") ? location.hash.split("/")[1] || "" : null;
-  const v = game !== null ? "games" : { "#noticias": "news", "#logros": "logros", "#faceit": "faceit", "#visor3d": "visor3d", "#extras": "extras", "#replay": "replay", "#lineups": "lineups", "#analisis": "analysis", "#clips": "clips" }[location.hash] || "stats";
+  const v = game !== null ? "games" : { "#noticias": "news", "#logros": "logros", "#faceit": "faceit", "#visor3d": "visor3d", "#extras": "extras", "#replay": "replay", "#lineups": "lineups", "#mapas": "mapas", "#analisis": "analysis", "#clips": "clips" }[location.hash] || "stats";
   const prev = curView;
   curView = v;
   // La pastilla del menú lateral se desliza ya; la página sale y entra con una transición corta
@@ -2199,9 +2201,10 @@ function showView() {
   const apply = () => {
     Object.entries(VIEWS).forEach(([k, sel]) => { $(sel).hidden = k !== v; $(sel).classList.remove("view-out"); });
     const fb = $("#filtersBar"), fbWas = fb.hidden;
-    fb.hidden = v === "news" || v === "replay" || v === "lineups" || v === "games" || v === "logros" || v === "faceit" || v === "visor3d";
+    fb.hidden = v === "news" || v === "replay" || v === "lineups" || v === "mapas" || v === "games" || v === "logros" || v === "faceit" || v === "visor3d";
     if (window.Replay) Replay.visible(v === "replay");
     if (window.Lineups) Lineups.visible(v === "lineups");
+    if (window.Mapas) Mapas.visible(v === "mapas");
     document.body.dataset.view = v;
     if (prev && prev !== v && !reduceMotion()) {
       const enter = [$(VIEWS[v])];
@@ -2220,7 +2223,7 @@ function showView() {
   clearTimeout(viewTimer);
   if (prev && prev !== v && !reduceMotion()) {
     $(VIEWS[prev]).classList.add("view-out");
-    if (!$("#filtersBar").hidden && (v === "news" || v === "replay" || v === "lineups" || v === "games" || v === "logros" || v === "faceit" || v === "visor3d")) $("#filtersBar").classList.add("view-out");
+    if (!$("#filtersBar").hidden && (v === "news" || v === "replay" || v === "lineups" || v === "mapas" || v === "games" || v === "logros" || v === "faceit" || v === "visor3d")) $("#filtersBar").classList.add("view-out");
     viewTimer = setTimeout(() => { $("#filtersBar").classList.remove("view-out"); apply(); }, 140);
   } else apply();
 }

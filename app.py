@@ -1071,6 +1071,33 @@ def radar_image(map_name):
     return send_from_directory(png.parent, png.name, max_age=86400)
 
 
+# ---------- Mapas: callouts (zonas con el nombre que usan los jugadores) ----------
+@app.get("/api/callouts")
+def callouts_list():
+    from cs2stats import callouts
+    n = {r["map"]: r["n"] for r in db.q("SELECT map, COUNT(*) n FROM matches WHERE status='finished' GROUP BY map")}
+    return jsonify({"maps": [{**m, "matches": n.get(m["map"], 0)} for m in callouts.available()],
+                    "lang": callouts.lang_pref()})
+
+
+@app.get("/api/callouts/<map_name>")
+def callouts_map(map_name):
+    from cs2stats import callouts, radar
+    d = callouts.info(map_name)
+    if not d:
+        abort(404)
+    d["radar_layers"] = [l for l in d["layers"] if not l or radar.radar_png(map_name, l)]
+    return jsonify(d)
+
+
+@app.get("/api/callouts/<map_name>/stats")
+def callouts_stats(map_name):
+    from cs2stats import callouts
+    if not callouts.load(map_name):
+        abort(404)
+    return jsonify(callouts.stats(map_name))
+
+
 @app.delete("/api/match/<int:mid>")
 def delete_match(mid):
     with db.transaction() as c:

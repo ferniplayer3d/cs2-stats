@@ -151,6 +151,7 @@ window.cs2Look = (() => {
     <a href="#faceit" data-view="faceit" title="FACEIT"><svg class="fc-logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M23.999 2.705a.167.167 0 0 0-.312-.1 1141.27 1141.27 0 0 0-6.053 9.375H.218c-.221 0-.301.282-.11.352 7.227 2.73 17.667 6.836 23.5 9.134.15.06.39-.08.39-.18z"/></svg><span>FACEIT</span><em class="fc-side-lv" id="faceitBadge" hidden></em></a>
     <a href="#replay" data-view="replay" title="Replay"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9 5 3-5 3z"/></svg><span>Replay</span></a>
     <a href="#lineups" data-view="lineups" title="Lineups"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="2.2"/><path d="M7.8 16.6C10 9 14 5.5 18.5 5"/><circle cx="18.5" cy="5" r="2.5" stroke-dasharray="2 2"/></svg><span>Lineups</span></a>
+    <a href="#mapas" data-view="mapas" title="Mapas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4.5 3.5 6.8v12.7L9 17.2l6 2.3 5.5-2.3V4.5L15 6.8zM9 4.5v12.7M15 6.8v12.7"/></svg><span>Mapas</span></a>
     <a href="#clips" data-view="clips" title="Clips"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="13" height="11" rx="2.5"/><path d="m16 10.5 5-3v10l-5-3M3 4.5h13"/></svg><span>Clips</span></a>
     <div class="side-sub" id="sideSubClips" aria-label="Apartados de Clips">
       <a href="#clips" data-sub="clips-2d">2D</a>
@@ -420,6 +421,27 @@ window.cs2Look = (() => {
   </section>
 </main>
 
+<main id="viewMapas" hidden>
+  <section class="card mp-card">
+    <div class="mp-top">
+      <div id="mpMaps" class="seg mp-maps" aria-label="Mapa"></div>
+      <div class="mp-ctrls">
+        <div id="mpMode" class="seg" aria-label="Modo"></div>
+        <div id="mpSideSeg" class="seg" aria-label="Lado" hidden></div>
+        <div class="mp-langw"><span>Nombres</span><div id="mpLang" class="seg" aria-label="Idioma de los nombres de las zonas"></div></div>
+      </div>
+    </div>
+    <div id="mpStage" class="mp-stage">
+      <div class="mp-mapwrap">
+        <div id="mpRadar" class="mp-radar"><img alt="" draggable="false"><svg viewBox="0 0 1024 1024" aria-label="Radar con las zonas del mapa"></svg><div id="mpTip" class="mp-tip" hidden></div></div>
+        <div id="mpLayer" class="seg mp-layer" hidden></div>
+        <div class="mp-legend" id="mpLegend"></div>
+      </div>
+      <aside id="mpSide" class="mp-side"></aside>
+    </div>
+  </section>
+</main>
+
 <main id="viewLineups" hidden>
   <section class="card lu-card">
     <div class="lu-top">
@@ -572,7 +594,9 @@ window.cs2Look = (() => {
 <script src="/static/wrapped.js"></script>
 <script src="/static/discord.js"></script>
 <script src="/static/apariencia.js"></script>
+<script src="/static/callouts.js"></script>
 <script src="/static/replay.js"></script>
+<script src="/static/mapas.js"></script>
 <script src="/static/lineups.js"></script>
 </body>
 </html>

@@ -86,14 +86,20 @@ def decode_vtex(data):
         p += 12
 
     bpp = {FMT_BGRA8888: 4, FMT_RGBA8888: 4}.get(fmt)
-    if not bpp:
+    bcn = {FMT_DXT1: (1, 8), FMT_DXT5: (3, 16), FMT_BC7: (7, 16)}.get(fmt)   # comprimidas por bloques de 4×4
+    if not bpp and not bcn:
         raise ValueError(f"Formato de textura {fmt} no soportado")
+
+    def size_of(w, h):
+        if bcn:
+            return ((w + 3) // 4) * ((h + 3) // 4) * bcn[1] * max(1, depth)
+        return w * h * bpp * max(1, depth)
     # Los mips se guardan del más pequeño al más grande; nos quedamos con el último (el mayor)
     pos = header_size
     raw = None
     for level in range(mips - 1, -1, -1):
         w, h = max(1, width >> level), max(1, height >> level)
-        expected = w * h * bpp * max(1, depth)
+        expected = size_of(w, h)
         if mip_sizes:
             chunk = data[pos:pos + mip_sizes[level]]
             pos += mip_sizes[level]
@@ -104,6 +110,8 @@ def decode_vtex(data):
             chunk = data[pos:pos + expected]
             pos += expected
         raw = chunk
+    if bcn:
+        return Image.frombytes("RGBA", (width, height), bytes(raw), "bcn", bcn[0])
     mode = "BGRA" if fmt == FMT_BGRA8888 else "RGBA"
     return Image.frombuffer("RGBA", (width, height), raw, "raw", mode, 0, 1)
 
