@@ -128,7 +128,7 @@ const Wrapped = (() => {
     if (d.banned_matches) extra.push(`<div><b>${d.banned_matches}</b><span>partida${d.banned_matches > 1 ? "s" : ""} con alguien baneado después</span></div>`);
     if (extra.length) S.push(["extra", `<div class="wr-kicker">Y además</div><div class="wr-tiles">${extra.join("")}</div>`]);
     S.push(["end", `<div class="wr-kicker">Así fue tu ${d.year}</div><canvas id="wrCanvas" class="wr-canvas"></canvas>
-      <div class="wr-end-btns"><button class="btn" data-go="png">Guardar imagen</button><button class="btn ghost" data-go="montage" title="Un vídeo 2D con tus 8 mejores jugadas del año">🎬 Montaje del año</button>${window.Discord?.ready ? `<button class="btn ghost" data-go="discord">Enviar a Discord</button>` : ""}<button class="btn ghost" data-go="again">Ver otra vez</button></div>`]);
+      <div class="wr-end-btns"><button class="btn primary" data-go="png">Guardar imagen</button><button class="btn ghost" data-go="montage" title="Un vídeo 2D con tus 8 mejores jugadas del año">🎬 Montaje del año</button>${window.Discord?.ready ? `<button class="btn ghost" data-go="discord">Enviar a Discord</button>` : ""}<button class="btn ghost" data-go="again">Ver otra vez</button></div>`]);
     return S;
   }
   function spark(line) {
@@ -169,7 +169,7 @@ const Wrapped = (() => {
   function show() {
     clearTimeout(timer);
     const ov = $("#wrOv"), [kind, html] = S[idx];
-    ov.innerHTML = `<div class="wr-stage wr-${kind}">
+    ov.innerHTML = `<div class="wr-stage wr-k-${kind}">
       <div class="wr-prog">${S.map((_, i) => `<i class="${i < idx ? "done" : i === idx ? "cur" : ""}"><b style="animation-duration:${SLIDE_MS}ms"></b></i>`).join("")}</div>
       <button class="wr-x" title="Cerrar (Esc)" aria-label="Cerrar">✕</button>
       <div class="wr-slide">${html}</div>
@@ -181,6 +181,14 @@ const Wrapped = (() => {
     const st = ov.querySelector(".wr-stage");
     st.onmouseenter = () => { paused = true; clearTimeout(timer); st.classList.add("paused"); };
     st.onmouseleave = () => { paused = false; st.classList.remove("paused"); if (idx < S.length - 1) timer = setTimeout(() => go(1), SLIDE_MS / 2); };
+    // En el móvil: deslizar a los lados cambia de diapositiva (en vertical se desplaza la diapositiva si no cabe)
+    let t0 = null;
+    st.ontouchstart = e => { const t = e.touches[0]; t0 = t ? [t.clientX, t.clientY] : null; };
+    st.ontouchend = e => {
+      const t = e.changedTouches[0]; if (!t0 || !t) return;
+      const dx = t.clientX - t0[0], dy = t.clientY - t0[1]; t0 = null;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
+    };
     ov.querySelectorAll("[data-go]").forEach(b => b.onclick = () => act(b.dataset.go, b));
     if (kind === "end") drawCard($("#wrCanvas"));
     else if (!paused) timer = setTimeout(() => go(1), SLIDE_MS);
