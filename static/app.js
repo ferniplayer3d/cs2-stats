@@ -1076,32 +1076,66 @@ function setupSettingsNav(prevScroll) {
 function lookPageHTML() { return Look.pageHTML(); }
 function setupLookPage() { Look.setup(); }
 
-// Configuración → Ver en el móvil: abre la app en la WiFi de casa con un enlace secreto (cs2stats/remote.py)
+// Configuración → Ver en el móvil: abre la app en la WiFi de casa. El móvil entra con la dirección corta y un
+// PIN que se escribe una sola vez; el QR queda como atajo (cs2stats/remote.py)
 async function loadMobilePage(r) {
   const box = $("#mobPage"); if (!box) return;
   r = r || await api("/api/remote");
-  const post = b => fetch("/api/remote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }).then(x => x.json());
-  if (r.here) { box.innerHTML = `<div class="item"><b>Ver en el móvil</b><p>Ya estás viendo la app desde el móvil. Para apagarlo o cambiar la clave, hazlo desde el PC.</p></div>`; return; }
-  const url = r.urls[0] || "";
+  const post = b => fetch("/api/remote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) })
+    .then(async x => { const j = await x.json(); if (!x.ok) throw new Error(j.message || "No se pudo guardar"); return j; });
+  if (r.here) {
+    box.innerHTML = `<div class="item"><b>Ver en el móvil</b><p>Ya estás viendo la app desde el móvil. Para apagarlo o cambiar el PIN, hazlo desde el PC.</p>
+      <form method="post" action="/m/salir" class="save-btns"><button class="btn ghost sm">Salir en este móvil</button></form>
+      <p class="aim-note">Al salir, para volver a entrar hará falta el PIN.</p></div>`;
+    return;
+  }
+  const name = r.addrs.find(a => a.kind === "name"), ip = r.addrs.find(a => a.kind === "ip"), main = name || ip;
+  const pinTxt = p => p.length === 6 ? p.slice(0, 3) + " " + p.slice(3) : p;
+  const copyBtn = u => `<button class="btn ghost sm" data-copy="${esc(u)}">Copiar</button>`;
   box.innerHTML = `<div class="item"><b>Ver en el móvil</b>
       <label class="switch"><input type="checkbox" id="mobOn" ${r.on ? "checked" : ""}> Abrir la app en la red de casa para verla desde el móvil o la tablet</label>
-      <p class="aim-note">El móvil tiene que estar en la misma WiFi que este PC. Solo entra quien escanee el código QR: el enlace lleva una clave secreta y nadie más de la red puede abrir la app. CS2 y la app del PC siguen igual.</p>
+      <p class="aim-note">El móvil tiene que estar en la misma WiFi que este PC. Para entrar hace falta el PIN: nadie más de la red puede abrir la app. CS2 y la app del PC siguen igual.</p>
       ${r.error ? `<p class="err">${esc(r.error)}</p>` : ""}
     </div>
-    ${r.on && r.running ? `<div class="item mob-qr-item"><b>Escanéalo con la cámara del móvil</b>
-      <div class="mob-qr">
-        <div class="mob-code">${r.qr || ""}</div>
-        <div class="mob-info">
-          ${url ? `<p>O escribe esta dirección en el navegador del móvil:</p><code class="mob-url">${esc(url)}</code>
-          <div class="save-btns"><button class="btn sm" id="mobCopy">Copiar enlace</button><button class="btn ghost sm" id="mobKey">Cambiar la clave</button></div>`
-          : `<p class="err">No encuentro la dirección de este PC en la red de casa. ¿Está conectado por WiFi o cable?</p>`}
-          <p class="aim-note">La primera vez, Windows puede preguntar si dejas que Python use la red: elige <b>Redes privadas</b> y Permitir. Para dejar la app en la pantalla de inicio del móvil, ábrela y usa «Añadir a pantalla de inicio».</p>
-          <p class="aim-note">«Cambiar la clave» saca a todos los móviles que ya habían entrado; tendrán que volver a escanear el código.</p>
-        </div>
+    ${r.on && r.running ? `<div class="item mob-steps"><b>Cómo entrar desde el móvil</b>
+      ${main ? `<ol class="mob-ol">
+        <li><span class="mob-k">Abre esta dirección en el navegador del móvil</span>
+          <div class="mob-addr"><code class="mob-url mob-secret" translate="no">${esc(main.url)}</code>${copyBtn(main.url)}</div>
+          ${name && ip ? `<p class="aim-note">Si no abre, usa la de números:</p>
+          <div class="mob-addr"><code class="mob-url mob-secret" translate="no">${esc(ip.url)}</code>${copyBtn(ip.url)}</div>` : ""}</li>
+        <li><span class="mob-k">Escribe este PIN</span>
+          <div class="mob-pinrow"><span class="mob-pin mob-secret" translate="no">${esc(pinTxt(r.pin))}</span>
+            <button class="btn ghost sm" id="mobPinEdit">Cambiar PIN</button></div>
+          <div class="mob-pinedit" id="mobPinBox" hidden>
+            <input id="mobPinIn" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="De 4 a 8 cifras">
+            <button class="btn sm" id="mobPinSave">Guardar</button><button class="btn ghost sm" id="mobPinRnd">Uno al azar</button>
+          </div></li>
+        <li><span class="mob-k">Listo: el móvil lo recuerda</span>
+          <p class="aim-note">No tendrás que volver a escribirlo. Para tenerla como una app más, usa «Añadir a pantalla de inicio» en el menú del navegador del móvil.</p></li>
+      </ol>` : `<p class="err">No encuentro la dirección de este PC en la red de casa. ¿Está conectado por WiFi o cable?</p>`}
+      ${r.locked ? `<p class="err">Alguien ha fallado el PIN muchas veces: la entrada con PIN está parada ${Math.ceil(r.locked / 60)} min. Si no has sido tú, cambia el PIN.</p>` : ""}
+      ${r.qr ? `<details class="mob-qrbox"><summary>O entra escaneando un código QR</summary>
+        <div class="mob-qr"><div class="mob-code mob-secret">${r.qr}</div>
+          <div class="mob-info"><p>El código lleva la clave dentro: con él se entra sin escribir el PIN.</p>
+            <div class="save-btns"><button class="btn ghost sm" id="mobCopy">Copiar enlace con la clave</button></div></div></div></details>` : ""}
+      <div class="mob-foot">
+        <div class="save-btns"><button class="btn ghost sm" id="mobKey">Cerrar la sesión en todos los móviles</button></div>
+        <p class="aim-note">Los móviles que ya habían entrado tendrán que volver a escribir el PIN. Si crees que alguien sabe el PIN, cámbialo también.</p>
+        <p class="aim-note">Si el móvil no llega a abrir la página, el Firewall de Windows puede estar bloqueándola: en «Permitir una aplicación a través del Firewall», deja pasar a Python en el tipo de red que uses (privada o pública).</p>
       </div></div>` : ""}`;
   $("#mobOn").onchange = async e => { const x = await post({ on: e.target.checked }); toast(e.target.checked ? (x.running ? "App abierta en la red de casa" : "No se pudo abrir la app en la red") : "La app ya no se ve desde el móvil"); loadMobilePage(x); };
-  const cp = $("#mobCopy"); if (cp) cp.onclick = () => navigator.clipboard.writeText(url).then(() => toast("Enlace copiado"));
-  const k = $("#mobKey"); if (k) k.onclick = async () => { if (!confirm("Los móviles que ya habían entrado tendrán que volver a escanear el código. ¿Cambiar la clave?")) return; loadMobilePage(await post({ new_key: true })); toast("Clave cambiada"); };
+  box.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast("Dirección copiada")));
+  const cp = $("#mobCopy"); if (cp) cp.onclick = () => navigator.clipboard.writeText(r.urls[0] || "").then(() => toast("Enlace copiado"));
+  const edit = $("#mobPinEdit"), pbox = $("#mobPinBox"), pin = $("#mobPinIn");
+  const savePin = async b => { try { loadMobilePage(await post(b)); toast("PIN cambiado"); } catch (e) { toast(e.message); } };
+  if (edit) {
+    edit.onclick = () => { pbox.hidden = !pbox.hidden; if (!pbox.hidden) pin.focus(); };
+    pin.oninput = () => { pin.value = pin.value.replace(/\D/g, "").slice(0, 8); };
+    pin.onkeydown = e => { if (e.key === "Enter") $("#mobPinSave").click(); };
+    $("#mobPinSave").onclick = () => savePin({ pin: pin.value });
+    $("#mobPinRnd").onclick = () => savePin({ pin_random: true });
+  }
+  const k = $("#mobKey"); if (k) k.onclick = async () => { if (!confirm("Los móviles que ya habían entrado tendrán que volver a escribir el PIN. ¿Cerrar la sesión en todos?")) return; loadMobilePage(await post({ new_key: true })); toast("Sesiones cerradas en todos los móviles"); };
 }
 
 // Configuración → Acerca de: versión, fuente oficial, licencia y avisos (ver LICENSE y AVISOS-DE-TERCEROS.md)

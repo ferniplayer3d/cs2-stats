@@ -28,32 +28,142 @@ def gsi_endpoint():
 
 
 # ---------- Ver la app desde el móvil (cs2stats/remote.py) ----------
-# Lo que entra por el puerto del móvil necesita la cookie que deja el enlace secreto del QR.
-_NO_KEY = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CS2 STATS</title><body style="font:16px system-ui;background:#120a1c;color:#eee;padding:32px;line-height:1.5">
-<h2 style="color:#c58cff">CS2 STATS</h2><p>Para entrar desde el móvil, abre la app en el PC, ve a
-<b>Configuración → Ver en el móvil</b> y escanea el código QR con la cámara.</p>
-<p style="color:#aaa">To open it from your phone, open the app on the PC, go to <b>Settings → View on your phone</b>
-and scan the QR code with the camera.</p></body>"""
+# Lo que entra por el puerto del móvil necesita la cookie con la clave. Se consigue escribiendo el PIN en la
+# página de entrada (sale sola al abrir la dirección corta) o con el enlace secreto del QR.
+_PIN_TXT = {
+    "es": {"title": "Entrar desde el móvil", "lead": "Escribe el PIN que aparece en el PC, en <b>Configuración → Ver en el móvil</b>.",
+           "go": "Entrar", "note": "Solo hace falta una vez: este móvil lo recordará.",
+           "wrong": "PIN incorrecto. Te quedan {n} intentos.", "wrong1": "PIN incorrecto. Te queda 1 intento.",
+           "format": "El PIN tiene de 4 a 8 cifras.", "locked": "Demasiados intentos. Espera {m} min y vuelve a probar.",
+           "badlink": "Ese enlace ya no vale: se cambió la clave en el PC. Entra con el PIN."},
+    "en": {"title": "Sign in from your phone", "lead": "Type the PIN shown on the PC, under <b>Settings → View on your phone</b>.",
+           "go": "Sign in", "note": "You only need to do this once: this phone will remember it.",
+           "wrong": "Wrong PIN. {n} attempts left.", "wrong1": "Wrong PIN. 1 attempt left.",
+           "format": "The PIN has 4 to 8 digits.", "locked": "Too many attempts. Wait {m} min and try again.",
+           "badlink": "That link no longer works: the key was changed on the PC. Sign in with the PIN."},
+}
+_PIN_PAGE = """<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#120a1c"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="CS2 STATS">
+<link rel="manifest" href="/static/manifest.json"><link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<link rel="icon" href="/static/favicon.png"><title>CS2 STATS</title>
+<style>
+*{{box-sizing:border-box}}
+body{{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px 18px;color:#ece6f5;
+font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+background:radial-gradient(120% 70% at 50% 0%,#2a1446 0%,#120a1c 60%) fixed,#120a1c}}
+main{{width:100%;max-width:360px;text-align:center}}
+img{{width:76px;height:76px;filter:drop-shadow(0 0 18px rgba(180,77,255,.45))}}
+.brand{{margin:8px 0 22px;font-weight:800;letter-spacing:.14em;color:#c58cff;font-size:13px}}
+h1{{font-size:22px;margin:0 0 6px}}
+p{{margin:0 0 18px;color:#b9aecb}}
+b{{color:#ece6f5}}
+input{{width:100%;padding:14px 12px;border-radius:14px;border:1px solid #3d2a57;background:#1b1129;color:#fff;
+font:700 30px/1.1 ui-monospace,Consolas,monospace;letter-spacing:.3em;text-align:center;outline:none}}
+input:focus{{border-color:#b44dff;box-shadow:0 0 0 3px rgba(180,77,255,.28)}}
+input::placeholder{{color:#5d4a78;letter-spacing:.3em}}
+button{{width:100%;margin-top:12px;padding:14px;border:0;border-radius:14px;background:linear-gradient(180deg,#b955ff,#8e2fe0);
+color:#fff;font:700 17px system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 22px rgba(180,77,255,.35)}}
+button:active{{transform:translateY(1px)}}
+.err{{margin:14px 0 0;color:#ff8597;font-weight:600}}
+.note{{margin-top:18px;font-size:13px;color:#8d80a3}}
+</style></head><body><main>
+<img src="/static/icons/icon-192.png" alt="">
+<div class="brand">CS2 STATS</div>
+<h1>{title}</h1><p>{lead}</p>
+<form method="post" action="/m/pin" autocomplete="off">
+<input name="pin" inputmode="numeric" pattern="[0-9 ]*" maxlength="11" placeholder="••••••" aria-label="PIN" autofocus required>
+<input type="hidden" name="next" value="{next}">
+<button>{go}</button></form>
+{err}<p class="note">{note}</p>
+</main></body></html>"""
+
+
+def _pin_page(err="", nxt="/", code=401):
+    from html import escape
+    from cs2stats import i18n
+    lang = i18n.lang()
+    t = _PIN_TXT[lang if lang in _PIN_TXT else "es"]
+    e = f'<p class="err" role="alert">{escape(err)}</p>' if err else ""
+    html = _PIN_PAGE.format(lang=lang, title=t["title"], lead=t["lead"], go=t["go"], note=t["note"], err=e,
+                            next=escape(nxt, quote=True))
+    resp = make_response(html, code)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def _safe_next(p):
+    p = (p or "/").strip()
+    return p if p.startswith("/") and not p.startswith(("//", "/m/", "/api/")) and "\\" not in p else "/"
+
+
+def _with_mobile_cookie(resp):
+    resp.set_cookie(remote.COOKIE, remote.token(), max_age=365 * 86400, httponly=True, samesite="Lax")
+    return resp
+
+
+# Sin cookie se puede ver la página de entrada y lo que el móvil necesita para «Añadir a pantalla de inicio»
+_MOBILE_OPEN = ("/static/favicon.png", "/static/manifest.json")
 
 
 @app.before_request
 def _mobile_gate():
     if not remote.is_remote(request.environ):
         return None
-    if request.path.startswith("/m/"):
+    p = request.path
+    if p.startswith("/m/") or p in _MOBILE_OPEN or p.startswith("/static/icons/"):
         return None
-    if request.path == "/gsi" or not remote.valid(request.cookies.get(remote.COOKIE)):
-        return _NO_KEY, 403
+    if p == "/gsi":
+        abort(403)
+    if remote.valid(request.cookies.get(remote.COOKIE)):
+        return None
+    if p.startswith("/api/") or request.method != "GET":
+        return jsonify({"ok": False, "message": "Entra con el PIN"}), 401
+    return _pin_page(nxt=_safe_next(request.full_path.rstrip("?")))
+
+
+@app.after_request
+def _mobile_keep(resp):
+    # Cada vez que el móvil abre la app se alarga la cookie otro año: no vuelve a pedir el PIN mientras se use
+    if request.path == "/" and resp.status_code == 200 and remote.is_remote(request.environ) \
+            and remote.valid(request.cookies.get(remote.COOKIE)):
+        _with_mobile_cookie(resp)
+    return resp
+
+
+@app.post("/m/pin")
+def mobile_pin():
+    if not remote.is_remote(request.environ):
+        abort(404)
+    from cs2stats import i18n
+    t = _PIN_TXT.get(i18n.lang(), _PIN_TXT["es"])
+    nxt = _safe_next(request.form.get("next"))
+    res, wait, left = remote.try_pin(request.remote_addr, request.form.get("pin"))
+    if res == "ok":
+        return _with_mobile_cookie(make_response(redirect(nxt, 303)))
+    if res == "locked":
+        return _pin_page(t["locked"].replace("{m}", str(max(1, -(-wait // 60)))), nxt, 429)
+    if res == "format":
+        return _pin_page(t["format"], nxt, 400)
+    return _pin_page(t["wrong1"] if left == 1 else t["wrong"].replace("{n}", str(left)), nxt)
+
+
+@app.post("/m/salir")
+def mobile_logout():
+    resp = make_response(redirect("/", 303))
+    resp.delete_cookie(remote.COOKIE)
+    return resp
 
 
 @app.get("/m/<tok>")
 def mobile_enter(tok):
-    if not remote.is_remote(request.environ) or not remote.valid(tok):
-        return _NO_KEY, 403
-    resp = make_response(redirect("/"))
-    resp.set_cookie(remote.COOKIE, tok, max_age=365 * 86400, httponly=True, samesite="Lax")
-    return resp
+    if not remote.is_remote(request.environ):
+        abort(404)
+    if not remote.valid(tok):
+        from cs2stats import i18n
+        return _pin_page(_PIN_TXT.get(i18n.lang(), _PIN_TXT["es"])["badlink"])
+    return _with_mobile_cookie(make_response(redirect("/")))
 
 
 # ---------- Niveles y prestigios (cs2stats/xp.py) ----------
@@ -331,9 +441,7 @@ def achievements_set():
 
 @app.get("/api/remote")
 def remote_status():
-    st = remote.status()
-    st["here"] = remote.is_remote(request.environ)
-    return jsonify(st)
+    return jsonify(remote.status(here=remote.is_remote(request.environ)))
 
 
 @app.post("/api/remote")
@@ -343,6 +451,13 @@ def remote_toggle():
     body = request.get_json(silent=True) or {}
     if body.get("new_key"):
         remote.new_token()
+    if body.get("pin_random"):
+        remote.set_pin()
+    elif "pin" in body:
+        p = "".join(str(body["pin"] or "").split())
+        if not remote.valid_pin_format(p):
+            return jsonify({"ok": False, "message": "El PIN tiene que tener de 4 a 8 cifras"}), 400
+        remote.set_pin(p)
     if "on" in body:
         remote.set_enabled(app, bool(body["on"]))
     return jsonify(remote.status())

@@ -1,25 +1,32 @@
 """Ver la app desde el móvil: un segundo servidor en la red de casa (WiFi), apagado por defecto.
 
 El servidor normal sigue escuchando solo en este PC (127.0.0.1), así que CS2 y la app de escritorio no cambian.
-Al activarlo en Configuración → Ver en el móvil se abre otro puerto en todas las interfaces, y solo entra quien
-abra el enlace secreto del QR: ese enlace deja una cookie en el móvil. Cambiar la clave echa a los móviles que ya
-habían entrado.
+Al activarlo en Configuración → Ver en el móvil se abre otro puerto en todas las interfaces. El móvil abre la
+dirección corta (el nombre del PC, war-machine.local, o su IP) y escribe una vez el PIN que enseña el PC; el
+enlace secreto del QR también sirve. Las dos cosas dejan en el móvil una cookie con la clave. Cambiar la clave
+echa a los móviles que ya habían entrado; cambiar el PIN no.
 """
+import re
 import secrets
 import socket
+import struct
 import threading
+import time
 
 from . import config, db
 
 KEY_ON = "movil_activo"
 KEY_TOKEN = "movil_clave"
+KEY_PIN = "movil_pin"
 COOKIE = "cs2m"
 PORT = config.PORT + 100          # 3130 en la app normal
+PIN_MIN, PIN_MAX = 4, 8
 
 _srv = None
 _err = None
 _tok = None
 _lock = threading.Lock()
+_plock = threading.Lock()
 
 
 def token():
@@ -41,6 +48,105 @@ def new_token():
 
 def valid(t):
     return bool(t) and secrets.compare_digest(str(t), token())
+
+
+# ---------- PIN: lo que se escribe en el móvil para entrar sin el QR ----------
+def valid_pin_format(p):
+    return isinstance(p, str) and p.isdigit() and PIN_MIN <= len(p) <= PIN_MAX
+
+
+def pin():
+    p = db.get_setting(KEY_PIN)
+    return p if valid_pin_format(p) else set_pin()
+
+
+def set_pin(p=None):
+    """Guarda el PIN elegido o, sin él, uno al azar de 6 cifras."""
+    if p is None:
+        p = f"{secrets.randbelow(10 ** 6):06d}"
+    if not valid_pin_format(p):
+        raise ValueError("PIN no válido")
+    db.set_setting(KEY_PIN, p)
+    return p
+
+
+# Intentos: 5 fallos seguidos desde un mismo móvil lo paran 10 minutos, y 20 fallos en una hora (de quien sea)
+# cierran la entrada con PIN hasta que pase esa hora. Con 6 cifras eso son años para dar con él. El QR sigue valiendo.
+IP_FAILS, IP_WAIT = 5, 600
+ALL_FAILS, ALL_WINDOW = 20, 3600
+_fails = {}      # ip -> (fallos seguidos, parado hasta)
+_recent = []     # cuándo fueron los últimos fallos
+
+
+def _global_wait(now):
+    _recent[:] = [t for t in _recent if now - t < ALL_WINDOW]
+    return int(_recent[0] + ALL_WINDOW - now) + 1 if len(_recent) >= ALL_FAILS else 0
+
+
+def locked():
+    """Segundos que le quedan a la entrada con PIN cerrada por demasiados fallos (0 = abierta)."""
+    with _plock:
+        return _global_wait(time.time())
+
+
+def try_pin(ip, value):
+    """Comprueba un PIN escrito en el móvil. Devuelve (resultado, segundos de espera, intentos que quedan);
+    resultado es "ok", "wrong", "locked" o "format" (no son 4-8 cifras: ni cuenta como fallo)."""
+    value = re.sub(r"[\s.-]", "", str(value or ""))
+    now = time.time()
+    with _plock:
+        n, until = _fails.get(ip, (0, 0))
+        wait = max(int(until - now) + 1 if until > now else 0, _global_wait(now))
+        if wait:
+            return "locked", wait, 0
+        if not valid_pin_format(value):
+            return "format", 0, IP_FAILS - n
+        if secrets.compare_digest(value, pin()):
+            _fails.pop(ip, None)
+            return "ok", 0, 0
+        n += 1
+        _recent.append(now)
+        if n >= IP_FAILS:
+            _fails[ip] = (0, now + IP_WAIT)
+            return "locked", IP_WAIT, 0
+        _fails[ip] = (n, 0)
+        gw = _global_wait(now)
+        return ("locked", gw, 0) if gw else ("wrong", 0, IP_FAILS - n)
+
+
+# ---------- Dirección corta: el nombre del PC en la red de casa ----------
+_mdns = {"h": None, "t": 0.0, "ok": False}
+
+
+def _mdns_answers(name, timeout=1.0):
+    """¿Alguien (Windows mismo, normalmente) contesta por mDNS a «name»? Pregunta como lo haría el móvil."""
+    labels = name.encode("ascii").split(b".")
+    q = (struct.pack(">6H", 0, 0, 1, 0, 0, 0) + b"".join(bytes([len(x)]) + x for x in labels) + b"\0"
+         + struct.pack(">HH", 1, 0x8001))      # registro A, respuesta directa
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(timeout)
+            s.bind(("", 0))
+            s.sendto(q, ("224.0.0.251", 5353))
+            end = time.time() + timeout
+            while time.time() < end:
+                data, _ = s.recvfrom(2048)
+                if len(data) > 12 and struct.unpack(">H", data[6:8])[0] and labels[0].lower() in data.lower():
+                    return True
+    except OSError:     # también el tiempo agotado
+        pass
+    return False
+
+
+def host_name():
+    """«war-machine.local» si Windows anuncia este PC por mDNS (se comprueba cada 10 minutos), si no None."""
+    h = socket.gethostname().lower()
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", h):
+        return None
+    now = time.time()
+    if _mdns["h"] != h or now - _mdns["t"] > 600:
+        _mdns.update(h=h, t=now, ok=_mdns_answers(h + ".local"))
+    return h + ".local" if _mdns["ok"] else None
 
 
 def lan_ips():
@@ -109,9 +215,21 @@ def set_enabled(app, on):
         stop()
 
 
-def status(with_qr=True):
+def addresses():
+    """Direcciones cortas para escribir en el móvil: el nombre del PC (si se anuncia) y luego sus IP."""
+    out = []
+    h = host_name()
+    if h:
+        out.append({"url": f"http://{h}:{PORT}", "kind": "name"})
+    return out + [{"url": f"http://{ip}:{PORT}", "kind": "ip"} for ip in lan_ips()]
+
+
+def status(with_qr=True, here=False):
+    if here:   # desde el móvil no se enseñan ni la clave ni el PIN
+        return {"on": enabled(), "running": running(), "here": True}
     urls = [f"http://{ip}:{PORT}/m/{token()}" for ip in lan_ips()]
-    out = {"on": enabled(), "running": running(), "error": _err, "port": PORT, "urls": urls}
+    out = {"on": enabled(), "running": running(), "error": _err, "port": PORT, "urls": urls, "pin": pin(),
+           "pin_len": [PIN_MIN, PIN_MAX], "addrs": addresses() if running() else [], "locked": locked(), "here": False}
     if with_qr and urls and running():
         from . import qr
         out["qr"] = qr.svg(urls[0])

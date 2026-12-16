@@ -1792,13 +1792,36 @@ html.rm *, html.rm *::before, html.rm *::after { animation-duration: .001ms !imp
 /* =====================================================================
    Ver en el móvil (Configuración → Ver en el móvil)
    ===================================================================== */
-.mob-qr { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 6px; }
+.mob-ol { list-style: none; counter-reset: mob; margin: 12px 0 4px; padding: 0; display: grid; gap: 18px; }
+.mob-ol > li { counter-increment: mob; position: relative; padding-left: 40px; min-width: 0; }
+.mob-ol > li::before { content: counter(mob); position: absolute; left: 0; top: 0; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  font-weight: 700; font-size: calc(13px * var(--fs)); color: var(--neon); background: rgb(var(--acc-rgb) / .14); box-shadow: inset 0 0 0 1px rgb(var(--acc-rgb) / .45); }
+.mob-k { display: block; margin: 3px 0 8px; font-weight: 600; color: var(--text); }
+.mob-ol .aim-note { margin: 8px 0 6px; }
+.mob-addr { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.mob-addr .mob-url { flex: 1 1 240px; min-width: 0; font-size: calc(15px * var(--fs)); font-weight: 600; }
+.mob-pinrow { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.mob-pin { display: inline-block; padding: 6px 16px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border);
+  font: 700 calc(28px * var(--fs))/1.15 ui-monospace, Consolas, monospace; letter-spacing: .14em; color: var(--text); user-select: all;
+  box-shadow: 0 0 18px rgb(var(--acc-rgb) / calc(.18 * var(--nk))); }
+.mob-pinedit { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.mob-pinedit[hidden] { display: none; }
+.mob-pinedit input { width: 150px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 7px 10px; color: var(--text);
+  font: 600 calc(16px * var(--fs)) ui-monospace, Consolas, monospace; letter-spacing: .12em; }
+.mob-pinedit input:focus { outline: none; border-color: var(--accent); box-shadow: var(--glow); }
+.mob-qrbox { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); }
+.mob-qrbox > summary { cursor: pointer; color: var(--text-2); font-weight: 600; width: fit-content; }
+.mob-qrbox > summary:hover { color: var(--text); }
+.mob-foot { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+.mob-qr { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 12px; }
 .mob-code svg { display: block; width: 220px; height: 220px; border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--border), 0 0 22px rgb(var(--acc-rgb) / calc(.25 * var(--nk))); }
 .mob-info p { margin: 0 0 8px; }
 .mob-url { display: block; padding: 8px 10px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border); word-break: break-all;
   font-size: calc(12.5px * var(--fs)); user-select: all; }
 .mob-info .save-btns { margin: 10px 0 12px; }
-@media (max-width: 640px) { .mob-qr { grid-template-columns: minmax(0, 1fr); } .mob-code svg { margin: 0 auto; } }
+html.streamer .mob-secret { filter: blur(8px); transition: filter .2s; }
+html.streamer .mob-secret:hover { filter: none; }
+@media (max-width: 640px) { .mob-qr { grid-template-columns: minmax(0, 1fr); } .mob-code svg { margin: 0 auto; } .mob-ol > li { padding-left: 34px; } }
 
 /* =====================================================================
    Pantallas de móvil: el menú lateral pasa a ser una barra abajo
