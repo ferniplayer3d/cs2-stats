@@ -330,13 +330,22 @@ const Streamer = (() => {
   // nombres pasaban por «palabra de la interfaz» y no se cambiaban fuera de su propia casilla.)
   const MAP_NAMES = new Set(["mirage", "inferno", "dust2", "nuke", "ancient", "anubis", "vertigo", "overpass", "train",
     "cache", "italy", "office", "basalt", "edin", "palais", "whistle", "thera", "mills", "memento", "assembly", "agency"]);
-  const uiWord = n => !!window.I18N && (I18N.t(n) !== n || MAP_NAMES.has(n.toLowerCase().replace(/^(de|cs|ar)_/, "")));
+  // Y las palabras que usa la propia app («Flash», «Eco», «Ninja»…), sacadas de las frases del diccionario de
+  // traducción (static/lang/en.json, en los dos idiomas): un jugador que se llame así no se cambia (si no, la
+  // tecla 7 de Binds pasaría de «Flash» a «Jugador 241»).
+  let vocab = new Set();
+  const uiWord = n => !!window.I18N && (I18N.t(n) !== n || MAP_NAMES.has(n.toLowerCase().replace(/^(de|cs|ar)_/, ""))
+    || vocab.has(n.toLowerCase()));
   async function load() {
     if (names) return;
-    if (!loading) loading = fetch("/api/streamer-names").then(r => r.json()).then(d => {
+    if (!loading) loading = Promise.all([
+      fetch("/api/streamer-names").then(r => r.json()),
+      fetch("/static/lang/en.json").then(r => r.json()).catch(() => ({})),
+    ]).then(([d, dict]) => {
+      for (const [k, v] of Object.entries(dict)) for (const w of `${k} ${v}`.toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (w.length >= 2) vocab.add(w);
       mine = new Set(d.me || []);
       names = (d.others || []).filter(n => !mine.has(n));
-      exact = new Map(names.map(n => [n, true]));
+      exact = new Map(names.map(n => [n, uiWord(n) ? "ui" : true]));
       // Dentro de un texto más largo: los de 4 letras o más y los cortos con cifras o símbolos («d9»), que
       // no se confunden con palabras normales
       const long = names.filter(n => (n.length >= 4 || (n.length >= 2 && /[^\p{L}]/u.test(n) && !/^[\d.,%:+-]+[kK]?$|^\dv\d$/.test(n))) && !uiWord(n)).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
@@ -348,13 +357,13 @@ const Streamer = (() => {
     const v = node.nodeValue; if (!v || !v.trim()) return;
     const t = v.trim();
     let nv = null;
-    if (exact.has(t)) nv = v.replace(t, alias(t));
+    if (exact.has(t)) { if (exact.get(t) !== "ui") nv = v.replace(t, alias(t)); }
     else if (re) { re.lastIndex = 0; if (re.test(v)) { re.lastIndex = 0; nv = v.replace(re, m => alias(m)); } }
     if (nv != null && nv !== v) { if (!orig.has(node)) orig.set(node, v); node.nodeValue = nv; }
   }
   function fixTitle(el) {
     const v = el.getAttribute("title"); if (!v) return;
-    let nv = exact.has(v.trim()) ? alias(v.trim()) : re ? v.replace(re, m => alias(m)) : v;
+    let nv = exact.has(v.trim()) ? (exact.get(v.trim()) === "ui" ? v : alias(v.trim())) : re ? v.replace(re, m => alias(m)) : v;
     if (nv !== v) { if (!origTitle.has(el)) origTitle.set(el, v); el.setAttribute("title", nv); }
   }
   function walk(root) {

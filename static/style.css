@@ -308,9 +308,9 @@ details[open]:not(.is-closing) > :not(summary) { animation: fold-in .3s ease bot
 }
 
 /* ---------- Listas desplegables (sustituyen al <select> de Windows para poder animarlas) ---------- */
-.dd { position: relative; display: inline-block; vertical-align: middle; margin-left: 6px; max-width: 100%; }
+.dd { position: relative; display: inline-block; vertical-align: middle; margin-left: 6px; max-width: 100%; min-width: 0; }
 .dd-native { position: absolute; inset: 0; opacity: 0; pointer-events: none; width: 100%; height: 100%; }
-.dd-btn { position: relative; display: inline-block; max-width: 340px; min-width: 72px;
+.dd-btn { position: relative; display: inline-block; max-width: min(340px, 100%); min-width: 72px;
   padding: 6px 30px 6px 10px; border-radius: var(--r-md); border: 1px solid var(--border); background: var(--surface); color: var(--text);
   font: inherit; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   transition: border-color .2s ease, box-shadow .2s ease; }
@@ -1159,7 +1159,7 @@ svg .ax { fill: var(--muted); font-size: calc(11px * var(--fs)); }
 /* ---------- Mejores momentos ---------- */
 .mom-bar { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .mom-bar .seg small { opacity: .7; margin-left: 2px; }
-.mom-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+.mom-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); gap: 12px; }
 .mom { display: grid; grid-template-columns: 74px 1fr auto; gap: 12px; align-items: center; padding: 12px; border-radius: var(--r-lg);
   background: var(--surface-2); border: 1px solid var(--border); transition: border-color .2s, box-shadow .2s, transform .25s cubic-bezier(.32, 1.28, .5, 1); }
 .mom:hover { border-color: var(--accent); box-shadow: var(--glow-soft); transform: translateY(-2px); }
@@ -1237,6 +1237,8 @@ svg .ax { fill: var(--muted); font-size: calc(11px * var(--fs)); }
 .clip-rate span { color: var(--text); font-weight: 600; }
 .clip-rate input { accent-color: var(--accent); width: 100%; cursor: pointer; }
 .seg button:disabled { opacity: .4; cursor: default; }
+/* En el móvil, los selectores largos pasan a otra línea en vez de salirse de la pantalla (la píldora sigue al botón) */
+@media (max-width: 600px) { .seg { flex-wrap: wrap; max-width: 100%; } }
 .clip-sw .switch { margin-top: 0; }
 .clip-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 14px 0 10px; }
 .clip-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -1453,8 +1455,8 @@ html.rm *, html.rm *::before, html.rm *::after { animation-duration: .001ms !imp
   background: var(--surface-2); border: 1px solid transparent; color: var(--text); cursor: pointer; font: inherit; transition: border-color .15s, box-shadow .15s, background .15s; }
 .mp-item b { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-item small { color: var(--muted); white-space: nowrap; }
-.mp-item.key b { font-weight: 800; }
-.mp-item.key { background: rgb(var(--acc-rgb) / .1); }
+.mp-item.mp-main b { font-weight: 800; }
+.mp-item.mp-main { background: rgb(var(--acc-rgb) / .1); }
 .mp-item:hover, .mp-item.hov { border-color: rgb(var(--acc-rgb) / .55); }
 .mp-item.on { border-color: var(--accent); box-shadow: var(--glow); }
 .mp-detail { display: grid; gap: 6px; padding: 12px 14px; border-radius: var(--r-lg); border: 1px solid var(--accent); background: rgb(var(--acc-rgb) / .07); box-shadow: var(--glow-soft); }
@@ -1580,6 +1582,8 @@ html.rm *, html.rm *::before, html.rm *::after { animation-duration: .001ms !imp
 .jg-name { flex: 1; min-width: 0; display: flex; flex-direction: column; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jg-name small { font-weight: 400; color: var(--muted); }
 .jg-lab { font-size: calc(12px * var(--fs)); font-weight: 600; white-space: nowrap; }
+/* En el móvil, los datos de cada jugador pasan a otra línea en vez de cortarse */
+@media (max-width: 600px) { .jg-name { white-space: normal; overflow-wrap: anywhere; } .jg-main { gap: 8px; padding: 6px 8px; } }
 .jg-ring { width: 44px; height: 44px; flex: none; }
 .jg-ring circle { fill: none; stroke-width: 4.5; }
 .jg-ring.thin circle { stroke-width: 2.5; }
@@ -2395,7 +2399,7 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .bs-sels { margin: 4px 0 14px; }
 .bs-sel { display: inline-flex; align-items: center; gap: 6px; font-size: calc(12px * var(--fs)); color: var(--text-2); }
 .bs-sel select { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-md); padding: 4px 8px; }
-.bs-grid { grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); }
+.bs-grid { grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr)); }
 .bs-grid .mom { grid-template-columns: 18px 64px 1fr; position: relative; align-items: start; }
 .bs-grid .mom-big { height: 58px; font-size: calc(22px * var(--fs)); }
 .bs-it.sel { border-color: var(--neon); box-shadow: var(--glow-soft); }
@@ -2434,6 +2438,11 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .st-head { color: var(--text-2); font-size: calc(11px * var(--fs)); text-transform: uppercase; letter-spacing: .05em; }
 .st-axis { display: flex; justify-content: space-between; text-transform: none; letter-spacing: 0; }
 .st-l { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* En el móvil: nombre y cifras en una línea, la barra debajo a todo el ancho */
+@media (max-width: 600px) {
+  .st-row { grid-template-columns: minmax(0, 1fr) 58px 58px; row-gap: 4px; padding: 6px 0; }
+  .st-row > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+}
 .st-v { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
 .st-p { text-align: right; font-variant-numeric: tabular-nums; }
 .st-track { position: relative; height: 14px; border-radius: var(--r-sm); background: var(--surface-2); }
@@ -2477,6 +2486,13 @@ html.rm .side-lvl.lvl-up { animation: none; }
 .wr-banner > span:nth-child(2) { flex: 1; }
 .wr-banner-y { font-size: calc(30px * var(--fs)); font-weight: 900; color: #fff; text-shadow: 0 0 calc(16px * var(--nk)) rgb(var(--neon-rgb) / .9); }
 .wr-banner .close { background: none; border: 0; color: var(--text-2); cursor: pointer; font-size: 16px; }
+/* En el móvil: año, texto y cerrar arriba; el botón debajo, a todo el ancho */
+@media (max-width: 600px) {
+  .wr-banner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px 14px; padding: 12px 14px; }
+  .wr-banner > span:nth-child(2) { grid-column: 2; grid-row: 1; line-height: 1.35; }
+  .wr-banner .close { grid-column: 3; grid-row: 1; align-self: start; }
+  .wr-banner .btn { grid-column: 1 / -1; grid-row: 2; justify-content: center; }
+}
 .wr-ov { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: rgb(6 3 12 / .86); backdrop-filter: blur(8px); }
 .wr-ov[hidden] { display: none; }
 .wr-stage { position: relative; width: min(560px, 94vw); height: min(860px, 92vh); height: min(860px, 92dvh); border-radius: 26px; overflow: hidden; padding: 64px 54px 50px;

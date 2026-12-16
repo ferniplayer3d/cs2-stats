@@ -267,7 +267,7 @@
       const zs = S.data.zones.filter(z => z.lvl === l && match(z)).sort(sortZ);
       if (!zs.length) continue;
       if (layers.length > 1) h += `<div class="mp-group">${l ? "Piso inferior" : "Piso superior"}</div>`;
-      h += zs.map(z => `<button class="mp-item${z.key ? " key" : ""}${z.id === S.sel ? " on" : ""}" data-id="${esc(z.id)}" data-l="${z.lvl}" translate="no">
+      h += zs.map(z => `<button class="mp-item${z.key ? " mp-main" : ""}${z.id === S.sel ? " on" : ""}" data-id="${esc(z.id)}" data-l="${z.lvl}" translate="no">
         <b>${esc(N(z))}</b><small>${esc(ALT(z))}</small></button>`).join("");
     }
     box.innerHTML = h || `<div class="empty">Ninguna zona se llama así.</div>`;
