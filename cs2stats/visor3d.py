@@ -28,7 +28,7 @@ from .config import DATA_DIR, cs2_game_dir
 CACHE = DATA_DIR / "visor3d"
 CAT_VERSION = 5                  # solo el catalogo (nombres y lista de skins): va en el nombre de su cache
 VERSION = 9                      # súbelo si cambia el formato de lo preparado (se rehace todo)
-SKIN_VERSION = 3                 # solo las skins preparadas (manifest): súbelo si cambia cómo se monta una skin
+SKIN_VERSION = 6                 # solo las skins preparadas (manifest): súbelo si cambia cómo se monta una skin
 CLI_VERSION = "21.2"
 CLI_URL = (f"https://github.com/ValveResourceFormat/ValveResourceFormat/releases/download/{CLI_VERSION}/"
            "cli-windows-x64.zip")
@@ -793,7 +793,7 @@ def _vcompmat_vars(path):
     except RuntimeError:
         return out, []
     doc = _kv3(txt[txt.find("<!-- kv3"):])
-    incs, rolls, sets = [], [], []
+    incs, rolls, sets, copies = [], [], [], []
 
     def walk(o):
         if isinstance(o, dict):
@@ -802,6 +802,21 @@ def _vcompmat_vars(path):
             # Reglas «si tal variable vale X, pon tal valor» (p. ej. sin overlay, F_OVERLAY_TEXTURE = 0)
             if o.get("m_nMutatorCommandType") == "COMP_MAT_PROPERTY_MUTATOR_SET_VALUE" and o.get("m_vecConditions"):
                 sets.append(o)
+            # Y «copia tal variable de la skin a tal parámetro» (p. ej. sus propias máscaras de color a g_tMasks), solo
+            # las de la textura de color que se compone: las de fuera son del material final (su oclusión, su normal)
+            if (o.get("m_nMutatorCommandType") == "COMP_MAT_PROPERTY_MUTATOR_GENERATE_TEXTURE"
+                    and o.get("m_strGenerateTexture_TargetParam") == "g_tColor"):
+                def grab(x):
+                    if isinstance(x, dict):
+                        if (x.get("m_nMutatorCommandType") == "COMP_MAT_PROPERTY_MUTATOR_COPY_PROPERTY"
+                                and x.get("m_strCopyProperty_InputContainerSrc") == "exposed_params"):
+                            copies.append(x)
+                        for y in x.values():
+                            grab(y)
+                    elif isinstance(x, list):
+                        for y in x:
+                            grab(y)
+                grab(o.get("m_vecTexGenInstructions"))
             for v in o.get("m_vecLooseVariables") or []:
                 if isinstance(v, dict) and v.get("m_strName"):
                     out[v["m_strName"]] = v
@@ -821,12 +836,15 @@ def _vcompmat_vars(path):
         for k, v in sub.items():
             if k == "__sets__":
                 sets.extend(v)
+            elif k == "__copies__":
+                copies.extend(v)
             elif not k.startswith("__"):
                 out.setdefault(k, v)
         if not rolls:
             rolls = sub_rolls
     out["__containers__"] = _containers(doc)
     out["__sets__"] = sets
+    out["__copies__"] = copies
     return out, rolls
 
 
@@ -1054,6 +1072,11 @@ WEAPON_PASSES = [
     {"rt": "color", "over": {"F_ROUGHNESS_MODE": 0, "F_SEPARATE_CHANNEL_INPUTS": 1}, "post": 3},
     {"rt": "rough", "over": {"F_ROUGHNESS_MODE": 1, "F_SEPARATE_CHANNEL_INPUTS": 1}, "post": 2},
 ]
+# Skins nuevas (sus texturas dicen si son color): CS2 compone en lineal (los colores pasan por SrgbGammaToLinear y el
+# dibujo de color se lee en sRGB) y escribe en una textura sRGB: aquí, post 0. En gamma (post 3) los colores lisos
+# salían dos veces oscuros y las capas con niveles de albedo (overlay en modo 1-3) se apagaban: Galil AR | Huevo de
+# petirrojo, MP5-SD | Semitono tropical, AK-47 | Polycam verde…
+WEAPON_PASSES_LINEAR = [dict(WEAPON_PASSES[0], post=0), WEAPON_PASSES[1]]
 GLOVE_PASSES = [
     {"rt": "color", "over": {"F_OUTPUT_MODE": 0}, "post": 3},
     {"rt": "rough", "over": {"F_OUTPUT_MODE": 4}, "post": 4, "ch": [0, 0]},
@@ -1163,6 +1186,24 @@ def _build(weapon, kit, out_dir, j):
             bounds[n] = b
     for kind in ("int", "float", "vector", "texture"):
         params[kind].update(comp_params[kind])
+    # Tipo de cada textura de la skin (las nuevas lo dicen): COLOR va en sRGB; máscaras, rugosidad y demás, tal cual.
+    # Con eso la composición va en lineal, como en CS2 (las antiguas no lo traen y siguen en gamma, ver WEAPON_PASSES)
+    ttype = {n: v["m_nTextureType"] for n, v in loose.items()
+             if not n.startswith("__") and isinstance(v, dict) and v.get("m_nTextureType")}
+    # Copias de la skin que pisan lo del arma si se cumple su condición: las máscaras de color propias
+    # (g_bOverrideDefaultMasks -> g_tPaintByNumberMasks a g_tMasks; sin esto, Galil AR | Huevo de petirrojo y
+    # MP5-SD | Semitono tropical repartían los colores por las piezas con las máscaras por defecto), la oclusión
+    # propia o la normal del dibujo
+    for cp in loose.get("__copies__", []):
+        src, dst = cp.get("m_strCopyProperty_InputContainerProperty"), cp.get("m_strCopyProperty_TargetProperty")
+        var = loose.get(src or "")
+        if not dst or not isinstance(var, dict) or not all(_cond_ok(c, loose) for c in cp.get("m_vecConditions") or []):
+            continue
+        kind, val = _loose_value(var)
+        if kind and val is not None:
+            params[kind][dst] = val
+            if var.get("m_nTextureType"):
+                ttype[dst] = var["m_nTextureType"]
     # Reglas condicionales de la skin, como hace CS2 al montarla: «sin overlay → F_OVERLAY_TEXTURE = 0», igual con
     # el metal, la rugosidad y el nacarado. Sin esto, el shader llevaba la capa de overlay con su textura gris por
     # defecto y tapaba todo el dibujo (p. ej. AK-47 | Ejecución automática y el resto de skins con esa plantilla).
@@ -1232,10 +1273,11 @@ def _build(weapon, kit, out_dir, j):
         "weapon_name": w["name"], "wmin": k["wmin"], "wmax": k["wmax"], "style": k["style"],
         "model": gl_rel, "show": show, "target_material": target_mat, "targets": tmats,
         "mats": [targets.get(i) or "" for i in range(len(g.get("materials", [])))],
-        "glove": glove, "passes": GLOVE_PASSES if glove else WEAPON_PASSES,
+        "glove": glove, "passes": GLOVE_PASSES if glove else (WEAPON_PASSES_LINEAR if ttype else WEAPON_PASSES),
         "shader": {"frag": ps["frag"], "uniforms": ps["uniforms"], "inputs": ps["inputs"],
                    "vert": vs and vs["vert"], "vs_uniforms": vs["uniforms"] if vs else [],
-                   "textures": {n: {"file": rel(p), "srgb": info.get("srgb", {}).get(n, n in SRGB),
+                   "textures": {n: {"file": rel(p), "srgb": (ttype[n] == "INPUT_TEXTURE_TYPE_COLOR" if n in ttype and not glove
+                                                             else info.get("srgb", {}).get(n, n in SRGB)),
                                     "sampler": ps["samplers"].get(n, "")}
                                 for n, p in need.items()}},
         "values": u, "params": {kd: params[kd] for kd in ("float", "int", "vector")},

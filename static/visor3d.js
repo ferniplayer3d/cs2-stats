@@ -99,7 +99,7 @@ function colorCorrect(csb, avg) {
   return m;
 }
 
-function vfxEval(hex, getVar) {
+function vfxEval(hex, getVar, gamma) {
   const b = new Uint8Array(hex.match(/../g).map(h => parseInt(h, 16)));
   const dv = new DataView(b.buffer);
   const st = [], loc = {};
@@ -115,7 +115,7 @@ function vfxEval(hex, getVar) {
         const id = b[pc]; pc += 2;
         const n = ARGS[id] ?? 1, args = st.splice(st.length - n, n);
         if (!FN[id]) throw new Error("función " + id);
-        st.push(FN[id](...args)); break;
+        st.push(gamma && id === 31 ? args[0] : FN[id](...args)); break;     // gamma: sin SrgbGammaToLinear
       }
       case 0x07: st.push(splat(dv.getFloat32(pc, true))); pc += 4; break;
       case 0x08: loc[b[pc++]] = st.pop(); break;
@@ -140,7 +140,11 @@ function vfxEval(hex, getVar) {
 }
 
 // Valores de un parámetro: lo que fija el visor > material/skin > defecto del shader; o su expresión
+// Los colores de pintura: CS2 los pasa a lineal (SrgbGammaToLinear). Las skins antiguas se componen aquí en gamma
+// (post 3, el dibujo sin decodificar): ahí van sin pasar a lineal, o salían dos veces oscuros
+const GAMMA_COLORS = /^g_vColor[0-3]$/;
 function makeResolver(man, over, stage) {
+  const gamma = !man.glove && (man.passes || PASSES).some(p => p.rt === "color" && p.post === 3);
   const sp = man.shader_params || {}, P = man.params || {};
   const raw = name => {
     if (name in over) return over[name];
@@ -159,7 +163,7 @@ function makeResolver(man, over, stage) {
         return vfxEval(expr, (h, fi) => {
           const n = h == null ? (man.features || [])[fi] : man.hashes[String(h)];
           return n == null ? splat(0) : (raw(n) ?? value(n));
-        });
+        }, gamma && GAMMA_COLORS.test(name));
       }
       catch (err) { console.warn("[visor3d] expresión", name, err); }
       finally { busy.delete(name); }
