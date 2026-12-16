@@ -84,7 +84,10 @@ se borran al actualizar ni al desinstalar.
 | ![Tu nivel](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/17-tu-nivel.png) **Tu nivel** frente a cada rango | ![Plan de entrenamiento](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/18-plan-de-entrenamiento.png) **Plan de entrenamiento** semanal |
 | ![Estilo y pros](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/19-estilo-y-pros.png) **Estilo de juego** frente a los pros | ![Buscador de jugadas](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/20-buscador-de-jugadas.png) **Buscador de jugadas** |
 | ![Tu año en CS2](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/21-tu-ano-en-cs2.png) **Tu año en CS2** | ![Pizarra en la Replay](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/22-pizarra-replay.png) **Pizarra** en la Replay 2D |
-| ![Case Clicker](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/11-case-clicker.png) **Case Clicker** | |
+| ![Mapas con callouts](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/23-mapas-callouts.png) **Mapas** con los nombres de cada zona | ![Dónde te matan](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/24-donde-te-matan.png) **Dónde te matan**, para practicarlo contra un bot |
+| ![Binds](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/25-binds.png) **Binds** sobre tu teclado y tu ratón | ![Miras](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/26-miras.png) **Miras** tuyas, de tus partidas y de los pros |
+| ![En vivo](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/27-en-vivo.png) **En vivo**, con el loadout sugerido | ![Apariencia](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/28-apariencia.png) **Apariencia**: temas, modo streamer y más |
+| ![Ver en el móvil](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/29-ver-en-el-movil.png) **Ver en el móvil**, también fuera de casa | ![Case Clicker](https://raw.githubusercontent.com/ferniplayer3d/cs2-stats/main/docs/capturas/11-case-clicker.png) **Case Clicker** |
 
 ---
 
