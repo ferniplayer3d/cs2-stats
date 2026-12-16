@@ -26,7 +26,7 @@ FILTERED = ["/api/summary?{q}", "/api/matches?{q}", "/api/extras/zones?{q}", "/a
             "/api/analysis/highlights?{q}", "/api/analysis/grenades?{q}", "/api/analysis/mistakes?{q}",
             "/api/analysis/training?{q}", "/api/analysis/economy-rounds?{q}", "/api/analysis/estilo?{q}",
             "/api/analysis/level?{q}", "/api/analysis/advantage?{q}", "/api/analysis/roles?{q}"]
-FIXED = ["/api/status", "/api/status?cuentas=1", "/api/live", "/api/money", "/api/xp", "/api/tilt", "/api/goals",
+FIXED = ["/api/status", "/api/status?cuentas=1", "/api/live", "/api/xp", "/api/tilt", "/api/goals",
          "/api/inventory", "/api/faceit", "/api/achievements", "/api/retos", "/api/mes", "/api/wrapped",
          "/api/news", "/api/heat", "/api/stats/maps", "/api/stats/forecast", "/api/analysis/postmatch",
          "/api/replay/matches", "/api/callouts", "/api/lineups", "/api/binds", "/api/economia", "/api/miras",

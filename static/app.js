@@ -234,25 +234,10 @@ function renderKpis(k) {
   ];
   $("#kpis").innerHTML = tiles.map(([l, v, s]) =>
     `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
-  loadMoney();
 }
 
 // Dinero del juego: $ con punto en los miles desde 1.000
 const cash = v => (v < 0 ? "-" : "") + "$" + String(Math.abs(Math.round(v || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, THS());
-// Acumulado de todas tus partidas en vivo (no depende de los filtros); se actualiza durante la partida
-async function loadMoney() {
-  try { renderMoney(await api("/api/money")); } catch { }
-}
-function renderMoney(m) {
-  const box = $("#moneyBox"); if (!box) return;
-  m = m || { earned: 0, spent: 0, total: 0, matches: 0 };
-  const per = n => m.matches ? `${cash(n / m.matches)} por partida` : "";
-  box.innerHTML = `
-    <div class="money-head">Dinero en partida · ${m.reset_at ? `desde el ${new Date(m.reset_at).toLocaleDateString("es-ES", { day: "numeric", month: "short" })}` : "acumulado"}${m.live ? ' <span class="res live">EN VIVO</span>' : ""}</div>
-    <div class="money-row earned"><span class="ml">GANADO</span><span class="mv">${cash(m.earned)}</span><span class="ms">${per(m.earned)}</span></div>
-    <div class="money-row spent"><span class="ml">GASTADO</span><span class="mv">${cash(m.spent)}</span><span class="ms">${per(m.spent)}</span></div>
-    <div class="money-row total"><span class="ml">TOTAL</span><span class="mv">${cash(m.total)}</span><span class="ms">${m.matches ? `${m.matches} ${m.matches === 1 ? "partida" : "partidas"} en vivo` : "Juega con la app abierta para registrarlo"}</span></div>`;
-}
 
 // ---------- Gráfico de línea (SVG propio) ----------
 const METRICS = {
@@ -950,7 +935,6 @@ async function pollLive() {
         <div class="kpi"><div class="l">HS</div><div class="v">${m.hs_kills ?? 0}</div></div>
         ${st.money != null ? `<div class="kpi"><div class="l">Tu dinero</div><div class="v">${cash(st.money)}</div></div>` : ""}`;
       renderEco(el.querySelector(".eco"), l.eco);
-      loadMoney(); // la caja de dinero suma en directo mientras juegas
     } else { el.hidden = true; delete el.dataset.mid; }
     const key = (l.match?.id || "") + (l.match?.status || "");
     if (key !== lastLiveStatus) { lastLiveStatus = key; if (lastLiveId !== null) refresh(); lastLiveId = l.match?.id || 0; }
@@ -1053,7 +1037,6 @@ const SET_PAGES = [
   { id: "webapi", group: "Demos", icon: "key", label: "Steam Web API" },
   { id: "leetify", group: "Demos", icon: "key", label: "Leetify" },
   { id: "carpetas", group: "Demos", icon: "folder", label: "Carpetas y errores" },
-  { id: "dinero", group: "Datos", icon: "euro", label: "Dinero en partida" },
   { id: "niveles", group: "Datos", icon: "star", label: "Niveles" },
   { id: "logros", group: "Datos", icon: "trophy", label: "Logros" },
   { id: "guardado", group: "Datos", icon: "folder", label: "Archivos guardados" },
@@ -1303,7 +1286,7 @@ function aboutPageHTML(upd) {
 }
 
 async function openSettings() {
-  const [s, ad, money, as, tilt, upd, lv, lg] = await Promise.all([api("/api/status?cuentas=1"), api("/api/autodemo"), api("/api/money"), api("/api/autostart"), api("/api/tilt"), api("/api/update"), api("/api/xp").catch(() => null),
+  const [s, ad, as, tilt, upd, lv, lg] = await Promise.all([api("/api/status?cuentas=1"), api("/api/autodemo"), api("/api/autostart"), api("/api/tilt"), api("/api/update"), api("/api/xp").catch(() => null),
     api("/api/achievements").then(r => r.summary).catch(() => null)]);
   const lk = await api("/api/leetify/key").catch(() => ({}));
   const st = ad.status, w = ad.webapi;
@@ -1403,14 +1386,6 @@ async function openSettings() {
         </div>
         <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="lkSave">Comprobar y guardar</button>${lk.key ? `<button class="btn ghost" id="lkClear">Borrar la clave</button>` : ""}</div>
         ${lk.status ? `<div style="font-size:calc(12px * var(--fs));margin-top:6px;color:var(--muted)">Estado: ${esc(lk.status)}</div>` : ""}
-      </div>${E}
-      ${P("dinero")}
-      <div class="item" id="moneyReset"><b>Contador de dinero en partida</b>
-        <div class="mr-now">Ahora: ganado ${cash(money.earned)} · gastado ${cash(money.spent)} · total ${cash(money.total)}
-          ${money.reset_at ? `<span class="mr-since">· contando desde el ${date(money.reset_at)}</span>` : ""}</div>
-        <div class="mr-step" data-step="0"><button class="btn danger" id="mrStart">Reiniciar el dinero a 0</button>
-          ${money.can_undo ? `<button class="btn ghost" id="mrUndo">Deshacer el último reinicio</button>` : ""}</div>
-        <p class="aim-note">Pone GANADO, GASTADO y TOTAL a 0 y empieza a contar de nuevo. No borra ninguna partida.</p>
       </div>${E}
       ${P("niveles")}
       <div class="item" id="xpReset"><b>Progreso de los niveles</b>
@@ -1555,28 +1530,6 @@ async function openSettings() {
     const r = await post("/api/autodemo/settings", { key: $("#wKey").value, auth: $("#wAuth").value, last_code: $("#wCode").value });
     toast(r.message, 5000); if (r.ok) openSettings();
   };
-  // Reinicio del dinero con doble comprobación (dos pasos antes de poner el contador a 0)
-  const mr = $("#moneyReset .mr-step");
-  const mrStep = n => {
-    mr.dataset.step = n;
-    if (n === 0) { openSettings(); return; }
-    mr.innerHTML = n === 1
-      ? `<div class="mr-ask">¿Estás seguro de que quieres reiniciar el dinero?</div>
-         <button class="btn danger" id="mrYes1">Sí, reiniciar</button><button class="btn ghost" id="mrNo">Cancelar</button>`
-      : `<div class="mr-ask strong">Última comprobación: el contador (${cash(money.earned)} ganados, ${cash(money.spent)} gastados) volverá a 0. ¿Seguro?</div>
-         <button class="btn danger" id="mrYes2">Sí, poner a 0</button><button class="btn ghost" id="mrNo">No, dejarlo como está</button>`;
-    $("#mrNo").onclick = () => mrStep(0);
-    if (n === 1) { $("#mrYes1").onclick = () => mrStep(2); $("#mrNo").focus(); }
-    else {
-      $("#mrNo").focus();
-      $("#mrYes2").onclick = async () => {
-        const r = await post("/api/money/reset", { confirm: "REINICIAR" });
-        toast(r.message, 5000); loadMoney(); openSettings();
-      };
-    }
-  };
-  $("#mrStart").onclick = () => mrStep(1);
-  const mu = $("#mrUndo"); if (mu) mu.onclick = async () => { const r = await post("/api/money/reset", { undo: true }); toast(r.message, 5000); loadMoney(); openSettings(); };
   // Vista para OBS: el enlace se arma con las opciones elegidas (se recuerdan en este navegador)
   if ($("#obsPage")) {
     const K = "cs2fp.obs";

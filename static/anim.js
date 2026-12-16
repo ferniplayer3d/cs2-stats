@@ -25,13 +25,13 @@
   }
 
   // ---------- Cifras que cuentan ----------
-  const NUM_SEL = ".kpi .v, .money-row .mv, .prem-badge b, .lg-big b, #live .score, .xp-sum b";
+  const NUM_SEL = ".kpi .v, .prem-badge b, .lg-big b, #live .score, .xp-sum b";
   const memo = new Map();   // último texto de cada cifra (y firmas de barras, flechas…), para animar solo lo que cambia
   const THS = () => window.NUMLOC === "en-US" ? "," : ".";
   const NUM_RE = /\d+(?:[.,  ]\d+)*/g;
   function keyOf(el, sel) {
     const host = el.closest("[id]"), id = host ? host.id : "";
-    const box = el.closest(".kpi, .money-row");
+    const box = el.closest(".kpi");
     const lab = box ? (box.querySelector(".l, .ml")?.textContent || box.className) : el.className || el.tagName;
     const i = host ? [...host.querySelectorAll(sel)].indexOf(el) : 0;
     return id + "|" + lab + "|" + i;

@@ -198,7 +198,7 @@ main { max-width: var(--content-w); margin: 0 auto; padding: calc(20px * var(--d
 html[data-card="glass"] { --card-bg: color-mix(in srgb, var(--surface) 62%, transparent); --card-blur: blur(14px) saturate(1.2); }
 html[data-card="outline"] { --card-bg: transparent; --card-bd: rgb(var(--acc-rgb) / .34); --card-sh: none; }
 html[data-card="flat"] { --card-bd: transparent; --card-sh: none; }
-html[data-card="flat"] .kpi, html[data-card="flat"] .money-box { border-color: transparent; box-shadow: none; }
+html[data-card="flat"] .kpi { border-color: transparent; box-shadow: none; }
 html.no-bars .kpi::before { display: none; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .card-head h2 { margin: 0; }
@@ -274,20 +274,8 @@ details[open]:not(.is-closing) > :not(summary) { animation: fold-in .3s ease bot
   content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
   background: linear-gradient(var(--neon), var(--accent-2)); box-shadow: 0 0 10px var(--accent);
 }
-/* Resumen + caja de dinero a la derecha (las tarjetas de la izquierda mantienen su reparto) */
-.summary-row { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 12px; align-items: stretch; }
-.money-box { display: flex; flex-direction: column; gap: 8px; background: var(--surface-2); border: 1px solid var(--accent);
-             border-radius: var(--r-lg); padding: 12px 14px; box-shadow: var(--glow-soft); }
-.money-head { color: var(--text-2); font-size: calc(12px * var(--fs)); }
-.money-row { flex: 1; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 8px;
-             align-items: baseline; padding: 6px 0 6px 10px; border-left: 3px solid; border-radius: var(--r-xs); }
-.money-row .ml { font-size: calc(11px * var(--fs)); font-weight: 800; letter-spacing: .08em; }
-.money-row .mv { justify-self: end; font-size: calc(20px * var(--fs)); font-weight: 700; font-variant-numeric: tabular-nums; }
-.money-row .ms { grid-column: 1 / -1; color: var(--muted); font-size: calc(11px * var(--fs)); }
-.money-row.earned { border-color: var(--good); } .money-row.earned .ml { color: var(--good); }
-.money-row.spent { border-color: var(--bad); } .money-row.spent .ml { color: var(--bad); }
-.money-row.total { border-color: var(--neon); } .money-row.total .ml, .money-row.total .mv { color: var(--neon); text-shadow: 0 0 10px rgb(var(--acc-rgb) / calc(.6 * var(--nk))); }
-@media (max-width: 800px) { .summary-row { grid-template-columns: 1fr; } }
+/* Resumen */
+.summary-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .summary-row .kpis { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 
 .kpi .l { color: var(--text-2); font-size: calc(12px * var(--fs)); }
