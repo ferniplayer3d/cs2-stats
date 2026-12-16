@@ -898,8 +898,10 @@ function ecoWhy(e) {
     case "match_point": return LX("Si perdéis esta ronda, el rival gana la partida. Gástalo todo.", "If you lose this round, the enemy wins the match. Spend it all.");
     case "force": return LX("Quedan pocas rondas de la mitad y ahorrando no llegarías: compra lo que puedas.", "Few rounds left in the half and saving won't get you there: buy what you can.");
     case "reset": return LX("Al acabar esta ronda cambiáis de lado: el dinero vuelve a empezar.", "You switch sides after this round: money starts over.");
-    case "next": return LX("Si perdéis tendrás " + cash(n.loss) + " (bonus de " + cash(e.pay_loss) + ")" + (e.plant_bonus ? ", " + cash(e.plant_bonus) + " más si plantáis" : "") + ". Si ganáis, " + cash(n.win) + " o más.",
-      "If you lose you'll have " + cash(n.loss) + " (" + cash(e.pay_loss) + " bonus)" + (e.plant_bonus ? ", " + cash(e.plant_bonus) + " more if you plant" : "") + ". If you win, " + cash(n.win) + " or more.");
+    case "next": return LX("Si perdéis tendrás " + cash(n.loss) + " (bonus de " + cash(e.pay_loss) + ")" + (e.plant_bonus ? ", " + cash(e.plant_bonus) + " más si plantáis" : "") + ". Si ganáis, " + cash(n.win) + " o más." +
+        (n.time != null ? " Si se acaba el tiempo y sigues vivo, no cobras nada: te quedas con " + cash(n.time) + "." : ""),
+      "If you lose you'll have " + cash(n.loss) + " (" + cash(e.pay_loss) + " bonus)" + (e.plant_bonus ? ", " + cash(e.plant_bonus) + " more if you plant" : "") + ". If you win, " + cash(n.win) + " or more." +
+        (n.time != null ? " If time runs out and you're still alive, you get nothing: you stay at " + cash(n.time) + "." : ""));
   }
   return "";
 }
@@ -915,7 +917,7 @@ function renderEco(box, e) {
     <div class="eco-why">${esc(ecoWhy(e))}</div>
     ${items.length ? `<div class="eco-items">${items.map(x => `<span>${esc(x.name)} <b>${cash(x.price)}</b></span>`).join("")}
       <span class="eco-total">Total <b>${cash(total)}</b>${e.money - total > 0 ? ` · ${LX("te quedan", "leaves you")} ${cash(e.money - total)}` : ""}</span></div>` : ""}${alt}
-    ${e.kind !== "info" && e.next ? `<div class="eco-proj"><span>${LX("Si perdéis", "If you lose")}: <b>${cash(e.next.loss)}</b></span><span>${LX("Si ganáis", "If you win")}: <b>${cash(e.next.win)}</b>+</span></div>` : ""}`;
+    ${e.kind !== "info" && e.next ? `<div class="eco-proj"><span>${LX("Si perdéis", "If you lose")}: <b>${cash(e.next.loss)}</b></span><span>${LX("Si ganáis", "If you win")}: <b>${cash(e.next.win)}</b>+</span>${e.next.time != null ? `<span title="${LX("Siendo T, si la ronda acaba por tiempo y sigues vivo, CS2 no te paga el bonus de derrota", "As T, if the round ends on time and you're alive, CS2 doesn't pay you the loss bonus")}">${LX("Si perdéis por tiempo y sigues vivo", "If you lose on time and survive")}: <b>${cash(e.next.time)}</b></span>` : ""}</div>` : ""}`;
 }
 async function pollLive() {
   try {

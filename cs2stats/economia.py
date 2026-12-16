@@ -337,9 +337,17 @@ def advice(p, me, rounds_rows):
     full_cost = base_cost + _cost(w["util"])
     _, pist, _ = _have(pl.get("weapons"))
 
+    # Siendo T, si perdéis porque se acaba el tiempo y sigues vivo, CS2 no te paga nada (ni el bonus de derrota).
+    # Con la bomba ya plantada la ronda no acaba por tiempo, así que ese caso no aplica.
+    bomb = (p.get("round") or {}).get("bomb")
+    time_zero = side == "T" and not (not buying and bomb == "planted")
+
     def after(spent):
         left = max(0, money - spent)
-        return {"loss": min(maxm, left + pay_loss), "win": min(maxm, left + win_cash)}
+        d = {"loss": min(maxm, left + pay_loss), "win": min(maxm, left + win_cash)}
+        if time_zero:
+            d["time"] = min(maxm, left)
+        return d
 
     out = {"money": money, "side": side, "round": nxt, "buying": buying, "pay_loss": pay_loss,
            "loss_counter": counter, "win_cash": win_cash, "full_cost": full_cost, "base_cost": base_cost,
