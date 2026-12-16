@@ -281,7 +281,8 @@ function renderChart() {
     .filter(m => m[metric] != null);
   if (pts.length < 2) { $("#chartLegend").innerHTML = ""; el.innerHTML = `<div class="empty">Necesitas al menos 2 partidas con este dato.</div>`; return; }
   const key = `${metric}|${pts.length}|${pts[0].id}|${pts[pts.length - 1].id}`;
-  if (key !== chartKey) { chartKey = key; chartView = null; }  // otro dato o filtro: vuelve a verlo todo
+  const fresh = key !== chartKey;   // dato o filtro nuevo: la línea se dibuja
+  if (fresh) { chartKey = key; chartView = null; }  // otro dato o filtro: vuelve a verlo todo
   const A = chartView ? chartView.a : 0, B = chartView ? chartView.b : pts.length - 1;
   const i0 = Math.max(0, Math.floor(A)), i1 = Math.min(pts.length - 1, Math.ceil(B));
   const W = el.clientWidth || 800, H = el.clientHeight || 240, P = { l: 44, r: 12, t: 10, b: 26 };
@@ -368,6 +369,7 @@ function renderChart() {
     `<button data-z="reset" title="Ver todas las partidas"${chartView ? "" : " disabled"}>Todo</button></div>` +
     (chartView ? `<div class="zoom-bar"><i style="left:${(100 * A / (pts.length - 1)).toFixed(2)}%;width:${(100 * (B - A) / (pts.length - 1)).toFixed(2)}%"></i></div>` : "");
   el.innerHTML = s;
+  if (window.Anim && !chartView && (fresh || Anim.entering())) Anim.chart(el);
   el.classList.toggle("zoomed", !!chartView);
   const svg = el.querySelector("svg"), tip = $("#tip"), xh = el.querySelector("#xh");
   const hit = el.querySelector("#hit");

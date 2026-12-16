@@ -2919,3 +2919,46 @@ canvas.xh-cv { width: 64px; height: 64px; border-radius: var(--r-sm); flex: 0 0 
 .mv-g { flex: 1; min-width: 0; display: grid; }
 .mv-g small { color: var(--muted); }
 .mv-rt { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* ---------- Animaciones (static/anim.js) ---------- */
+/* «+1» que sube desde una cifra: bajas en vivo, cambio de Premier */
+.anim-float { position: fixed; z-index: 60; pointer-events: none; font-weight: 800; font-size: calc(15px * var(--fs)); font-variant-numeric: tabular-nums;
+  color: var(--good); text-shadow: 0 1px 8px rgb(0 0 0 / .55); white-space: nowrap; }
+.anim-float.down { color: var(--bad); }
+.anim-float.prem { font-size: calc(13px * var(--fs)); }
+.live .score { transition: color .3s ease; }
+.live .score.lost { color: var(--bad); }
+/* Aviso de abajo: entra con un rebote */
+#toast:not([hidden]) { animation: toastIn .42s cubic-bezier(.32, 1.28, .5, 1) both; }
+@keyframes toastIn { from { opacity: 0; transform: translate(-50%, 18px) scale(.96); } to { opacity: 1; transform: translate(-50%, 0); } }
+/* Binds: la tecla se hunde al pulsarla */
+.key:active { transform: translateY(2px) scale(.96); }
+/* Subida de nivel: la insignia rebota y la barra destella */
+.side-lvl.lvl-up .lvl-badge { animation: lvlPop .8s cubic-bezier(.32, 1.28, .5, 1) 2; }
+.side-lvl.lvl-up .lvl-bar i { animation: lvlFlash 1s ease-out 3; }
+@keyframes lvlPop { 0% { transform: none; } 30% { transform: scale(.8) rotate(-8deg); } 65% { transform: scale(1.3) rotate(4deg); } 100% { transform: none; } }
+@keyframes lvlFlash { 50% { filter: brightness(1.9) saturate(1.3); } }
+/* Logro nuevo: aparece con un salto, la medalla gira y pasa un brillo */
+.lg-card.new { position: relative; overflow: hidden; animation: lgNew .6s cubic-bezier(.32, 1.28, .5, 1) .2s both; }
+.lg-card.new .lg-ico { animation: lgSpin .9s cubic-bezier(.32, 1.28, .5, 1) .45s both; }
+.lg-card.new::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / .2) 50%, transparent 65%); transform: translateX(-110%);
+  animation: lgShine 1.3s ease-out .7s 2; }
+@keyframes lgNew { from { transform: scale(.9); } to { transform: none; } }
+@keyframes lgSpin { from { transform: rotateY(0) scale(.6); } to { transform: rotateY(360deg) scale(1); } }
+@keyframes lgShine { to { transform: translateX(110%); } }
+/* Esqueletos mientras carga: rayas grises con un brillo que pasa */
+.empty.loading { flex-wrap: wrap; }
+.empty.loading::after { content: ""; flex: 0 0 100%; box-sizing: border-box; height: 46px; margin-top: 6px; padding: 0 max(0px, calc(50% - 230px));
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / .07), transparent) 0 0 / 35% 100% no-repeat,
+    linear-gradient(var(--surface-2) 0 0) 0 0 / 100% 10px no-repeat, linear-gradient(var(--surface-2) 0 0) 0 18px / 72% 10px no-repeat,
+    linear-gradient(var(--surface-2) 0 0) 0 36px / 86% 10px no-repeat;
+  background-origin: content-box; background-clip: content-box; animation: skel 1.3s linear infinite; }
+@keyframes skel { from { background-position: -60% 0, 0 0, 0 18px, 0 36px; } to { background-position: 160% 0, 0 0, 0 18px, 0 36px; } }
+html.rm .anim-float { display: none; }
+html.rm #toast:not([hidden]), html.rm .side-lvl.lvl-up .lvl-badge, html.rm .side-lvl.lvl-up .lvl-bar i, html.rm .lg-card.new,
+html.rm .lg-card.new .lg-ico, html.rm .lg-card.new::after, html.rm .empty.loading::after { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .anim-float { display: none; }
+  #toast:not([hidden]), .side-lvl.lvl-up .lvl-badge, .side-lvl.lvl-up .lvl-bar i, .lg-card.new, .lg-card.new .lg-ico, .lg-card.new::after, .empty.loading::after { animation: none; }
+}
