@@ -890,19 +890,34 @@ function ecoWhy(e) {
   }
   return "";
 }
+// Icono del objeto tal cual sale en el menú de compra de CS2 (item=1: la molotov, no el fuego de las muertes)
+const ecoIcon = id => `/api/weapon-icon/${encodeURIComponent(String(id).replace(/^(weapon|item)_/, ""))}?item=1`;
+// Las repetidas (dos flashes) van en una sola tarjeta con «×2»
+const ecoGroup = list => list.reduce((out, x) => {
+  const g = out.find(o => o.id === x.id);
+  if (g) { g.n++; g.price += x.price; } else out.push({ ...x, n: 1 });
+  return out;
+}, []);
 function renderEco(box, e) {
   if (!box) return;
-  if (!e || !e.kind) { box.hidden = true; return; }
+  if (!e || !e.kind) { box.hidden = true; box._html = ""; return; }
   const items = e.items || [], total = items.reduce((a, x) => a + x.price, 0);
-  const alt = e.alt && e.alt.length ? `<div class="eco-alt">${LX("O bien", "Or")}: ${e.alt.map(x => esc(trName(x.name))).join(" + ")} · ${cash(e.alt.reduce((a, x) => a + x.price, 0))}</div>` : "";
+  const card = x => `<div class="eco-it" title="${esc(trName(x.name))} · ${cash(x.price)}">
+      <span class="eco-ic" style="--icon:url('${ecoIcon(x.id)}')"></span>
+      <span class="eco-nm">${esc(trName(x.name))}${x.n > 1 ? ` <em>×${x.n}</em>` : ""}</span><b>${cash(x.price)}</b></div>`;
+  const alt = e.alt && e.alt.length ? `<div class="eco-alt"><span>${LX("O bien", "Or")}:</span>${ecoGroup(e.alt).map(x =>
+      `<span class="eco-mini" title="${esc(trName(x.name))}"><span class="eco-ic" style="--icon:url('${ecoIcon(x.id)}')"></span>${esc(trName(x.name))}${x.n > 1 ? ` ×${x.n}` : ""}</span>`).join("")}
+      <b>${cash(e.alt.reduce((a, x) => a + x.price, 0))}</b></div>` : "";
   box.hidden = false;
   box.className = "eco eco-" + e.kind;
-  box.innerHTML = `<div class="eco-head"><span class="eco-tag">${ECO_TAG[e.kind] || ""}</span>
+  const html = `<div class="eco-head"><span class="eco-tag">${ECO_TAG[e.kind] || ""}</span>
       <span class="eco-r">${LX("Ronda", "Round")} ${e.round}</span></div>
     <div class="eco-why">${esc(ecoWhy(e))}</div>
-    ${items.length ? `<div class="eco-items">${items.map(x => `<span>${esc(x.name)} <b>${cash(x.price)}</b></span>`).join("")}
-      <span class="eco-total">Total <b>${cash(total)}</b>${e.money - total > 0 ? ` · ${LX("te quedan", "leaves you")} ${cash(e.money - total)}` : ""}</span></div>` : ""}${alt}
+    ${items.length ? `<div class="eco-load"><div class="eco-lh">${LX("Loadout sugerido", "Suggested loadout")}</div>
+      <div class="eco-items">${ecoGroup(items).map(card).join("")}</div>
+      <div class="eco-total">Total <b>${cash(total)}</b>${e.money - total > 0 ? ` · ${LX("te quedan", "leaves you")} ${cash(e.money - total)}` : ""}</div></div>` : ""}${alt}
     ${e.kind !== "info" && e.next ? `<div class="eco-proj"><span>${LX("Si perdéis", "If you lose")}: <b>${cash(e.next.loss)}</b></span><span>${LX("Si ganáis", "If you win")}: <b>${cash(e.next.win)}</b>+</span>${e.next.time != null ? `<span title="${LX("Siendo T, si la ronda acaba por tiempo y sigues vivo, CS2 no te paga el bonus de derrota", "As T, if the round ends on time and you're alive, CS2 doesn't pay you the loss bonus")}">${LX("Si perdéis por tiempo y sigues vivo", "If you lose on time and survive")}: <b>${cash(e.next.time)}</b></span>` : ""}</div>` : ""}`;
+  if (box._html !== html) { box._html = html; box.innerHTML = html; }   // cada segundo llega lo mismo: no se repinta
 }
 async function pollLive() {
   try {

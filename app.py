@@ -1397,7 +1397,7 @@ def weapon_icon(name):
     from cs2stats import radar
     if not name.replace("_", "").isalnum():
         abort(400)
-    svg = radar.weapon_icon(name)
+    svg = radar.weapon_icon(name, alias=request.args.get("item") != "1")
     if not svg:
         abort(404)
     r = app.response_class(svg, mimetype="image/svg+xml")

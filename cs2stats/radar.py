@@ -38,13 +38,14 @@ ICON_DIR = DATA_DIR / "icons"
 ICON_ALIAS = {"molotov": "inferno", "incgrenade": "inferno", "knifegg": "knife", "world": "world"}
 
 
-def weapon_icon(name):
-    """SVG del icono del arma tal cual lo usa CS2 (panorama/images/icons/equipment)."""
+def weapon_icon(name, alias=True):
+    """SVG del icono del arma tal cual lo usa CS2 (panorama/images/icons/equipment).
+    alias=False: el icono propio del objeto (la granada molotov, no el fuego de las muertes)."""
     ICON_DIR.mkdir(exist_ok=True)
-    out = ICON_DIR / f"{name}.svg"
+    out = ICON_DIR / (f"{name}.svg" if alias else f"{name}.item.svg")
     if out.exists():
         return out.read_bytes()
-    for cand in (ICON_ALIAS.get(name, name), "knife" if "knife" in name or "bayonet" in name else None):
+    for cand in (ICON_ALIAS.get(name, name) if alias else name, "knife" if "knife" in name or "bayonet" in name else None):
         if not cand:
             continue
         try:
